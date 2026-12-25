@@ -22,7 +22,15 @@ import {
 } from '../../src/core/notify/notifyService'
 import type { QuietChat } from '../../src/core/notify/quietSummary'
 
-const OFF: NotifyToggles = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, reminders: false }
+const OFF: NotifyToggles = {
+  waiting: false,
+  replied: false,
+  error: false,
+  routineFailed: false,
+  nightShift: false,
+  reminders: false,
+  twinReport: false
+}
 
 const pushDev = (id: string, o: { toggles?: NotifyToggles; sessionKey?: string; paused?: boolean; label?: string } = {}): DeviceRecord => ({
   id,
@@ -1179,6 +1187,24 @@ describe('NotifyService: channel targets', () => {
     ...o
   })
 
+  it('twin report goes to devices and channels with the toggle, quiet hours or not; a channel gets the count only', async () => {
+    const on = target({ toggles: { twinReport: true } })
+    const off = target()
+    const h = harness({
+      devices: [pushDev('p1'), pushDev('p2', { toggles: { ...DEFAULT_TOGGLES, twinReport: false } })],
+      targets: [on, off],
+      quietNow: async () => ({ start: 0, end: 9e12 })
+    })
+    const body = 'Answered 1 question for you.\nCoder: Runner? → Vitest'
+    h.svc.twinReport({ title: "Your twin's daily report", body })
+    await flush()
+    expect(h.sent.map((s) => s.endpoint)).toEqual(['https://push.example/p1'])
+    expect(h.sent[0].payload).toMatchObject({ kind: 'twin-report', chatId: null, title: "Your twin's daily report", body })
+    expect(on.got.map((p) => p.kind)).toEqual(['twin-report'])
+    expect(channelNotifyText(on.got[0]).line).toBe('Answered 1 question for you. See them in Settings › Your twin.')
+    expect(off.got).toEqual([])
+  })
+
   it('reminder goes to devices with the toggle, not to one with it off', async () => {
     const h = harness({ devices: [pushDev('p1'), pushDev('p2', { toggles: { ...DEFAULT_TOGGLES, reminders: false } })] })
     h.svc.reminder(reminder())
@@ -1212,6 +1238,21 @@ describe('NotifyService: channel targets', () => {
     await flush()
     expect(h.sent[0].payload).toMatchObject({ kind: 'reminder', chatId: null, card: 'card9' })
     expect(h.sent[0].payload).not.toHaveProperty('inbox')
+  })
+
+  it("keeps a private reminder's words here, also after its chat is deleted, and sends an ordinary one whole", async () => {
+    const h = harness({ devices: [pushDev('p1')] })
+    h.chats.get('c1')!.private = true
+    const at = (id: string, chatId: string, o: Partial<Reminder> = {}) =>
+      h.svc.reminder(reminder({ id, text: `words of ${id}`, target: { kind: 'chat', chatId }, ...o }))
+    at('turned', 'c1')
+    at('deleted', 'gone', { private: true })
+    at('ordinary', 'gone')
+    await flush()
+    const body = (id: string) => h.sent.find((s) => s.payload.tag === `reminder:${id}`)!.payload.body
+    expect(body('turned')).toBe('Open ZumiBot to read it')
+    expect(body('deleted')).toBe('Open ZumiBot to read it')
+    expect(body('ordinary')).toBe('words of ordinary')
   })
 
   it('reminder cuts a long text at 140 characters', async () => {
@@ -2220,4 +2261,17 @@ describe('NotifyService: quiet summary', () => {
     await flush()
     expect(h.sent).toEqual([])
   })
+})
+
+it('private notices hide titles while ordinary notices retain them', async () => {
+  const h = harness()
+  h.chats.get('c1')!.private = true
+  h.chats.get('c1')!.title = 'private-notice-secret'
+  h.chats.get('c2')!.title = 'ordinary-notice-text'
+  h.svc.chatPush(approvals('c1', 1, 'news'))
+  h.svc.chatPush(approvals('c2', 1, 'writer'))
+  await flush()
+  expect(JSON.stringify(h.sent)).not.toContain('private-notice-secret')
+  expect(JSON.stringify(h.sent)).toContain('ordinary-notice-text')
+  expect(h.sent.find((s) => s.payload.chatId === 'c1')?.payload).toMatchObject({ title: 'News' })
 })

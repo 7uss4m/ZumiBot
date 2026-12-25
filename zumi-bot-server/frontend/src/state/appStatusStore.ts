@@ -5,6 +5,7 @@ import { watchMode } from '../net/modeProbe'
 import { accentFromStorage, themeFromStorage } from '../theme'
 import { CONNECTION_GRACE_MS } from './connectionBar'
 import { isNotConnected } from './resync'
+import { isNotInPanel } from './panel'
 
 export const ACCOUNT_REFRESH_MS = 1000
 
@@ -166,7 +167,8 @@ export function createAppStatusStore(deps: AppStatusStoreDeps): AppStatusStore {
   const report = (e: unknown): void => setError(errorMessage(e))
   // Loads that resync reruns: failing only because the socket is down again is not an error to show.
   const quiet = (e: unknown): void => {
-    if (!isNotConnected(e)) setError(errorMessage(e), true)
+    // The side panel lacks what these ask for: nothing the user did failed.
+    if (!isNotConnected(e) && !isNotInPanel(e)) setError(errorMessage(e), true)
   }
 
   const loadAccount = (onError: (e: unknown) => void = quiet): void => {

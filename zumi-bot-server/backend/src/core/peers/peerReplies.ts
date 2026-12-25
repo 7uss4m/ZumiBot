@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import type { ChatItem, ChatPush, PeerReplyAnswer } from '@zumibot/shared/types'
 import type { ChatStore } from '../store/chatStore'
 
@@ -10,7 +11,7 @@ export const REPLY_GONE = 'Already answered or gone'
 type Reply = Extract<ChatItem, { type: 'peerReply' }>
 
 export interface PeerRepliesDeps {
-  store: Pick<ChatStore, 'loadItems' | 'saveItems'>
+  store: Pick<ChatStore, 'get' | 'loadItems' | 'saveItems'>
   push(p: ChatPush): void
   /**
    * Takes the chat once no run is on it (the list below is then ours alone), or null when `signal` aborts first. `onStop`:
@@ -40,6 +41,7 @@ export class PeerReplies {
 
   /** Adds the pending item and waits for `answer`, or for the signal or a stop of the chat. Rejects when it cannot be stored: nothing is sent then. */
   async hold(chatId: string, o: { to: string; text: string; agent: string; signal: AbortSignal }): Promise<HeldAnswer> {
+    if (chatSource(await this.d.store.get(chatId)) === 'private') return { declined: true }
     let settle: (a: HeldAnswer) => void = () => {}
     const answered = new Promise<HeldAnswer>((resolve) => (settle = resolve))
     const release = await this.d.claim(chatId, o.signal, () => settle({ stopped: true }))
@@ -66,7 +68,7 @@ export class PeerReplies {
           // Never the reply's text or the error's message (it may name a path).
           console.error('held peer reply not recorded:', (err as { code?: unknown } | null)?.code ?? 'error')
       )
-      return a
+      return chatSource(await this.d.store.get(chatId)) === 'private' ? { declined: true } : a
     } finally {
       o.signal.removeEventListener('abort', onAbort)
       this.waiters.delete(key)

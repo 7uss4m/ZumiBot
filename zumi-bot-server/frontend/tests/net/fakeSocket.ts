@@ -7,7 +7,10 @@ export class FakeSocket {
   onmessage: ((e: { data: string }) => void) | null = null
   onclose: ((e: { code: number }) => void) | null = null
   onerror: (() => void) | null = null
-  constructor(public url: string) {
+  constructor(
+    public url: string,
+    public protocols?: string[]
+  ) {
     FakeSocket.instances.push(this)
   }
   send(data: string): void {

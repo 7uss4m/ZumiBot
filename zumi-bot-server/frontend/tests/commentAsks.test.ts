@@ -18,6 +18,11 @@ describe('commentAsks', () => {
     })
   })
 
+  it('follows the running chat when the card changed folders and the agent has two', () => {
+    const chats = [chat(false), { ...chat(true), id: 'new' }]
+    expect(commentAsks({ id: 't', comments: [ask] }, ask, chats)[0]).toMatchObject({ chatId: 'new', state: 'working' })
+  })
+
   it("ignores another card's chat for the same agent", () => {
     expect(commentAsks({ id: 't', comments: [ask] }, ask, [{ ...chat(true), cardComments: { todoId: 'other' } }])[0]!.state).toBe(
       'starting'

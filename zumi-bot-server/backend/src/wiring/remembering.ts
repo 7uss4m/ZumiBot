@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import { currentDailyWindow } from '@zumibot/shared/dailyWindow'
 import type { Engine } from '@zumibot/shared/engine'
 import {
@@ -169,13 +170,14 @@ export async function wireRemembering(ctx: Pick<WiringContext, 'dataDir' | 'home
     timeZone,
     call:
       needs.noteCall ??
-      (async ({ input, signal, onCost }) => {
+      (async ({ chatId, input, signal, onCost }) => {
         const bin = await claude.locate()
         if (!bin) return null
         await runEnv.ready()
         let costed = false
         // No tools and no session: the home folder is only where the call starts.
         const res = await runNoteTaker({
+          source: chatSource(await chats.get(chatId)),
           bin,
           cwd: ctx.home,
           env: runEnv.env(),

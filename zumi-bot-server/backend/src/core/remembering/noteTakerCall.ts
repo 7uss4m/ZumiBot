@@ -134,6 +134,7 @@ export function parseNoteTaker(stdout: string): LooseEnd | null {
 }
 
 export function runNoteTaker(o: {
+  source: 'private' | 'open'
   bin: string
   cwd: string
   env?: NodeJS.ProcessEnv
@@ -141,6 +142,7 @@ export function runNoteTaker(o: {
   signal: AbortSignal
   onCost?(cost: RunCost, id: string | null): void
 }): Promise<LooseEnd | null> {
+  if (o.source === 'private') return Promise.resolve(null)
   return runJsonCall({
     ...o,
     args: noteTakerArgs(),

@@ -1,10 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { WebSocketServer } from 'ws'
-import { GUEST_COOKIE, GUEST_PAGE, INVITE_GONE_TEXT, INVITE_ROUTE, parseInvitePath, type Invite } from '@zumibot/shared/invite'
+import { guestCookieName, GUEST_PAGE, INVITE_GONE_TEXT, INVITE_ROUTE, parseInvitePath, type Invite } from '@zumibot/shared/invite'
 import { CLOSE_SIGNED_OUT } from '@zumibot/shared/rpc'
 import { isShareToken } from '@zumibot/shared/share'
-import { clientIp } from '../auth/guard'
+import { clientIp, parseCookieAll } from '../auth/guard'
 import { createLimiter, type Limiter } from '../auth/rateLimit'
 import type { GuestHub } from '../rpc/guestHub'
 import { serveStatic } from './static'
@@ -19,6 +19,8 @@ export interface GuestRoutes {
   originOk(req: IncomingMessage): Promise<boolean>
   /** Throttle for failed /invite/ lookups; default is one per GuestRoutes. */
   limiter?: Limiter
+  /** The server's origin is https: the cookie is then `__Host-cb_guest`. Default false. */
+  secure?: boolean
 }
 
 const GONE = INVITE_GONE_TEXT + '\n'
@@ -53,14 +55,11 @@ function lookup(r: GuestRoutes, token: string): Invite | null {
 }
 
 /**
- * The live invite a guest cookie names, or null. Every cb_guest value is tried, shape first, so a planted bad one ahead
+ * The live invite a guest cookie names, or null. Every guest cookie value is tried, shape first, so a planted bad one ahead
  * of the real one cannot lock the guest out. Checked per request, so a revoke bites on the next one.
  */
 function guestOf(req: IncomingMessage, r: GuestRoutes): Invite | null {
-  for (const part of String(req.headers.cookie ?? '').split(';')) {
-    const i = part.indexOf('=')
-    if (i < 1 || part.slice(0, i).trim() !== GUEST_COOKIE) continue
-    const t = part.slice(i + 1).trim()
+  for (const t of parseCookieAll(req.headers.cookie, guestCookieName(r.secure === true))) {
     if (!isShareToken(t)) continue // byToken only ever sees a well-formed token
     const inv = lookup(r, t)
     if (inv !== null) return inv
@@ -96,7 +95,7 @@ function invitePage(req: IncomingMessage, res: ServerResponse, r: GuestRoutes, p
   const maxAge = Math.max(1, Math.floor((inv.expiresAt - Date.now()) / 1000))
   res.writeHead(302, {
     Location: GUEST_PAGE,
-    'Set-Cookie': `${GUEST_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`,
+    'Set-Cookie': `${guestCookieName(r.secure === true)}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`,
     'Content-Length': 0,
     ...COMMON
   })

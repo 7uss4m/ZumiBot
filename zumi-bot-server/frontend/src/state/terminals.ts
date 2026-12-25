@@ -37,7 +37,7 @@ export function tabsAfterClose(t: TerminalTabs, id: string): TerminalTabs {
 }
 
 /**
- * The list has loaded and is empty, and the user opened the Terminal view for this chat (the >_ button or the menu): open the first
+ * The list has loaded and is empty, and the user opened the Terminal view for this chat (from the side panel's list): open the first
  * shell. Not on a chat switch under an open view, and not for an archived chat (a shell would unarchive it): those show the empty
  * state with a New terminal button.
  */
@@ -102,8 +102,8 @@ export function gateRelease(g: OutputGate, id: string): string {
 }
 
 /**
- * The `>_` button: terminals available and on, and a chat the server gives one (not a workflow's Agent step, not Zumi Bot's
- * own chat; the server refuses both, so the button would only fail).
+ * The side panel's Open Terminal row: terminals available and on, and a chat the server gives one (not a workflow's Agent step, not Zumi Bot's
+ * own chat; the server refuses both, so the row would only fail).
  */
 export function terminalButtonShown(av: TerminalsAvailability | null, chat: Pick<ChatMeta, 'agentName' | 'workflow'>): boolean {
   return av !== null && av.available && av.enabled && !chat.workflow && chat.agentName !== ZUMI_BOT_NAME

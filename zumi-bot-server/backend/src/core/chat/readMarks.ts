@@ -24,7 +24,7 @@ export class ReadMarks {
 
   /** ChatService's hook. A room's turns end through `roomTurnEnded`, so they are skipped here. */
   turnEnded(e: TurnEnd): Promise<void> {
-    if (e.outcome === 'stopped') return Promise.resolve()
+    if (e.proof || e.outcome === 'stopped') return Promise.resolve()
     return this.mark('turn end', e.chatId, (cur) => {
       if (cur.group) return null
       const patch = this.replied(e.chatId, cur, e.asked === true)

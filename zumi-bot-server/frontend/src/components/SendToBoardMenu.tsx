@@ -231,25 +231,23 @@ export function SendToBoardMenu({ source, chat, agents, anchor, onClose, onCreat
         </label>
       </div>
 
-      {isAgent && (
-        <div className="send-board-field">
-          <span className="send-board-label">Folder</span>
-          <div className="send-board-folder">
-            <span className="send-board-folder-path" data-testid="send-to-board-folder" data-tip={draft.folder || 'No folder selected'}>
-              {draft.folder || 'No folder selected'}
-            </span>
-            <button
-              type="button"
-              className="send-board-folder-btn"
-              data-testid="send-to-board-folder-pick"
-              disabled={busy}
-              onClick={() => void pickFolder()}
-            >
-              Change…
-            </button>
-          </div>
+      <div className="send-board-field">
+        <span className="send-board-label">Folder</span>
+        <div className="send-board-folder">
+          <span className="send-board-folder-path" data-testid="send-to-board-folder" data-tip={draft.folder || 'No folder selected'}>
+            {draft.folder || 'No folder selected'}
+          </span>
+          <button
+            type="button"
+            className="send-board-folder-btn"
+            data-testid="send-to-board-folder-pick"
+            disabled={busy}
+            onClick={() => void pickFolder()}
+          >
+            Change…
+          </button>
         </div>
-      )}
+      </div>
 
       <div className="send-board-field">
         <span className="send-board-label">Priority</span>

@@ -15,10 +15,10 @@ export interface DropsTurnProbeDeps {
 
 const PROBE_MS = 15_000
 
-function runToEnd(bin: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
+export function runToEnd(bin: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
   return new Promise((resolve) => {
     try {
-      const child = execFile(bin, args, { env, timeout: PROBE_MS, maxBuffer: 256 * 1024 }, (err, stdout, stderr) => {
+      const child = execFile(bin, args, { env, timeout: PROBE_MS, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
         // A non-zero exit is expected (the flag is given on its own); only a run that never ended, or never started, tells nothing.
         const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null
         resolve(e && (e.killed || typeof e.code === 'string') ? null : `${stdout}\n${stderr}`)

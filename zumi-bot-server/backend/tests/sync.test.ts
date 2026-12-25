@@ -750,6 +750,58 @@ describe('mergeChatFiles', () => {
   })
 })
 
+describe('mergeChats with a chat that moved between servers', () => {
+  const item = (id: string) => ({ type: 'user', id, text: id, ts: 1 })
+  const mark = (state: string) => ({ state, id: 't', peer: { id: 'p', label: 'x', url: null, dir: 'out' }, at: 1 })
+  const side = (loc: object[], vps: object[]) => (s: string) => (s === 'local' ? loc : vps)
+
+  it('takes the live side whole and leaves each machine its own mark and folder', () => {
+    const pc = { ...meta('c', 'T', 900), cwd: '/pc', teleport: mark('away') }
+    const vps = {
+      ...meta('c', 'T', 100),
+      cwd: '/vps',
+      worktree: { root: '/vps' },
+      teleport: mark('here'),
+      movedNote: { from: 'a', to: 'b' }
+    }
+    const m = mergeChats([pc], [vps] as never, side([item('u1'), item('old')], [item('u1'), item('new')]) as never)
+    expect(m.chats[0]).toMatchObject({ cwd: '/pc', teleport: { state: 'away' } })
+    expect(m.chats[0]).not.toHaveProperty('worktree')
+    expect(m.chats[0]).not.toHaveProperty('movedNote')
+    expect(m.vpsIndex[0]).toMatchObject({ cwd: '/vps', worktree: { root: '/vps' }, teleport: { state: 'here' } })
+    expect(m.writes).toEqual([['c', [item('u1'), item('new')]]])
+    expect(m.copies).toEqual([])
+  })
+
+  it('joins a chat that came home, still with two folders', () => {
+    const m = mergeChats(
+      [{ ...meta('c', 'T', 900), cwd: '/pc' }],
+      [{ ...meta('c', 'T', 100), cwd: '/vps', teleport: mark('away') }] as never,
+      side([item('u1'), item('u2')], [item('u1')]) as never
+    )
+    expect(m.chats[0]).not.toHaveProperty('teleport')
+    expect(m.vpsIndex[0]).toMatchObject({ cwd: '/vps', teleport: { state: 'away' } })
+    expect(m.writes).toEqual([])
+  })
+
+  it('never makes a second live copy of a chat that lives on a third server', () => {
+    const none = () => null
+    const m = mergeChats(
+      [{ ...meta('a', 'A', 1), teleport: mark('away') }],
+      [{ ...meta('b', 'B', 1), teleport: mark('away') }] as never,
+      none as never
+    )
+    expect(m.chats.map((c: { id: string }) => c.id)).toEqual(['a'])
+    expect(m.vpsIndex.map((c: { id: string }) => c.id)).toEqual(['b'])
+    expect(m.fromVps).toEqual([])
+  })
+
+  it('gives both machines one index when nothing moved', () => {
+    const m = mergeChats([meta('a', 'A', 1)], [meta('b', 'B', 1)] as never, (() => null) as never)
+    expect(m.vpsIndex).toEqual(m.chats)
+  })
+})
+
 describe('mergeChats with versions', () => {
   const stamped = (id: string, ts: number, end: { session: string; at: string; agent?: string; seen?: string }): Item =>
     ({ ...u(id, ts), type: 'assistant', end }) as Item
@@ -1496,6 +1548,7 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     write(data(vps, 'chats/shared.json'), [u('a', 1), u('v1', 100)])
     write(data(vps, 'chats/vps-only.json'), [u('v', 1)])
     write(data(vps, 'sidebar.json'), { side: 'vps' }, 1_000_000_000)
+    write(data(vps, 'routine-sections.json'), { side: 'vps' }, 1_000_000_000)
     write(data(vps, 'routines.json'), [{ id: 'r', enabled: true, nextRunAt: 9 }])
     write(data(vps, 'auth.json'), { secret: 1 })
     write(data(vps, 'channels.json'), { v: 1, telegram: { run: true, paired: null, agents: ['a'] } })
@@ -1567,6 +1620,7 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
       expect(read(data(home, 'chats/shared.json')).map((x: Item) => x.id)).toEqual(['a', 'l1', 'v1'])
       expect(existsSync(data(home, 'chats/vps-only.json')) && existsSync(data(home, 'chats/pc-only.json'))).toBe(true)
       expect(read(data(home, 'sidebar.json'))).toEqual({ side: 'pc' })
+      expect(read(data(home, 'routine-sections.json'))).toEqual({ side: 'vps' })
       expect(existsSync(data(home, 'attachments/pc-only/x/a.png'))).toBe(true)
       expect(existsSync(join(home, '.claude/agents/pc-agent.md')) && existsSync(join(home, '.claude/agents/vps-agent.md'))).toBe(true)
       expect(readFileSync(join(home, '.claude/projects/p/s.jsonl'), 'utf8')).toBe('new')
@@ -1917,7 +1971,9 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
       expect(readFileSync(data(home, `file-snapshots/shared/${HEX_A}`), 'utf8')).toBe('local')
     }
     const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
-    expect(push.args.slice(3, -1)).toEqual(['chats.json', 'sidebar.json', 'chats', 'attachments', 'file-snapshots'].map((f) => data(pc, f)))
+    expect(push.args.slice(3, -1)).toEqual(
+      ['chats.json', 'sidebar.json', 'routine-sections.json', 'chats', 'attachments', 'file-snapshots'].map((f) => data(pc, f))
+    )
     expect(calls.some((c) => c.args.some((a) => a.startsWith('--delete')))).toBe(false)
   })
 
@@ -1942,7 +1998,7 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     }
   })
 
-  const LOCAL_ONLY = ['browsers', 'browser-runtime', 'browser-shots', 'workflow-files', 'desktops', 'claude-tmp', 'audit']
+  const LOCAL_ONLY = ['proofs', 'browsers', 'browser-runtime', 'browser-shots', 'workflow-files', 'desktops', 'claude-tmp', 'audit']
   it("keeps browser profiles, runtimes, a Browser step's downloads, agent desktops and the audit log private on each machine and out of all data backups", async () => {
     for (const home of [pc, vps])
       for (const folder of LOCAL_ONLY) {
@@ -1963,7 +2019,9 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     ).toBe(0)
     expect(pulled).toBe(true)
     const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
-    expect(push.args.slice(3, -1)).toEqual(['chats.json', 'sidebar.json', 'chats', 'attachments'].map((f) => data(pc, f)))
+    expect(push.args.slice(3, -1)).toEqual(
+      ['chats.json', 'sidebar.json', 'routine-sections.json', 'chats', 'attachments'].map((f) => data(pc, f))
+    )
     for (const home of [pc, vps])
       for (const folder of LOCAL_ONLY) {
         expect(readFileSync(data(home, `${folder}/local-marker`), 'utf8')).toBe(home === pc ? 'pc' : 'vps')
@@ -3377,4 +3435,13 @@ describe('sync helpers', () => {
     expect(r.stderr).toContain('timed out')
     expect(Date.now() - t).toBeLessThan(2000)
   })
+})
+
+it('private mark survives syncing a newer open copy in either direction', () => {
+  for (const reversed of [false, true]) {
+    const sides = [{ ...meta('c', 'Private', 1), private: true }, meta('c', 'Open', 2)]
+    if (reversed) sides.reverse()
+    const result = mergeChats([sides[0]], [sides[1]], (() => null) as never)
+    expect(result.chats[0].private).toBe(true)
+  }
 })

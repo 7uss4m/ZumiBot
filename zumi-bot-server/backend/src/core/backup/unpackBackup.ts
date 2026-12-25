@@ -2,7 +2,8 @@ import { createWriteStream } from 'node:fs'
 import { mkdir, readFile, readdir, statfs } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import yauzl from 'yauzl'
+import type yauzl from 'yauzl'
+import { openZip, readStream, listEntries, streamToBuffer } from './safeUnzip'
 import { BACKUP_MANIFEST, BACKUP_TEXT, parseManifest, type BackupManifest } from '@zumibot/shared/backup'
 import { claudeIncluded, keptHere, safeRelPath } from './backupScope'
 
@@ -19,23 +20,6 @@ const S_IFREG = 0o100000
 const MANIFEST_MAX = 64 * 1024
 // Room kept free past the unpacked size, so a restore never fills the disk the server writes to.
 export const DISK_MARGIN = 256 * 1024 * 1024
-
-// autoClose off: the entries are listed first and read after the list ends, which would close the file.
-function openZip(file: string): Promise<yauzl.ZipFile> {
-  return new Promise((resolve, reject) =>
-    yauzl.open(
-      file,
-      { lazyEntries: true, autoClose: false, validateEntrySizes: true, strictFileNames: true, decodeStrings: true },
-      (err, zip) => (err || !zip ? reject(new BackupError(BACKUP_TEXT.damaged)) : resolve(zip))
-    )
-  )
-}
-
-function readStream(zip: yauzl.ZipFile, entry: yauzl.Entry): Promise<NodeJS.ReadableStream> {
-  return new Promise((resolve, reject) =>
-    zip.openReadStream(entry, (err, s) => (err || !s ? reject(new BackupError(BACKUP_TEXT.damaged)) : resolve(s)))
-  )
-}
 
 /** Where an entry goes under the stage folder, or null to skip it (a folder entry, a link, a part this server keeps its own). */
 export function stagePathOf(entry: Pick<yauzl.Entry, 'fileName' | 'externalFileAttributes' | 'versionMadeBy'>): string | null {
@@ -67,15 +51,25 @@ export interface Unpacked {
  * outside the backup's parts, are skipped; a path that leaves the stage folder is never formed (safeRelPath).
  */
 export async function unpackBackup(file: string, stage: string, free: (dir: string) => Promise<number> = freeBytes): Promise<Unpacked> {
-  const zip = await openZip(file)
+  const zip = await openZip(file, () => new BackupError(BACKUP_TEXT.damaged))
   try {
     if (zip.entryCount < 1) throw new BackupError(BACKUP_TEXT.notBackup)
-    const entries = await listEntries(zip)
+    const entries = await listEntries(zip, () => new BackupError(BACKUP_TEXT.damaged))
     const first = entries[0]!
     if (first.fileName !== BACKUP_MANIFEST || first.uncompressedSize > MANIFEST_MAX) throw new BackupError(BACKUP_TEXT.notBackup)
     let manifest: BackupManifest | 'newer' | null
     try {
-      manifest = parseManifest(JSON.parse((await streamToBuffer(await readStream(zip, first))).toString('utf8')))
+      manifest = parseManifest(
+        JSON.parse(
+          (
+            await streamToBuffer(
+              await readStream(zip, first, () => new BackupError(BACKUP_TEXT.damaged)),
+              MANIFEST_MAX,
+              () => new BackupError(BACKUP_TEXT.notBackup)
+            )
+          ).toString('utf8')
+        )
+      )
     } catch (err) {
       if (err instanceof BackupError) throw err
       manifest = null
@@ -95,7 +89,10 @@ export async function unpackBackup(file: string, stage: string, free: (dir: stri
       await mkdir(dirname(path), { recursive: true, mode: 0o700 })
       // wx: a name the zip holds twice is a damaged backup, never a silent overwrite.
       try {
-        await pipeline(await readStream(zip, e), createWriteStream(path, { flags: 'wx', mode: modeOf(e) }))
+        await pipeline(
+          await readStream(zip, e, () => new BackupError(BACKUP_TEXT.damaged)),
+          createWriteStream(path, { flags: 'wx', mode: modeOf(e) })
+        )
       } catch (err) {
         if (err instanceof BackupError) throw err
         throw new BackupError(BACKUP_TEXT.damaged)
@@ -105,31 +102,6 @@ export async function unpackBackup(file: string, stage: string, free: (dir: stri
   } finally {
     zip.close()
   }
-}
-
-/** Every entry, read through once: the manifest check and the size check need them all before anything is written. */
-function listEntries(zip: yauzl.ZipFile): Promise<yauzl.Entry[]> {
-  return new Promise((resolve, reject) => {
-    const all: yauzl.Entry[] = []
-    zip.on('entry', (e: yauzl.Entry) => {
-      all.push(e)
-      zip.readEntry()
-    })
-    zip.once('end', () => resolve(all))
-    zip.once('error', () => reject(new BackupError(BACKUP_TEXT.damaged)))
-    zip.readEntry()
-  })
-}
-
-async function streamToBuffer(s: NodeJS.ReadableStream): Promise<Buffer> {
-  const parts: Buffer[] = []
-  let n = 0
-  for await (const chunk of s as AsyncIterable<Buffer>) {
-    n += chunk.length
-    if (n > MANIFEST_MAX) throw new BackupError(BACKUP_TEXT.notBackup)
-    parts.push(chunk)
-  }
-  return Buffer.concat(parts)
 }
 
 export async function freeBytes(dir: string): Promise<number> {

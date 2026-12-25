@@ -1,0 +1,179 @@
+/* The Changes panel's guided tour of a diff: header, one screen at a time, and the steps at its foot. */
+.changes-tour {
+  flex: none;
+}
+.tour {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.tour-head {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px;
+}
+.tour-note {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  font-size: 12.5px;
+}
+.tour-note > span:not(.spinner) {
+  flex: 1;
+  min-width: 0;
+}
+.tour-note.stale {
+  border-block: 1px solid var(--warning);
+  color: var(--warning);
+}
+.tour-note.error {
+  background: var(--error-bg);
+  color: var(--error);
+}
+.tour-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+.tour-text {
+  padding: 12px 16px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.tour-text p {
+  margin: 0 0 8px;
+}
+.tour-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.tour-facts {
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
+.tour-check {
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--accent);
+}
+.tour .link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.tour .link-btn:focus-visible,
+.tour-stops button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+.tour-stops {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.tour > .tour-stops {
+  flex: none;
+  max-height: 45%;
+  margin: 0;
+  padding: 0 12px 8px;
+  overflow-y: auto;
+}
+.tour-stops button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+.tour-stops button:hover {
+  background: var(--bg-hover);
+}
+.tour-stops button[aria-current] {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.tour-stop-n {
+  flex: none;
+  min-width: 18px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.tour-file-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-raised);
+  font-size: 12.5px;
+}
+.tour-file-head .file-dir {
+  flex: 1;
+  min-width: 0;
+}
+/* The screen scrolls down, each file's code only sideways. */
+.tour-file .file-body {
+  overflow-y: hidden;
+}
+.tour-rest {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tour-rest li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+.tour-rest-path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.tour-rest-note {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.tour-nav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+.tour-pos {
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}

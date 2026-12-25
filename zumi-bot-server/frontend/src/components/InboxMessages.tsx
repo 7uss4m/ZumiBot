@@ -148,7 +148,7 @@ export function InboxMessages({
       >
         {archived ? 'Unarchive' : 'Archive'}
       </button>
-      <button type="button" className="btn small ghost" data-testid="inbox-delete" onClick={() => void remove(id)}>
+      <button type="button" className="btn small ghost danger-outline" data-testid="inbox-delete" onClick={() => void remove(id)}>
         Delete
       </button>
     </>

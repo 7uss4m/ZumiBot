@@ -1,3 +1,4 @@
+import type { ProofEvent, ProofClip } from './types'
 import { parseBrowserPageState } from '@zumibot/shared/browser'
 import { BrowserFileReceiver, type BrowserFilePacket } from './browserFileIpc'
 import { fork } from 'node:child_process'
@@ -36,6 +37,7 @@ import type { PickRequest, PickShotRequest } from './browserPick'
 type State = import('@zumibot/shared/browser').BrowserPageState
 type Response =
   | { event: 'record'; e: unknown }
+  | { event: 'proof'; e: ProofEvent }
   | BrowserFilePacket
   | { type: 'fileAbort'; transferId: string }
   | { type: 'result' | 'changed' | 'frame'; id?: number; result?: unknown; error?: string; state?: State; frame?: BrowserFrame }
@@ -54,6 +56,7 @@ export function workerEnv(base: NodeJS.ProcessEnv, ownership: string, electronNo
 }
 
 export function createWorkerAdapter(runtime: BrowserRuntime): BrowserAdapter {
+  let filmGpu: boolean | undefined
   return {
     async launch(path, config, files) {
       if (process.platform !== 'linux') throw new Error('Browser unavailable: Linux process ownership is required')
@@ -84,7 +87,14 @@ export function createWorkerAdapter(runtime: BrowserRuntime): BrowserAdapter {
         }
         adapter.owner = owner
         await writeOwner(owner)
-        await adapter.request('launch', { profile, config: { ...config, executablePath } })
+        const result = (await adapter.request(
+          'launch',
+          { profile, config: { ...config, executablePath }, filmGpu },
+          undefined,
+          config.film ? config.commandMs * 2 + 5000 : undefined
+        )) as { scale: number }
+        adapter.scale = result.scale
+        if (config.film) filmGpu = result.scale === 2
         const launchedOwner = await readOwner(profile)
         if (!launchedOwner || launchedOwner.token !== token || !launchedOwner.processes.length)
           throw new Error('Browser ownership proof unavailable')
@@ -102,7 +112,30 @@ export function createWorkerAdapter(runtime: BrowserRuntime): BrowserAdapter {
   }
 }
 
+/** Owns the worker and bounds every request and its cleanup. */
 class WorkerInstance implements BrowserInstance {
+  private onProof: ((e: ProofEvent) => void) | null = null
+  async startProof(o: { dir: string; origin: string; ffmpeg: string | null }, on: (e: ProofEvent) => void) {
+    this.onProof = on
+    await this.request('startProof', { proofOptions: o })
+  }
+  async markProof(m: { step: number; state: 'start' | 'done' | 'failed' }) {
+    await this.request('markProof', { proofMark: m })
+  }
+  async pauseProof(why: 'signIn' | 'control' | 'help' | null) {
+    await this.request('pauseProof', { proofPause: why })
+  }
+  async releaseProof(checkId: number, clean: boolean) {
+    await this.request('releaseProof', { checkId, clean })
+  }
+  async finishProof(): Promise<ProofClip> {
+    try {
+      return (await this.request('finishProof', {}, undefined, 60_000)) as ProofClip
+    } finally {
+      this.onProof = null
+    }
+  }
+  scale = 2
   owner: BrowserProcessOwner | null = null
   private fileReceiver: BrowserFileReceiver
   private current: State = { generation: '', tabs: [], activeTabId: null }
@@ -130,6 +163,7 @@ class WorkerInstance implements BrowserInstance {
     child.on('message', (message: Response) => {
       if (this.dead) return
       if ('event' in message) {
+        if (message.event === 'proof' && !this.closing) this.onProof?.(message.e)
         if (message.event === 'record' && this.onRecord && !this.closing) {
           const e = parseRawRecEvent(message.e)
           if (e) this.onRecord(e)
@@ -197,7 +231,7 @@ class WorkerInstance implements BrowserInstance {
       this.listeners.delete(cb)
     }
   }
-  async request(op: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<unknown> {
+  async request(op: string, args: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = this.commandMs): Promise<unknown> {
     if (this.dead || this.closing || !this.child.connected || signal?.aborted) throw new Error('Browser unavailable')
     const id = ++this.sequence
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -213,7 +247,7 @@ class WorkerInstance implements BrowserInstance {
           )
         }
         signal?.addEventListener('abort', abort, { once: true })
-        timer = setTimeout(abort, this.commandMs + 1000)
+        timer = setTimeout(abort, timeoutMs + 1000)
         this.child.send({ id, op, ...args }, (error) => {
           if (error) abort()
         })

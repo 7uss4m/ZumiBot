@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_CLEAN,
+  VOICE_CHAT_HEADER,
   VOICE_CLEAN_HEADER,
+  VOICE_NO_CHAT,
   VOICE_LANG_HEADER,
   VOICE_MAX_BYTES,
   VOICE_ROUTE,
@@ -53,6 +55,7 @@ const start = async (v: Partial<VoiceRoute> & Pick<VoiceRoute, 'transcriber'>, g
   rig = await startRig({
     gate,
     voice: {
+      chat: async () => ({}),
       on: async () => true,
       limiter: createVoiceLimiter(),
       clean: async () => DEFAULT_CLEAN,
@@ -65,7 +68,11 @@ const start = async (v: Partial<VoiceRoute> & Pick<VoiceRoute, 'transcriber'>, g
 const post = (r: Rig, body: Buffer | null, type = 'audio/webm', lang: string | null = 'auto'): Promise<Response> =>
   fetch(`${r.base}${VOICE_ROUTE}`, {
     method: 'POST',
-    headers: { ...(type ? { 'Content-Type': type } : {}), ...(lang === null ? {} : { [VOICE_LANG_HEADER]: lang }) },
+    headers: {
+      ...(type ? { 'Content-Type': type } : {}),
+      ...(lang === null ? {} : { [VOICE_LANG_HEADER]: lang }),
+      [VOICE_CHAT_HEADER]: VOICE_NO_CHAT
+    },
     body: body && new Uint8Array(body)
   })
 const bytes = (n = 10): Buffer => Buffer.alloc(n, 7)
@@ -84,7 +91,12 @@ function rewriter(out: string | null = 'I want to meet Obada at four.') {
 const postClean = (r: Rig, mode: string | null): Promise<Response> =>
   fetch(`${r.base}${VOICE_ROUTE}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'audio/webm', [VOICE_LANG_HEADER]: 'auto', ...(mode === null ? {} : { [VOICE_CLEAN_HEADER]: mode }) },
+    headers: {
+      'Content-Type': 'audio/webm',
+      [VOICE_CHAT_HEADER]: VOICE_NO_CHAT,
+      [VOICE_LANG_HEADER]: 'auto',
+      ...(mode === null ? {} : { [VOICE_CLEAN_HEADER]: mode })
+    },
     body: new Uint8Array(bytes())
   })
 const SAID = 'Um, I want to meet Obada at three, no, at four.'
@@ -152,7 +164,12 @@ describe('POST /api/voice/transcribe cleaning', () => {
 const postWake = (r: Rig, wake: string | null, type = 'audio/wav'): Promise<Response> =>
   fetch(`${r.base}${VOICE_ROUTE}`, {
     method: 'POST',
-    headers: { 'Content-Type': type, [VOICE_LANG_HEADER]: 'auto', ...(wake === null ? {} : { [VOICE_WAKE_HEADER]: wake }) },
+    headers: {
+      'Content-Type': type,
+      [VOICE_LANG_HEADER]: 'auto',
+      [VOICE_CHAT_HEADER]: VOICE_NO_CHAT,
+      ...(wake === null ? {} : { [VOICE_WAKE_HEADER]: wake })
+    },
     body: new Uint8Array(bytes())
   })
 
@@ -283,7 +300,12 @@ describe('POST /api/voice/transcribe', () => {
         `${r.base}${VOICE_ROUTE}`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'audio/webm', [VOICE_LANG_HEADER]: 'auto', 'Content-Length': String(VOICE_MAX_BYTES + 1) }
+          headers: {
+            'Content-Type': 'audio/webm',
+            [VOICE_CHAT_HEADER]: VOICE_NO_CHAT,
+            [VOICE_LANG_HEADER]: 'auto',
+            'Content-Length': String(VOICE_MAX_BYTES + 1)
+          }
         },
         (res) => {
           let s = ''
@@ -304,7 +326,7 @@ describe('POST /api/voice/transcribe', () => {
     const chunked = await new Promise<{ status: number; json: any }>((resolve, reject) => {
       const req = request(
         `${r.base}${VOICE_ROUTE}`,
-        { method: 'POST', headers: { 'Content-Type': 'audio/webm', [VOICE_LANG_HEADER]: 'auto' } },
+        { method: 'POST', headers: { 'Content-Type': 'audio/webm', [VOICE_CHAT_HEADER]: VOICE_NO_CHAT, [VOICE_LANG_HEADER]: 'auto' } },
         (res) => {
           let s = ''
           res.on('data', (d) => (s += d))
@@ -392,7 +414,7 @@ describe('POST /api/voice/transcribe', () => {
     const ac = new AbortController()
     const aborted = fetch(`${r.base}${VOICE_ROUTE}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'audio/webm', [VOICE_LANG_HEADER]: 'auto' },
+      headers: { 'Content-Type': 'audio/webm', [VOICE_CHAT_HEADER]: VOICE_NO_CHAT, [VOICE_LANG_HEADER]: 'auto' },
       body: new Uint8Array(bytes()),
       signal: ac.signal
     })
@@ -462,3 +484,22 @@ async function waitFor(cond: () => boolean): Promise<void> {
   }
   throw new Error('condition not met')
 }
+
+describe('POST /api/voice/transcribe and private chats', () => {
+  const from = (r: Rig, chat: string | null): Promise<Response> =>
+    fetch(`${r.base}${VOICE_ROUTE}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/webm', [VOICE_LANG_HEADER]: 'auto', ...(chat === null ? {} : { [VOICE_CHAT_HEADER]: chat }) },
+      body: new Uint8Array(bytes())
+    })
+  it('refuses a private chat, a chat it does not know and a clip that names none, before the hosted service', async () => {
+    const f = fake()
+    const r = await start({ transcriber: f.transcriber, chat: async (id) => (id === 'p' ? { private: true } : id === 'o' ? {} : null) })
+    expect((await from(r, 'p')).status).toBe(403)
+    expect((await from(r, 'gone')).status).toBe(403)
+    expect((await from(r, null)).status).toBe(400)
+    expect(f.calls).toHaveLength(0)
+    expect((await from(r, 'o')).status).toBe(200)
+    expect((await from(r, VOICE_NO_CHAT)).status).toBe(200)
+  })
+})

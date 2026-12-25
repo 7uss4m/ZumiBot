@@ -35,7 +35,7 @@ export function engineEfforts(engine: Engine): readonly Effort[] {
   return EMPTY_EFFORTS
 }
 
-/** Claude and Antigravity run all chat modes; Codex and Grok run Ask and Plan (no accept-edits mode); others (ACP, AG-UI) only Ask (`manual`). */
+/** Claude and Antigravity run all chat modes; Codex and Grok run Ask and Plan (no accept-edits mode); others (ACP, AG-UI, Local) only Ask (`manual`). */
 export const modeFits = (engine: Engine, mode: ChatMode): boolean =>
   engine === 'claude' || engine === 'agy' || mode === 'manual' || ((engine === 'codex' || engine === 'grok') && mode === 'plan')
 

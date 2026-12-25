@@ -41,6 +41,7 @@ export interface StudioCards {
 
 // Every local engine shows its loadout (ZumiBot bridges + agent-owned MCP servers; Claude/Codex also probe CLI config). Remote agents keep everything on their server.
 const HAS_LOADOUT: Record<Engine, boolean> = {
+  local: false,
   claude: true,
   codex: true,
   agy: true,
@@ -62,9 +63,9 @@ export function studioCards(engine: Engine, caps: (e: Engine) => EngineCaps = en
     loadout: HAS_LOADOUT[engine],
     memory: c.memory,
     desktop: c.desktop,
-    browser: c.bridges,
-    coach: engine !== 'ag-ui',
-    recall: c.bridges,
+    browser: engine !== 'local' && c.bridges,
+    coach: engine !== 'local' && engine !== 'ag-ui',
+    recall: engine !== 'local' && c.bridges,
     acp: engine === 'acp',
     agui: engine === 'ag-ui',
     instructionsNote: engine === 'ag-ui' ? AGUI_STUDIO_TEXT.body : null

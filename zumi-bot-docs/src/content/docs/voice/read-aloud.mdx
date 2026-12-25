@@ -1,0 +1,38 @@
+---
+title: Read replies aloud
+description: A play button beside each agent reply reads it to you in an ElevenLabs voice.
+sidebar:
+  order: 4
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Any agent reply can be read to you. Hover the reply and choose the speaker button beside **Copy**. The reply plays in the voice you picked; choose the button again (now a square) to stop. Playing another reply stops the first.
+
+## What you need
+
+Reading aloud uses the same OpenRouter key as [dictation](/voice/dictation/). Once a key is saved, the play buttons are on, even if "Use voice input" is off. The text goes to an ElevenLabs voice model through OpenRouter, with zero data retention requested.
+
+OpenRouter bills the key's owner per character read: about $40 per million characters with Flash v2.5 and $80 with Multilingual v2. ZumiBot's Usage page does not count that cost. A reply you play again in the same tab comes from memory and is not billed again.
+
+## Pick a voice
+
+<Steps>
+
+1. **Open Settings**, then **Voice input**.
+
+2. **Find "Read replies aloud".** It shows once a key is saved.
+
+3. **Choose a voice, a model and a speed.** There are 21 ElevenLabs voices. Flash v2.5 is faster and cheaper; Multilingual v2 sounds more natural. Both read Arabic and English and find the language by themselves.
+
+4. **Choose the speaker button beside "Preview"** to hear a short sample in that voice.
+
+</Steps>
+
+To hide the play buttons, switch off **Play button on replies**.
+
+## What is read
+
+The reply's words, without its markdown: headings, bullets and bold marks are dropped, links are read by their text, and tables are read row by row. Code blocks and bare web addresses are skipped. A very long reply is read up to about 5,000 characters, stopping at the end of a sentence.
+
+If a play fails, the button turns red. Point at it to see why, for example when OpenRouter refused the key or took too long.

@@ -59,3 +59,5 @@ Bodies are JSON, at most 8 KB (413, by `Content-Length` or while reading); a bod
 - Counters (messages, IP window, trips) reset on restart; day dollars are restored from Usage.
 - Serving the public from a subscription login may break Anthropic's consumer terms, and visitors share the owner's usage limits (the caps bound it; the setup screen says both). The owner chose this over an API key.
 - The prompt line can leak, and the agent may quote any file in the folder.
+
+**Why this line?** See [line attribution](why-this-line.md) for the read-only cross-chat index, checkout mapping, origin cards and selected-lines entry points.

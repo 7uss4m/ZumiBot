@@ -120,7 +120,9 @@ describe('the board sweep (wireTodos)', () => {
       scrubOf: () => new Map(),
       setTodoPush: () => {},
       watches: () => ({}) as never,
+      timeZone: async () => 'UTC',
       reminders: {
+        add: () => Promise.reject(new Error('unused')),
         closeCardsNotIn: (readOpen) => {
           if (closeThrows) return Promise.reject(new Error('disk full'))
           return reminders.closeCardsNotIn(readOpen)

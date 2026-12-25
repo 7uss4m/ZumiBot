@@ -1361,3 +1361,13 @@ describe('skills', () => {
       expect(s, s).toMatch(PLAIN)
   })
 })
+
+it('private automation transcripts read as missing and ordinary transcripts remain', async () => {
+  chats.set('private', {
+    meta: { ...chatMeta(), id: 'private', private: true },
+    items: [{ type: 'user', id: 's', text: 'secret-sentinel', ts: 1 }]
+  })
+  chats.set('ordinary', { meta: { ...chatMeta(), id: 'ordinary' }, items: [{ type: 'user', id: 'o', text: 'ordinary-sentinel', ts: 1 }] })
+  await expect(run({ op: 'chat_read', chat: 'private' })).rejects.toThrow('No chat with that id')
+  expect(await run({ op: 'chat_read', chat: 'ordinary' })).toContain('ordinary-sentinel')
+})

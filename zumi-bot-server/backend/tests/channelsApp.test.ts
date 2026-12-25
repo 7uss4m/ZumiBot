@@ -508,7 +508,16 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
 
   it('notifies the paired chat of a web turn only under its toggle, never twice for a channel turn, and a reply continues that chat', async () => {
     const { c } = await paired()
-    const OFF = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, reminders: false, workflow: false }
+    const OFF = {
+      waiting: false,
+      replied: false,
+      error: false,
+      routineFailed: false,
+      nightShift: false,
+      reminders: false,
+      twinReport: false,
+      workflow: false
+    }
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
     await c.call('chats:rename', web.id, 'Web plan')
     // Off (the default): a web turn tells Telegram nothing.
@@ -557,7 +566,16 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
     }
     const responses = await scriptCard('AskUserQuestion', input)
     const { c } = await paired()
-    const OFF = { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, reminders: false, workflow: false }
+    const OFF = {
+      waiting: false,
+      replied: false,
+      error: false,
+      routineFailed: false,
+      nightShift: false,
+      reminders: false,
+      twinReport: false,
+      workflow: false
+    }
     await c.call('channels:setNotify', 'telegram', { ...OFF, waiting: true })
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
     await c.call('chats:rename', web.id, 'Web ask')
@@ -596,6 +614,7 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
       routineFailed: false,
       nightShift: false,
       reminders: false,
+      twinReport: false,
       workflow: false
     })
     await c.call('channels:setAgents', 'telegram', [])
@@ -616,6 +635,7 @@ describe('Telegram channel', { timeout: 40_000 }, () => {
       routineFailed: false,
       nightShift: false,
       reminders: false,
+      twinReport: false,
       workflow: false
     })
     const web = await c.call<ChatMeta>('chats:create', 'tester', root)
@@ -644,6 +664,7 @@ describe('Telegram: the Night Shift morning report', { timeout: 60_000 }, () => 
       routineFailed: false,
       nightShift: true,
       reminders: false,
+      twinReport: false,
       workflow: false
     })
     const repo = join(root, 'repo')
@@ -790,6 +811,7 @@ describe('Telegram channel: reminders', { timeout: 40_000 }, () => {
           routineFailed: false,
           nightShift: false,
           reminders: false,
+          twinReport: false,
           workflow: false
         }) as Promise<unknown> as Promise<void>
     )

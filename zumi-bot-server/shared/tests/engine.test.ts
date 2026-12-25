@@ -223,8 +223,8 @@ test('sessionMark and markEngine: Claude is the absent mark, every other engine 
 })
 
 test('ENGINES lists every engine once, with its label', () => {
-  expect(ENGINES).toEqual(['claude', 'codex', 'agy', 'ollama', 'grok', 'acp', 'ag-ui'])
-  expect(ENGINES.map((e) => ENGINE_LABEL[e])).toEqual(['Claude', 'Codex', 'Antigravity', 'Ollama (Local)', 'Grok', 'ACP', 'AG-UI'])
+  expect(ENGINES).toEqual(['claude', 'codex', 'agy', 'ollama', 'grok', 'acp', 'ag-ui', 'local'])
+  expect(ENGINES.map((e) => ENGINE_LABEL[e])).toEqual(['Claude', 'Codex', 'Antigravity', 'Ollama (Local)', 'Grok', 'ACP', 'AG-UI', 'Local'])
 })
 
 test('engineCaps: ACP has bridges, btw, compact, files, memory, rooms and questions, plus Edit, Resend and Fork by reseeding (no rewind)', () => {
@@ -319,7 +319,7 @@ test('grok engine: provider, label, caps like agy, refusals', () => {
 })
 
 test('byEngine: a stored name no engine has gets the fallback, never a prototype member', () => {
-  const table = { claude: 1, codex: 2, agy: 5, ollama: 6, grok: 7, acp: 3, 'ag-ui': 4 }
+  const table = { claude: 1, codex: 2, agy: 5, ollama: 6, grok: 7, acp: 3, 'ag-ui': 4, local: 8 }
   expect(byEngine(table, 'codex', 0)).toBe(2)
   for (const name of ['toString', 'constructor', '__proto__', 'gemini']) expect(byEngine(table, name, 0)).toBe(0)
   expect(engineCaps('toString' as 'claude')).toEqual(engineCaps('claude'))
@@ -427,5 +427,5 @@ test('commentAskRefusal: an agent without bridges answers no comment, named by e
 })
 
 test('Compact is on wherever the summary turn can be held to a read-only session; a remote agent has none', () => {
-  expect(ENGINES.filter((e) => engineCaps(e).compact)).toEqual(['claude', 'codex', 'agy', 'grok', 'acp'])
+  expect(ENGINES.filter((e) => engineCaps(e).compact)).toEqual(['claude', 'codex', 'agy', 'grok', 'acp', 'local'])
 })

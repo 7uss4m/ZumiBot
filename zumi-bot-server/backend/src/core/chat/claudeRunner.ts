@@ -8,6 +8,7 @@ import { claudeRunEnv } from './runEnv'
 import type { Effort, RunMode, ServerMode } from '@zumibot/shared/chatRun'
 import type { RunHandle, RunOutcome } from '../engines/engine'
 import { killTree } from '../procKill'
+import { PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 
 /** The server-wide mode (Codex's two policies too); a single chat may start its process in its own (`RunMode`). */
 export type PermissionMode = ServerMode
@@ -133,6 +134,11 @@ export interface RunOptions {
    * thinking block) gets THOUGHT_NUDGE as the CLI's next turn instead of the end of stdin. Absent: none.
    */
   thoughtNudges?: number
+  /**
+   * Set for a run on a private chat's text. Only `private-local` (localEngine, whose run reaches nothing but the model server) starts;
+   * `private` is refused here, a second lock behind each caller's own refusal.
+   */
+  privacy?: 'private-local' | 'private'
   onEvent(e: RunEvent): void
 }
 
@@ -165,6 +171,11 @@ export function runClaude(o: RunOptions): RunHandle {
 
   const done = (async (): Promise<RunOutcome> => {
     try {
+      if (o.privacy === 'private') {
+        outcome.spawnError = PRIVATE_REFUSAL
+        finished = true
+        return outcome
+      }
       const st = await stat(o.cwd).catch(() => null)
       if (!st || !st.isDirectory()) {
         outcome.spawnError = `Folder not found: ${o.cwd}`

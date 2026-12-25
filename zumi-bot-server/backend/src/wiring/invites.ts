@@ -1,7 +1,8 @@
+import { chatSource, isPrivateChat, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import type { GuestMark, ChatMeta, ChatPush, QuestionAnswers } from '@zumibot/shared/types'
 import { turnKey, type TurnCost } from '@zumibot/shared/missionControl'
 import { engineChatMode, runMode, type ServerMode } from '@zumibot/shared/chatRun'
-import { chatEngine, engineCaps, spendCapRefusal } from '@zumibot/shared/engine'
+import { chatEngine, engineCaps, spendCapRefusal, isLocalAgent } from '@zumibot/shared/engine'
 import type { InviteCreate, InviteScope } from '@zumibot/shared/invite'
 import { newScratchFolder } from '../core/chat/scratchFolder'
 import type { AgentStore } from '../core/agents/agentStore'
@@ -88,7 +89,10 @@ export async function wireInvites(ctx: Pick<WiringContext, 'config' | 'dataDir' 
     isValid: async (id) => store.get(id) !== null,
     invite: (id) => store.get(id),
     anyLive: () => store.list().length > 0,
-    chatOf: (id) => chats.get(id),
+    chatOf: async (id) => {
+      const meta = await chats.get(id)
+      return isPrivateChat(meta) ? null : meta
+    },
     log
   })
   const service = new InviteService({
@@ -96,9 +100,9 @@ export async function wireInvites(ctx: Pick<WiringContext, 'config' | 'dataDir' 
     mode: ctx.config.mode,
     chatTitle: async (id) => {
       const m = await chats.get(id)
-      return m === null ? null : m.title || 'Untitled chat'
+      return m === null || isPrivateChat(m) ? null : m.title || 'Untitled chat'
     },
-    agentExists: async (name) => (await needs.agents.list()).some((a) => a.name === name && a.error === null),
+    agentExists: async (name) => (await needs.agents.list()).some((a) => a.name === name && a.error === null && !isLocalAgent(a)),
     closeGuest: (id) => guestHub.closeSession(id),
     stopChat: (id) => needs.stopChat(id),
     chatsOf: async (id) => (await chats.list()).filter((m) => m.invite === id).map((m) => m.id),
@@ -132,6 +136,7 @@ export async function wireInvites(ctx: Pick<WiringContext, 'config' | 'dataDir' 
       feed: guestHub.feed,
       chat: (id) => chats.get(id),
       loadItems: async (id) => {
+        if (chatSource(await chats.get(id)) === 'private') return []
         const held = needs.feed.peek(id)
         return held !== null ? [...held] : chats.loadItems(id)
       },
@@ -156,6 +161,8 @@ export async function wireInvites(ctx: Pick<WiringContext, 'config' | 'dataDir' 
   // The owner's view of the service: each change also tells every tab.
   const invites = {
     create: async (o: InviteCreate) => {
+      if (o.scope.kind === 'chat' && isPrivateChat(await chats.get(o.scope.chatId)))
+        throw new Error("Private chats can't be shared with a guest.")
       const r = await service.create(o)
       changed()
       return r

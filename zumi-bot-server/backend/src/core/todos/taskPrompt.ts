@@ -41,13 +41,17 @@ function commentsBlock(comments: readonly TodoComment[], heading: string): strin
   return [heading, ...more, ...kept].join('\n\n')
 }
 
+/** The start of `taskMessage`: the card's title and notes, where a `/command` the card asks for is written (not its comments). */
+export function taskHead(item: Pick<TodoItem, 'text' | 'description'>): string {
+  return item.description ? `Task: ${item.text}\n\n${item.description}` : `Task: ${item.text}`
+}
+
 /**
  * The first message of a task's chat: the card's title, notes and comments (its files go as the message's attachments).
  * Plain, as a user bubble shows it.
  */
 export function taskMessage(item: Pick<TodoItem, 'text' | 'description' | 'comments'>): string {
-  const parts = [`Task: ${item.text}`]
-  if (item.description) parts.push(item.description)
+  const parts = [taskHead(item)]
   const comments = liveComments(item)
   if (comments.length > 0) parts.push(commentsBlock(comments, 'Comments on the card:'))
   return parts.join('\n\n')

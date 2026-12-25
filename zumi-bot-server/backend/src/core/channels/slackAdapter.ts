@@ -126,6 +126,8 @@ export function slackMessageOf(event: SlackEvent, eventId: string, team: string,
   const raw = event.text ?? ''
   const mention = botUser ? `<@${botUser}>` : null
   const mentioned = !direct && mention !== null && raw.includes(mention)
+  const othersMentioned =
+    !direct && ([...raw.matchAll(/<@([A-Z0-9]+)/g)].some((x) => x[1] !== botUser) || /<!(subteam\^|here|channel|everyone)/.test(raw))
   // The bot's own mention is not part of what the user said to the agent.
   const text = (mention ? raw.split(mention).join('') : raw)
     .replace(/^\s+/, '')
@@ -149,6 +151,7 @@ export function slackMessageOf(event: SlackEvent, eventId: string, team: string,
     from: { id: `${team}:${event.user}`, name: event.user },
     direct,
     mentioned,
+    othersMentioned,
     text,
     replyTo: direct && inThread ? event.thread_ts! : null,
     files,

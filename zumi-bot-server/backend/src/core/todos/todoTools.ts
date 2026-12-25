@@ -28,6 +28,7 @@ import {
   isTime,
   type WatchThen
 } from '@zumibot/shared/watches'
+import { REMINDER_TEXT_MAX } from '@zumibot/shared/reminders'
 
 export type TodoCall =
   | { op: 'list' }
@@ -35,6 +36,7 @@ export type TodoCall =
   | { op: 'check'; ids: string[]; done: boolean }
   | { op: 'remove'; ids: string[] }
   | { op: 'edit'; items: TodoAgentEdit[] }
+  // An added or edited item's `parent_id` is `parentId` here; parseTodoWire maps it back.
   // The wire form is the tool's own (the server parses the bridge's call again), so `question` stays `question`.
   | { op: 'ask_user'; questions: { question: string; options: string[] }[]; id?: string }
   | { op: 'ready_for_review'; summary: string; id?: string }
@@ -46,6 +48,17 @@ export type TodoCall =
   | ({ op: 'edit_watch'; id: string } & WatchFields)
   | { op: 'list_watches' }
   | { op: 'stop_watch'; id: string }
+  // The tool's `card_id` is `cardId` here; parseTodoWire maps it back.
+  | ({ op: 'remind' } & RemindFields)
+
+export interface RemindFields {
+  text: string
+  when: string
+  cardId?: string
+}
+
+/** Long enough for any time words the /remind grammar reads ("next week", "dec 24 9:30pm"). */
+export const REMIND_WHEN_MAX = 100
 
 export interface WatchFields {
   name: string
@@ -63,12 +76,14 @@ export interface TodoAgentAdd {
   priority?: TodoPriority
   assignee?: string | null // an agent handle or 'user'; null or absent: nobody
   folder?: string // where an agent's chat runs; absent: the agent's own folder
+  parentId?: string // the main task it goes under
 }
 
 export interface TodoAgentEdit {
   id: string
   text?: string
   description?: string
+  parentId?: string | null // the main task it goes under; null: a card of its own
   priority?: TodoPriority | null // null clears it
   assignee?: string | null // null: nobody
   folder?: string
@@ -143,7 +158,7 @@ export const todoTools = [
   },
   {
     name: 'add',
-    description: `Add to-dos only when the user's message asks for a to-do list: one short actionable line each about something the user has to do (with its link if there is one) and a description that holds everything needed to act on it, up to ${TODO_ADD_MAX} per call, skipping anything already open even when worded differently, and using the reply's own headings as group.`,
+    description: `Add to-dos only when the user's message asks for a to-do list or for subtasks, or to split the card you are working on into steps (parent_id): one short actionable line each about something the user has to do (with its link if there is one) and a description that holds everything needed to act on it, up to ${TODO_ADD_MAX} per call, skipping anything already open even when worded differently, and using the reply's own headings as group.`,
     inputSchema: {
       type: 'object' as const,
       required: ['items'],
@@ -166,7 +181,12 @@ export const todoTools = [
               },
               priority: prioritySchema,
               assignee: assigneeSchema,
-              folder: folderSchema
+              folder: folderSchema,
+              parent_id: {
+                ...idSchema,
+                description:
+                  'Makes the item a subtask of this card (its id from list): any card on the board that is not a subtask itself. Leave out for a card of its own.'
+              }
             }
           }
         }
@@ -191,7 +211,7 @@ export const todoTools = [
   },
   {
     name: 'edit',
-    description: `Change to-dos already on the board, only when the user asks you to: title, description, priority, assignee (with folder) and status (its column), up to ${TODO_ADD_MAX} per call; give only the fields that change, an empty description clears it and null clears priority or assignee. Assignee and status do what the same change on the board does: To do starts the assigned agent. Never remove and re-add a card to change it.`,
+    description: `Change to-dos already on the board, only when the user asks you to: title, description, priority, assignee (with folder), status (its column), or parent_id to turn a card into a subtask of another card or a subtask into a card of its own, up to ${TODO_ADD_MAX} per call; give only the fields that change, an empty description clears it and null clears priority or assignee. Assignee and status do what the same change on the board does: To do starts the assigned agent. Never remove and re-add a card to change it.`,
     inputSchema: {
       type: 'object' as const,
       required: ['items'],
@@ -211,7 +231,14 @@ export const todoTools = [
               priority: { type: ['string', 'null'], enum: [...TODO_PRIORITIES, null], description: `${PRIORITY_HELP} null clears it.` },
               assignee: assigneeSchema,
               folder: folderSchema,
-              status: statusSchema
+              status: statusSchema,
+              parent_id: {
+                type: ['string', 'null'],
+                minLength: 1,
+                maxLength: 128,
+                description:
+                  'The id of the card this one becomes a subtask of (not a subtask itself; a card with subtasks cannot become one), or null to make a subtask a card of its own.'
+              }
             }
           }
         }
@@ -304,6 +331,32 @@ export const todoTools = [
     name: 'stop_watch',
     description: "Delete one of this chat's watches, once its goal is met or when the user asks you to stop it.",
     inputSchema: { type: 'object' as const, required: ['id'], additionalProperties: false, properties: { id: idSchema } }
+  },
+  {
+    name: 'remind',
+    description:
+      'Set a one-time reminder for the user, only when they ask to be reminded of something. At that time ZumiBot notifies them on every device and paired channel and keeps it in their Inbox, even after this chat ends; it costs no turn and you are not called. The answer says when it fires: tell the user that time. For a reminder tied to a card, give card_id. Never use CronCreate, ScheduleWakeup or a sleep for this: they die when your reply ends.',
+    inputSchema: {
+      type: 'object' as const,
+      required: ['text', 'when'],
+      additionalProperties: false,
+      properties: {
+        text: {
+          type: 'string',
+          minLength: 1,
+          maxLength: REMINDER_TEXT_MAX,
+          description: 'What to remind the user of, as a short note to them (it is the notification body).'
+        },
+        when: {
+          type: 'string',
+          minLength: 1,
+          maxLength: REMIND_WHEN_MAX,
+          description:
+            "Time words in the user's time zone: in 10m, in 2h, 5pm, 17:30, tomorrow 9am, friday 14:00, next week, dec 24 9am. A day alone means 09:00."
+        },
+        card_id: idSchema
+      }
+    }
   }
 ]
 
@@ -346,12 +399,13 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       const items = args.items.map((raw) => {
         if (
           !record(raw) ||
-          !exact(raw, ['text', 'group', 'description', 'priority', 'assignee', 'folder']) ||
+          !exact(raw, ['text', 'group', 'description', 'priority', 'assignee', 'folder', 'parent_id']) ||
           typeof raw.text !== 'string' ||
           (raw.group !== undefined && raw.group !== null && typeof raw.group !== 'string') ||
-          (raw.description !== undefined && typeof raw.description !== 'string')
+          (raw.description !== undefined && typeof raw.description !== 'string') ||
+          !optionalId(raw.parent_id)
         )
-          throw bad('each item is {text, group?, description?, priority?, assignee?, folder?}')
+          throw bad('each item is {text, group?, description?, priority?, assignee?, folder?, parent_id?}')
         if (raw.priority !== undefined && !isTodoPriority(raw.priority)) throw bad(PRIORITY_BAD)
         const who = assigneeOf(raw)
         const text = normalizeTodoText(raw.text)
@@ -359,6 +413,7 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
         if (raw.group !== undefined) item.group = raw.group === null ? null : cutGroup(raw.group)
         if (typeof raw.description === 'string') item.description = cutBlock(raw.description, TODO_AGENT_DESC_MAX)
         if (raw.priority !== undefined) item.priority = raw.priority as TodoPriority
+        if (typeof raw.parent_id === 'string') item.parentId = raw.parent_id
         Object.assign(item, who)
         return item
       })
@@ -372,25 +427,27 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       return { op: 'remove', ids: ids(args.ids) }
     case 'edit': {
       if (!exact(args, ['items']) || !Array.isArray(args.items) || args.items.length === 0)
-        throw bad('items must be a list of {id, text?, description?, priority?, assignee?, folder?, status?}')
+        throw bad('items must be a list of {id, text?, description?, priority?, assignee?, folder?, status?, parent_id?}')
       // The count rule is the service's sentence, as add's; this only bounds memory.
       if (args.items.length > 1000) throw bad('too many items')
       const items = args.items.map((raw) => {
         if (
           !record(raw) ||
-          !exact(raw, ['id', 'text', 'description', 'priority', 'assignee', 'folder', 'status']) ||
+          !exact(raw, ['id', 'text', 'description', 'priority', 'assignee', 'folder', 'status', 'parent_id']) ||
           typeof raw.id !== 'string' ||
           raw.id.length === 0 ||
           raw.id.length > 128 ||
           (raw.text !== undefined && typeof raw.text !== 'string') ||
           (raw.description !== undefined && typeof raw.description !== 'string') ||
+          (raw.parent_id !== undefined && raw.parent_id !== null && !optionalId(raw.parent_id)) ||
           (raw.text === undefined &&
             raw.description === undefined &&
             raw.priority === undefined &&
             raw.assignee === undefined &&
-            raw.status === undefined)
+            raw.status === undefined &&
+            raw.parent_id === undefined)
         )
-          throw bad('each item is {id, text?, description?, priority?, assignee?, folder?, status?} with at least one of them')
+          throw bad('each item is {id, text?, description?, priority?, assignee?, folder?, status?, parent_id?} with at least one of them')
         if (raw.priority !== undefined && raw.priority !== null && !isTodoPriority(raw.priority)) throw bad(PRIORITY_BAD)
         if (raw.status === 'done') throw bad('mark a card done with check, not edit')
         if (raw.status !== undefined && !TODO_AGENT_STATUSES.includes(raw.status as TodoAgentStatus))
@@ -400,6 +457,7 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
         if (typeof raw.text === 'string') item.text = normalizeTodoText(raw.text)
         if (typeof raw.description === 'string') item.description = cutBlock(raw.description, TODO_AGENT_DESC_MAX)
         if (raw.priority !== undefined) item.priority = raw.priority as TodoPriority | null
+        if (raw.parent_id !== undefined) item.parentId = raw.parent_id as string | null
         Object.assign(item, who)
         if (raw.status !== undefined) item.status = raw.status as TodoAgentStatus
         return item
@@ -468,6 +526,20 @@ export function parseTodoCall(name: string, args: unknown): TodoCall {
       if (!exact(args, ['id']) || typeof args.id !== 'string' || args.id.length === 0 || args.id.length > 128)
         throw bad('stop_watch takes an id')
       return { op: 'stop_watch', id: args.id }
+    case 'remind': {
+      if (
+        !exact(args, ['text', 'when', 'card_id']) ||
+        typeof args.text !== 'string' ||
+        typeof args.when !== 'string' ||
+        !optionalId(args.card_id)
+      )
+        throw bad('remind takes text, when and an optional card_id')
+      const text = args.text.trim(),
+        when = args.when.replace(/\s+/g, ' ').trim()
+      if (text.length === 0 || text.length > REMINDER_TEXT_MAX) throw bad(`text must be 1 to ${REMINDER_TEXT_MAX} characters`)
+      if (when.length === 0 || when.length > REMIND_WHEN_MAX) throw bad(`when must be 1 to ${REMIND_WHEN_MAX} characters`)
+      return { op: 'remind', text, when, ...(typeof args.card_id === 'string' ? { cardId: args.card_id } : {}) }
+    }
     default:
       throw bad('unknown tool')
   }
@@ -561,6 +633,12 @@ function thenStep(raw: unknown): WatchThen {
 export function parseTodoWire(call: unknown): TodoCall {
   if (!record(call) || typeof call.op !== 'string') throw bad('missing op')
   const { op, ...args } = call
+  if ((op === 'add' || op === 'edit') && Array.isArray(args.items))
+    args.items = args.items.map((i: unknown) => {
+      if (!record(i) || !('parentId' in i)) return i
+      const { parentId, ...rest } = i
+      return { ...rest, parent_id: parentId }
+    })
   // The bridge sends the parsed call, whose `endsInDays` is `ends_in_days` and `fileId` is `file_id`.
   if ((op === 'watch' || op === 'edit_watch') && 'endsInDays' in args) {
     args.ends_in_days = args.endsInDays
@@ -569,6 +647,10 @@ export function parseTodoWire(call: unknown): TodoCall {
   if (op === 'get_files' && 'fileId' in args) {
     args.file_id = args.fileId
     delete args.fileId
+  }
+  if (op === 'remind' && 'cardId' in args) {
+    args.card_id = args.cardId
+    delete args.cardId
   }
   return parseTodoCall(op, args)
 }

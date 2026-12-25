@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import { rewriteIssue } from '@zumibot/shared/rewrite'
 import type { ChatStore } from '../store/chatStore'
 import { rewriteContext, type RewriteInput } from './rewrite'
@@ -22,6 +23,7 @@ export class Rewrites {
     if (this.closed) return null
     const meta = await this.d.store.get(chatId)
     if (!meta) throw new Error('No such chat')
+    if (chatSource(meta) === 'private') return null
     const { agents, lastReply } = rewriteContext(meta, await this.d.store.loadItems(chatId))
     const input: RewriteInput = {
       agents: await Promise.all(agents.map(async (name) => ({ name, description: await this.d.description(name) }))),

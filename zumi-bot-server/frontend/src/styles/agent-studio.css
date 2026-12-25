@@ -173,6 +173,10 @@
   background: var(--bg-hover);
   color: var(--fg);
 }
+.btn.ghost.danger-outline,
+.btn.ghost.danger-outline:hover:not(:disabled) {
+  color: var(--error);
+}
 /* More (⋯): an icon button the height of the bar's others. */
 .editor-bar .btn.editor-more {
   width: 32px;

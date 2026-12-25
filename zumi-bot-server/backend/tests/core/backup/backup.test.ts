@@ -76,11 +76,15 @@ afterEach(async () => {
 })
 
 describe('backupScope', () => {
+  it('keeps proofs local', () => {
+    expect(keptHere('proofs')).toBe(true)
+  })
   it('keeps this machine’s own files out', () => {
     for (const top of [
       'auth.json',
       'Auth.JSON',
       'jev.json',
+      'local.json',
       'voice.json',
       'audit',
       'processes',
@@ -88,6 +92,7 @@ describe('backupScope', () => {
       'notify-vapid.json',
       'channel-tokens.json',
       'peers.json',
+      'web-pick.json',
       'peer-chats',
       'night-shift.json',
       'remembering.json',

@@ -43,6 +43,10 @@ describe('wslLaunch', () => {
     expect(l.env['WSLENV']).toMatch(/:ZUMIBOT_LOCAL_UPDATES\/p$/)
   })
 
+  it('forwards a take-over, so the button works for a server inside WSL', () => {
+    expect(wslLaunch('C:\\s.mjs', { ZUMIBOT_TAKE_OVER: '1' }).env['WSLENV']).toContain('ZUMIBOT_TAKE_OVER/u')
+  })
+
   it('names what is missing for each launch failure', () => {
     expect(wslStartError(null, Object.assign(new Error('x'), { code: 'ENOENT' }))).toMatch(/WSL is not installed.*wsl --install/)
     expect(wslStartError(NO_NODE_EXIT)).toMatch(/Node.js is not installed in WSL/)

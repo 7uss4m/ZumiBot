@@ -1,3 +1,4 @@
+import { chatSource, isPrivateChat } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import { CLAUDE_CODE_SETTINGS, routinesPath, workflowsPath } from '@zumibot/shared/appPaths'
 import { EXT_TEXT } from '@zumibot/shared/extensions'
@@ -263,7 +264,9 @@ export class AutomationService {
         return json(await this.workflowDelete(call.id, call.name))
       case 'chat_read': {
         const meta = await this.chat(call.chat)
-        return chatTranscript(meta, await this.d.chats.loadItems(meta.id))
+        const items = await this.d.chats.loadItems(meta.id)
+        if (chatSource(await this.d.chats.get(meta.id)) === 'private') throw new Error(NO_CHAT)
+        return chatTranscript(meta, items)
       }
       case 'recording_get':
         return json(await this.recordingGet(call.id))
@@ -315,7 +318,7 @@ export class AutomationService {
     const id = chatIdFrom(text)
     const meta = id === null ? null : await this.d.chats.get(id)
     // A website visitor's chat is not Zumi Bot's to read, or a routine's to post into: its words are not the owner's.
-    if (!meta || isEmbedChat(meta)) throw new Error(NO_CHAT)
+    if (!meta || isPrivateChat(meta) || isEmbedChat(meta)) throw new Error(NO_CHAT)
     return meta
   }
 
@@ -360,7 +363,7 @@ export class AutomationService {
     if (t.kind === 'new-chat') return `New chat with @${t.agent}`
     if (t.kind === 'new-group') return `New room with ${t.members.map((m) => `@${m}`).join(', ')}`
     const meta = await this.d.chats.get(t.chatId)
-    if (!meta) return `Chat ${t.chatId} (deleted)`
+    if (!meta || isPrivateChat(meta)) return `Chat ${t.chatId} (deleted)`
     return `${isGroup(meta) ? 'Room' : 'Chat'} "${meta.title}" (${t.chatId})`
   }
 
@@ -446,7 +449,7 @@ export class AutomationService {
         if (s.kind !== 'room') return s
         if (s.members) return s // built from agents: there is no template room to name
         const meta = s.room ? await this.d.chats.get(s.room) : null
-        return { ...s, roomTitle: meta && isGroup(meta) ? meta.title : null }
+        return { ...s, roomTitle: meta && !isPrivateChat(meta) && isGroup(meta) ? meta.title : null }
       })
     )
     return { ...authored, steps, problems: problemTexts(w, await this.d.workflowProblems(w)), path: workflowsPath(w.id) }

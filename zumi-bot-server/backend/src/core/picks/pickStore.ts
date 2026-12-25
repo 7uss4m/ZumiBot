@@ -21,6 +21,10 @@ export interface PickRecord {
   messageId?: string
   messageText?: string
   role?: PickRole
+  /** Picked in the user's own Chrome: ZumiBot's browser is not signed in there, so it is never shot again and has no card. */
+  own?: true
+  /** The user left the picture out: no before-shot exists. */
+  withheld?: true
   after?: { state: PickShotState; notes: PickNote[]; error?: string; at?: number }
 }
 

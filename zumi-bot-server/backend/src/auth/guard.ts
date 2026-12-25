@@ -12,6 +12,10 @@ import type { Limiter } from './rateLimit'
 import { createAuthRoutes } from './routes'
 
 export const SESSION_COOKIE = 'cb_session'
+/** Over https the cookie takes a __Host- name: a browser refuses one set by another host (a preview subdomain) or with a Domain. */
+export const HOST_SESSION_COOKIE = '__Host-cb_session'
+export const sessionCookieName = (secure: boolean): string => (secure ? HOST_SESSION_COOKIE : SESSION_COOKIE)
+export const isSecureOrigin = (origin: string): boolean => origin.startsWith('https:')
 export const LOCAL_COOKIE = 'cb_local'
 
 /** First occurrence wins, so a duplicate cookie cannot override the one the browser sent first. */
@@ -22,6 +26,17 @@ export function parseCookies(header: string | string[] | undefined): Map<string,
     if (i < 1) continue
     const name = part.slice(0, i).trim()
     if (!out.has(name)) out.set(name, part.slice(i + 1).trim())
+  }
+  return out
+}
+
+/** Every value sent under one cookie name, in header order (parseCookies keeps only the first). */
+export function parseCookieAll(header: string | string[] | undefined, name: string): string[] {
+  const out: string[] = []
+  for (const part of String(header ?? '').split(';')) {
+    const i = part.indexOf('=')
+    if (i < 1 || part.slice(0, i).trim() !== name) continue
+    out.push(part.slice(i + 1).trim())
   }
   return out
 }
@@ -75,16 +90,27 @@ function secretEquals(a: string, b: string): boolean {
 export interface Guard {
   authorize(req: IncomingMessage): Promise<boolean>
   originOk(req: IncomingMessage, opts?: { upgrade?: boolean }): Promise<boolean>
-  /** The raw session cookie value, or null. */
+  /** The first session cookie value that validates (a planted duplicate cannot lock the owner out), else null. */
   token(req: IncomingMessage): string | null
   sessionKey(req: IncomingMessage): string
 }
 
 export function createGuard(o: { config: Config; auth: AuthStore }): Guard {
   const { config, auth } = o
+  const name = config.mode === 'local' ? LOCAL_COOKIE : sessionCookieName(isSecureOrigin(config.origin))
+  const candidates = (req: IncomingMessage): string[] => parseCookieAll(req.headers.cookie, name).filter(Boolean)
+  const valid = async (t: string): Promise<boolean> =>
+    config.mode === 'local' ? !!config.localSecret && secretEquals(t, config.localSecret) : await auth.checkSession(t)
+  // Every duplicate is tried; the first that validates wins. Sync callers (token) get the first one that is valid.
+  const verified = new WeakMap<IncomingMessage, string | null>()
+  const pick = async (req: IncomingMessage): Promise<string | null> => {
+    for (const t of candidates(req)) if (await valid(t)) return t
+    return null
+  }
   const token = (req: IncomingMessage): string | null => {
-    const v = parseCookies(req.headers.cookie).get(config.mode === 'local' ? LOCAL_COOKIE : SESSION_COOKIE)
-    return v ? v : null
+    if (verified.has(req)) return verified.get(req)!
+    // Not yet checked (a caller that skipped authorize): fall back to the first value; authorize still gates it.
+    return candidates(req)[0] ?? null
   }
   return {
     token,
@@ -94,10 +120,9 @@ export function createGuard(o: { config: Config; auth: AuthStore }): Guard {
     },
     async authorize(req) {
       try {
-        const t = token(req)
-        if (!t) return false
-        if (config.mode === 'local') return !!config.localSecret && secretEquals(t, config.localSecret)
-        return await auth.checkSession(t)
+        const t = await pick(req)
+        verified.set(req, t)
+        return t !== null
       } catch {
         return false // a broken auth file must lock people out, not let them in
       }

@@ -311,6 +311,8 @@ export const EXT_TEXT = {
     'An ACP agent keeps its own servers, plugins, skills and hooks in its own configuration. ZumiBot does not read or change them.',
   // A remote agent gets no probe either: whatever it runs is on its server.
   aguiUnsupported: 'A remote agent keeps its own servers, plugins, skills and hooks on its server. ZumiBot does not read or change them.',
+  // A Local agent's runs are cut off from all of the user's setup (localArgs.ts).
+  localUnsupported: 'A Local agent runs without your servers, plugins, skills and hooks, so its chats stay on this machine.',
   badName: 'A name may hold only letters, digits, spaces and . : @ _ - and be at most 100 characters.',
   reservedName: 'Names starting with zumibot_ are reserved for ZumiBot.',
   vaultMissing: (env: string) => `Not started: no Vault key ${env} is granted to this agent.`,

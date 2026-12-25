@@ -27,6 +27,7 @@ function setup(over: Partial<ChatMeta> = {}, goalFailed?: (chatId: string, final
   let n = 0
   let running = false
   const settled = vi.fn()
+  const onEnded = vi.fn()
   const start = vi.fn(async () => `p_${String(++n).padStart(10, '0')}`)
   const stop = vi.fn(async () => {})
   const submit = vi.fn(async (_c: string, text: string, run: { processId: string }) => {
@@ -49,6 +50,7 @@ function setup(over: Partial<ChatMeta> = {}, goalFailed?: (chatId: string, final
     running: () => running,
     ...(goalFailed ? { goalFailed } : {}),
     settled,
+    ended: onEnded,
     now: () => 100
   })
   const turn = (o: Partial<TurnEnd> = {}): TurnEnd => ({ chatId: 'c1', agent: 'dev', outcome: 'ok', ...o })
@@ -69,7 +71,7 @@ function setup(over: Partial<ChatMeta> = {}, goalFailed?: (chatId: string, final
     check: true,
     ...o
   })
-  return { loop, meta, items, start, stop, submit, turn, ended, settled, setRunning: (v: boolean) => (running = v) }
+  return { loop, meta, items, start, stop, submit, turn, ended, settled, onEnded, setRunning: (v: boolean) => (running = v) }
 }
 
 describe('CheckLoop', () => {
@@ -247,5 +249,56 @@ describe('CheckLoop', () => {
       await loop.set('c1', null)
       expect(meta.check).toBeUndefined()
     })
+  })
+})
+
+describe('proof check lifecycle', () => {
+  it('reports a pass once, including duplicate process ends', async () => {
+    const s = setup()
+    s.loop.turnEnded(s.turn())
+    await settle()
+    const event = s.ended(0)
+    s.loop.runEnded(event)
+    s.loop.runEnded(event)
+    await settle()
+    expect(s.onEnded.mock.calls).toEqual([['c1', 'passed', false]])
+  })
+  it('reports refused starts without changing settled', async () => {
+    const s = setup()
+    s.start.mockRejectedValueOnce(new Error('refused'))
+    expect(await s.loop.rerun('c1')).toBe(false)
+    expect(s.onEnded.mock.calls).toEqual([['c1', 'notRun', true]])
+    expect(s.settled).not.toHaveBeenCalled()
+  })
+  it('keeps rerun on follow-up rounds', async () => {
+    const s = setup()
+    expect(await s.loop.follows(s.turn())).toBe(true)
+    expect(await s.loop.rerun('c1')).toBe(true)
+    s.loop.runEnded(s.ended(1))
+    await settle()
+    s.loop.turnEnded(s.turn())
+    await settle()
+    s.loop.runEnded(s.ended(0))
+    await settle()
+    expect(s.onEnded.mock.calls).toEqual([['c1', 'passed', true]])
+  })
+  it.each([null, { command: 'other', rounds: 2 }])('reports clearing or replacing once', async (check) => {
+    const s = setup()
+    s.loop.turnEnded(s.turn())
+    await settle()
+    const event = s.ended(0)
+    await s.loop.set('c1', check)
+    s.loop.runEnded(event)
+    await settle()
+    expect(s.onEnded.mock.calls).toEqual([['c1', 'notRun', false]])
+  })
+  it('does not report a check superseded by a running turn', async () => {
+    const s = setup()
+    s.loop.turnEnded(s.turn())
+    await settle()
+    s.setRunning(true)
+    s.loop.runEnded(s.ended(0))
+    await settle()
+    expect(s.onEnded).not.toHaveBeenCalled()
   })
 })

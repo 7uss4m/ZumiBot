@@ -14,6 +14,8 @@ export function TodoFilters({
   assignees,
   creators,
   folded = false,
+  showSubtasks,
+  onShowSubtasks,
   showDone,
   onShowDone
 }: {
@@ -23,6 +25,9 @@ export function TodoFilters({
   assignees: string[]
   creators: string[]
   folded?: boolean
+  /** Both views: list subtasks as cards of their own, or only inside their main task. */
+  showSubtasks: boolean
+  onShowSubtasks: (on: boolean) => void
   /** Grid only; absent on Kanban, whose Done column always shows. */
   showDone?: boolean
   onShowDone?: (on: boolean) => void
@@ -103,6 +108,19 @@ export function TodoFilters({
           Clear filters
         </button>
       )}
+      <button
+        type="button"
+        className={showSubtasks ? 'board-switch on' : 'board-switch'}
+        data-testid="board-show-subtasks"
+        role="switch"
+        aria-checked={showSubtasks}
+        onClick={() => onShowSubtasks(!showSubtasks)}
+      >
+        <span className="board-switch-track" aria-hidden="true">
+          <span className="board-switch-thumb" />
+        </span>
+        Show subtasks
+      </button>
       {onShowDone && (
         <button
           type="button"

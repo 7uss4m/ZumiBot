@@ -247,8 +247,18 @@ export class RoutedTodos implements TodoIpcService, TurnHooks {
     await this.d.client.hook({ op: 'markSeen', chatId, agent, turn: '', link: {}, args: { rev } }).catch(() => undefined)
   }
 
+  /** Reminders are this server's own (agentReminders), so they stay in the local touch even on a hub turn. */
+  noteReminder(turn: string, r: { text: string; at: number }): void {
+    this.d.local.noteReminder(turn, r)
+  }
+
   touch(turn: string): TodoTouch | null {
-    if (this.remoteTurns.has(turn)) return this.remoteTurns.get(turn) ?? null
+    if (this.remoteTurns.has(turn)) {
+      const hub = this.remoteTurns.get(turn) ?? null
+      const reminded = this.d.local.touch(turn)?.reminded
+      if (!reminded?.length) return hub
+      return { ...(hub ?? { added: 0, ticked: [], unticked: [], removed: [] }), reminded }
+    }
     return this.d.local.touch(turn)
   }
 

@@ -14,7 +14,7 @@ import { TODO_ID_MAX, bool, str, strings, todoId } from '../args'
 import type { HandlerContext } from './context'
 import type { AreaHandlers, HandlerDeps } from './deps'
 
-export type TodosHandlerDeps = Pick<HandlerDeps, 'nightShift' | 'todos' | 'hubAssignees'>
+export type TodosHandlerDeps = Pick<HandlerDeps, 'nightShift' | 'todos' | 'hubAssignees' | 'proof'>
 
 const TODO_IDS_MAX = 200
 
@@ -113,7 +113,7 @@ function todoIds(v: unknown): string[] {
 function todoCreateInput(v: unknown): TodoCreateInput {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new TypeError('input must be an object')
   const o = v as Record<string, unknown>
-  if (Object.keys(o).some((k) => !['text', 'description', 'chatId', 'itemId', 'assignee', 'folder', 'priority'].includes(k)))
+  if (Object.keys(o).some((k) => !['text', 'description', 'chatId', 'itemId', 'assignee', 'folder', 'priority', 'parentId'].includes(k)))
     throw new TypeError('input has an unknown key')
   return {
     text: boundedText(o['text'], 'text'),
@@ -122,7 +122,8 @@ function todoCreateInput(v: unknown): TodoCreateInput {
     ...(o['itemId'] !== undefined ? { itemId: o['itemId'] === null ? null : str(o['itemId'], 'itemId') } : {}),
     ...(o['assignee'] !== undefined ? { assignee: assigneeArg(o['assignee']) } : {}),
     ...(o['folder'] !== undefined ? { folder: o['folder'] === null ? null : str(o['folder'], 'folder') } : {}),
-    ...(o['priority'] !== undefined ? { priority: priorityArg(o['priority']) } : {})
+    ...(o['priority'] !== undefined ? { priority: priorityArg(o['priority']) } : {}),
+    ...(o['parentId'] !== undefined ? { parentId: str(o['parentId'], 'parentId') } : {})
   }
 }
 
@@ -133,7 +134,7 @@ export function createTodosHandlers(
 ): AreaHandlers {
   const { taskCards, commentAsks, attemptSets } = ctx
   return {
-    'todos:board': () => d.todos.board(),
+    'todos:board': async () => ({ ...(await d.todos.board()), ...(d.proof ? { proofHost: await d.proof.host() } : {}) }),
     'todos:assignees': async () => (d.hubAssignees ? d.hubAssignees() : []),
     // A chat's side panel: the live items made in it.
     'todos:list': (chatId) => d.todos.list(str(chatId, 'chatId')),
@@ -146,10 +147,12 @@ export function createTodosHandlers(
     'todos:edit': (id, patch) => d.todos.userEdit(todoId(id), todoCardEdit(patch)),
     'todos:assign': (id, assignee, folder) =>
       taskCards.assign(todoId(id), assigneeArg(assignee), folder === null ? null : str(folder, 'folder')),
+    'todos:setFolder': (id, folder) => taskCards.setFolder(todoId(id), folder === null ? null : str(folder, 'folder')),
     'todos:answer': (id, answers) => taskCards.answer(todoId(id), todoAnswers(answers)),
     'todos:reply': (id, text) => taskCards.reply(todoId(id), boundedText(text, 'text')),
     'todos:move': (id, status) => taskCards.move(todoId(id), todoStatus(status)),
     'todos:setPriority': async (id, priority) => void (await d.todos.userSetPriority(todoId(id), priorityArg(priority))),
+    'todos:setParent': (id, parentId) => d.todos.userSetParent(todoId(id), parentId === null ? null : todoId(parentId)),
     'todos:setNightAttempts': async (id, agents, folder) =>
       void (await taskCards.setNightAttempts(todoId(id), nightAgents(agents), folder === null ? null : str(folder, 'folder'))),
     'todos:comment': (id, text, replyTo, files) =>

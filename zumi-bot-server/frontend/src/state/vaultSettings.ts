@@ -1,3 +1,4 @@
+import { displayName } from '@zumibot/shared/agentName'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import type { AgentSummary } from '@zumibot/shared/types'
 import {
@@ -231,6 +232,28 @@ export function draftErrors(d: VaultDraft, others: readonly VaultListItem[]): Dr
     }
   }
   return e
+}
+
+const words = (s: string): string[] =>
+  s
+    .toLowerCase()
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+
+/**
+ * Advice for a value the server masks wherever it appears (`minLength`: 0 when any length is masked). A plain word or part of an
+ * agent's name turns up in ordinary text, and every "[hidden by vault]" in its place shows readers what the secret is.
+ */
+export function maskWarning(value: string, minLength: number, agentNames: readonly string[]): string | null {
+  const v = value.trim()
+  if (v === '' || v.length < minLength) return null
+  const want = words(v).join(' ')
+  const agent = agentNames.find((n) => words(n).join(' ') === want || words(n).includes(want))
+  if (agent !== undefined)
+    return `This is part of the agent name ${displayName(agent)}, so that name would be hidden wherever it appears, which shows what the secret is. Use a longer, random value.`
+  if (/^[\p{L}' -]+$/u.test(v))
+    return 'This is a plain word, so it would be hidden wherever it appears in chats and channels, which shows what the secret is. Use a longer, random value.'
+  return null
 }
 
 /** True when something other than a warning blocks the save. */

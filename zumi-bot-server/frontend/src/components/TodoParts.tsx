@@ -5,7 +5,6 @@ import { api } from '../api'
 import { COLUMN_LABEL, columnOf, dropAction } from '../state/todoBoard'
 import { STATE_LABEL, cardState, statusTone } from '../state/todoCard'
 import { doneShown, tickedByLabel } from '../state/todosPanel'
-import { batches } from '../state/todoGrid'
 import { Markdown } from './Markdown'
 import { TodoCard, TodoCardEnvContext, TodoHints, TodoListContext } from './TodoCard'
 import { MenuSearch } from './MenuSearch'
@@ -51,8 +50,6 @@ export function TodoRow({
   // A status picked from the row that needs someone first (To do or In progress, nobody assigned): the card opens with
   // the assignee picker up, and the move follows the pick.
   const [assignThen, setAssignThen] = useState<TodoStatus | null>(null)
-  const [moving, setMoving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const openInDialog = listEnv?.onOpen
   const toggle = (): void => {
     // The status menu's ask-who-first still unfolds here, so the move can follow the pick; ▸ then folds it.
@@ -60,26 +57,21 @@ export function TodoRow({
     setAssignThen(null)
     setOpen((o) => !o)
   }
-  const col = cardEnv ? columnOf(item, cardEnv.chats, cardEnv.approvals) : item.done !== null ? 'done' : 'new'
+  const col = cardEnv
+    ? (cardEnv.edits.overrides?.[item.id] ?? columnOf(item, cardEnv.chats, cardEnv.approvals))
+    : item.done !== null
+      ? 'done'
+      : 'new'
   const state = cardEnv ? cardState(item, cardEnv.chats, cardEnv.approvals) : null
-  const move = async (to: TodoStatus): Promise<void> => {
+  const move = (to: TodoStatus): void => {
     const act = dropAction(item, col, to)
     if (!act) return
-    setError(null)
     if (act.kind === 'assign') {
       setAssignThen(act.to)
       setOpen(true)
       return
     }
-    setMoving(true)
-    try {
-      await api.todos.move(item.id, act.to)
-    } catch (e) {
-      setError(errorMessage(e))
-    } finally {
-      setMoving(false)
-      listEnv?.onRefresh() // also after a failure: the card may have moved under us
-    }
+    cardEnv?.edits.move(item, act.to)
   }
   const rowRef = useRef<HTMLLIElement>(null)
   // Opened on arrival (from the Inbox): brought into view once, where the list may be long.
@@ -97,7 +89,7 @@ export function TodoRow({
       <div className="todo-row-main">
         {/* No checkbox: the dot shows the card's status and, with cards, opens the menu that changes it. */}
         {cards ? (
-          <StatusDot item={item} col={col} disabled={moving} onPick={(to) => void move(to)} />
+          <StatusDot item={item} col={col} onPick={move} />
         ) : (
           <span className="todo-row-dot" data-testid="todo-row-dot" data-col={col} aria-hidden="true" />
         )}
@@ -151,11 +143,6 @@ export function TodoRow({
           ✕
         </button>
       </div>
-      {error && (
-        <div className="side-error todo-row-error" role="alert" data-testid="todo-row-error">
-          {error}
-        </div>
-      )}
       {open && cards && <TodoCard key={assignThen ?? ''} item={item} assignThen={assignThen} />}
     </li>
   )
@@ -165,17 +152,7 @@ export function TodoRow({
  * A row's status dot, which is also its status menu: a click lists every status with its dot, the current one checked;
  * a pick moves the card as a drop on the board does. Esc or a click elsewhere closes it; arrows move between options.
  */
-function StatusDot({
-  item,
-  col,
-  disabled,
-  onPick
-}: {
-  item: TodoItem
-  col: TodoStatus
-  disabled: boolean
-  onPick: (to: TodoStatus) => void
-}) {
+function StatusDot({ item, col, onPick }: { item: TodoItem; col: TodoStatus; onPick: (to: TodoStatus) => void }) {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLSpanElement>(null)
   const dot = useRef<HTMLButtonElement>(null)
@@ -216,7 +193,6 @@ function StatusDot({
         aria-expanded={open}
         aria-label={`Status: ${COLUMN_LABEL[col]}. Change status of ${item.text}`}
         data-tip={`${COLUMN_LABEL[col]} · change status`}
-        disabled={disabled}
         onClick={() => setOpen((o) => !o)}
       />
       {open && (
@@ -263,6 +239,7 @@ function StatusDot({
 
 /** Tick, remove with Undo, restore and add, on the board; an add from a chat's panel (`chatId`) is made in that chat. */
 export function useTodoActions(chatId: string | null, onRefresh: () => void) {
+  const edits = useContext(TodoCardEnvContext)?.edits
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraftRaw] = useState('')
   const [dupe, setDupe] = useState(false) // the last add was a repeat of an open item
@@ -271,34 +248,14 @@ export function useTodoActions(chatId: string | null, onRefresh: () => void) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
 
-  const act = async (run: () => Promise<void>): Promise<void> => {
-    setError(null)
-    try {
-      await run()
-    } catch (e) {
-      setError(errorMessage(e))
-    }
-    onRefresh() // also after a failure: the list may have moved under us
+  const removeIds = (ids: string[]): void => {
+    edits?.remove(ids)
+    // Removals close together share one toast, so none of them loses its Undo.
+    setUndo((prev) => [...(prev ?? []), ...ids])
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => setUndo(null), UNDO_MS)
   }
-  const removeIds = (ids: string[]): Promise<void> =>
-    act(async () => {
-      const done: string[] = []
-      try {
-        // The server takes a bounded list per call; a later batch failing still leaves the earlier ones undoable.
-        for (const batch of batches(ids)) {
-          await api.todos.remove(batch)
-          done.push(...batch)
-        }
-      } finally {
-        if (done.length > 0) {
-          // Removals close together share one toast, so none of them loses its Undo.
-          setUndo((prev) => [...(prev ?? []), ...done])
-          clearTimeout(timer.current)
-          timer.current = setTimeout(() => setUndo(null), UNDO_MS)
-        }
-      }
-    })
-  const remove = (item: TodoItem): Promise<void> => removeIds([item.id])
+  const remove = (item: TodoItem): void => removeIds([item.id])
   // Typing makes the note stale, so the exposed setter clears it as the box did.
   const setDraft = (s: string): void => {
     setDraftRaw(s)
@@ -326,12 +283,10 @@ export function useTodoActions(chatId: string | null, onRefresh: () => void) {
     adding.current = false
     onRefresh()
   }
-  const restore = async (ids: string[]): Promise<void> => {
+  const restore = (ids: string[]): void => {
     clearTimeout(timer.current)
     setUndo(null)
-    await act(async () => {
-      for (const batch of batches(ids)) await api.todos.restore(batch)
-    })
+    edits?.restore(ids)
   }
   return { error, remove, removeIds, undo, restore, draft, setDraft, dupe, add }
 }
@@ -422,7 +377,7 @@ export function TodoUndoToast({ actions }: { actions: TodoActions }) {
   return (
     <div className="todo-toast" role="status" data-testid="todo-toast">
       <span>{undo.length === 1 ? 'To-do removed' : `${undo.length} to-dos removed`}</span>
-      <button type="button" className="todo-undo" data-testid="todo-undo" onClick={() => void restore(undo)}>
+      <button type="button" className="todo-undo" data-testid="todo-undo" onClick={() => restore(undo)}>
         Undo
       </button>
     </div>

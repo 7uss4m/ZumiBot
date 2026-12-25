@@ -9,6 +9,9 @@ import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import type { Hub } from '../rpc/hub'
 import type { BrowserHub } from './browserSocket'
 import { DESKTOP_FRAME_BYTES, type DesktopHub } from './desktopSocket'
+import { PREVIEW_ENDED_TEXT, parsePreviewHost, type PreviewHostConfig } from '@zumibot/shared/preview'
+import type { PreviewService } from '../core/previews/previewService'
+import { serveTlsAsk, servePreview, upgradePreview } from './preview'
 import { SHARED_PARAM, SHARE_TARGET_PATH, chatIdFromPath, loginPath } from '@zumibot/shared/appPaths'
 import { CLOSE_SIGNED_OUT } from '@zumibot/shared/rpc'
 import { MINIAPP_FRAME_PATH } from '@zumibot/shared/miniApps'
@@ -17,6 +20,7 @@ import { parseAttachmentPath, serveAttachment } from './attachments'
 import { parseShotPath, serveShot } from './browserShots'
 import { parseFilePath, serveSnapshot } from './files'
 import { parseMediaPath, serveMedia, type MediaSource } from './media'
+import { parseProofPath, serveProof, type ProofSource } from './proofs'
 import { parseExportPath, serveExport, type ExportSource } from './export'
 import { serveShare, type ShareSource } from './share'
 import { guestUpgrade, serveGuest, type GuestRoutes } from './guest'
@@ -32,7 +36,11 @@ import { PUBLIC_FILES, serveStatic } from './static'
 import { handleStage } from './upload'
 import { handleScreenFrame, parseScreenPath, type ScreenFrames } from './screenUpload'
 import { handleTranscribe, type VoiceRoute } from './voice'
-import { VOICE_ROUTE } from '@zumibot/shared/voice'
+import { handleSpeak, type SpeechRoute } from './speech'
+import { SPEECH_ROUTE, VOICE_ROUTE } from '@zumibot/shared/voice'
+import { WEB_PICK_ROUTE } from '@zumibot/shared/webPick'
+import { PANEL_WS } from '@zumibot/shared/webPanel'
+import { panelMayCall, panelSession, panelUpgrade, servePanel, type PanelRoutes } from './panel'
 import { PACK_EXPORT_ROUTE, PACK_STAGE_ROUTE } from '@zumibot/shared/agentPack'
 import { BACKUP_DOWNLOAD_ROUTE, BACKUP_STATUS_ROUTE, RESTORE_UPLOAD_ROUTE } from '@zumibot/shared/backup'
 import { handleRestoreUpload, serveBackup, serveBackupStatus, type BackupRoutes } from './backup'
@@ -64,10 +72,15 @@ export interface AppServerOptions {
   hooks?: (req: IncomingMessage, res: ServerResponse, id: string) => Promise<void>
   // Peer asks (/api/peer/*): another server calls with a bearer token and no cookie; the handler checks the token itself.
   peer?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
+  // The side panel of the user's own Chrome (/panel*, /panel/ws), served on its own cookie: absent = these paths go through the gate like any page.
+  panel?: PanelRoutes
+  // The Chrome extension's own calls (/api/webpick/*): the extension calls with a bearer token and no cookie; the handler checks it itself.
+  webPick?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
   // Website embeds (/embed.js, /api/embed/*): visitors of other sites call with no cookie; the handler checks the key and Origin itself, and gets the whole path.
   embed?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
   // Dictation: absent = the path is a plain 404.
   voice?: VoiceRoute
+  speech?: SpeechRoute
   // Chat export downloads: absent = the path is a plain 404.
   exports?: ExportSource
   // Share links' pages, served without a session (the token is the key): absent = the path goes through the gate like any page.
@@ -84,9 +97,22 @@ export interface AppServerOptions {
   screen?: ScreenFrames
   // Videos and audio a reply names, from the chat's folder: absent = the path is a plain 404.
   media?: MediaSource
+  // A task card's proof clip and pictures (proof-reel.md): absent = the path is a plain 404.
+  proofs?: ProofSource
   // Settings › Backup: the download, a restore's upload pieces and its status: absent = the paths are a plain 404.
   backup?: BackupRoutes
+  // Live preview links: a request whose Host names a preview goes to its proxy before anything else, and /preview/<id> is a gated redirect to it. Absent = none of it exists.
+  previews?: { cfg: PreviewHostConfig; service: PreviewService; secure: boolean }
 }
+
+const endedPlain = (res: ServerResponse): void => {
+  res
+    .writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' })
+    .end(PREVIEW_ENDED_TEXT)
+}
+
+const PREVIEW_PATH = /^\/preview\/(pv_[0-9a-f]{10})$/
+const TLS_ASK_PATH = '/__zumi/tls-ask'
 
 const PEER_PREFIX = '/api/peer/'
 const EMBED_SCRIPT = '/embed.js'
@@ -100,12 +126,26 @@ export function createAppServer(o: AppServerOptions): http.Server {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 })
   // Guests send text only, so their frames stay small.
   const guestWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 })
+  // One picked element with its picture (3 MiB, a third more as base64) fits a frame.
+  const panelWss = new WebSocketServer({ noServer: true, maxPayload: 6 * 1024 * 1024 })
 
   const miniAppShareLimiter = createLimiter({ now: Date.now })
+  // Bad public-link tokens and passwords, counted per IP apart from the sign-in limiter.
+  const previewLimiter = createLimiter({ now: Date.now })
+
+  const previewHost = (req: IncomingMessage) => (o.previews ? parsePreviewHost(String(req.headers.host ?? ''), o.previews.cfg) : null)
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // First of all, so a preview's own origin never meets ZumiBot's headers, cookies or gate.
+    const pv = previewHost(req)
+    if (pv && o.previews) {
+      if (pv.kind === 'previewOther') return endedPlain(res)
+      return servePreview(req, res, { previews: o.previews.service, host: pv, secure: o.previews.secure, limiter: previewLimiter })
+    }
     applySecurityHeaders(res)
     const pathname = (req.url ?? '/').split(/[?#]/)[0]!
+    // Before the gate: only the local Caddy asks, and the handler checks that itself.
+    if (o.previews && pathname === TLS_ASK_PATH && req.method === 'GET') return serveTlsAsk(req, res, o.previews.service)
     // Before the gate: callers are external services with no cookie, and the handler checks the secret itself.
     if (o.hooks && pathname.startsWith('/hooks/')) {
       let id: string
@@ -118,6 +158,7 @@ export function createAppServer(o: AppServerOptions): http.Server {
     }
     // Before the gate too, and before the origin check: there is no cookie to ride on, so the bearer token is the only auth.
     if (o.peer && pathname.startsWith(PEER_PREFIX)) return o.peer(req, res, pathname.slice(PEER_PREFIX.length))
+    if (o.webPick && pathname.startsWith(WEB_PICK_ROUTE)) return o.webPick(req, res, pathname.slice(WEB_PICK_ROUTE.length))
     // Before the gate: a fixed page with no data, loaded by a sandboxed frame.
     if (pathname === MINIAPP_FRAME_PATH) return serveMiniAppFrame(req, res)
     // Before the gate as well: the visitors of a customer's site have no ZumiBot session, the embed's key and Origin are the only checks.
@@ -141,22 +182,26 @@ export function createAppServer(o: AppServerOptions): http.Server {
     }
     // Before the gate too: a guest cookie is not a session, so it opens these paths and no owner route.
     if (o.guests && (await serveGuest(req, res, o.guests, pathname))) return
+    // And the side panel's: its cookie opens the panel page and the bundle's files here, and a few chat files below.
+    if (o.panel && (await servePanel(req, res, o.panel, pathname))) return
     if (await gate.handle(req, res)) return
     const method = req.method ?? 'GET'
     const isApi = pathname.startsWith('/api/')
-    if (!(await gate.authorize(req))) {
+    if (!(await gate.authorize(req)) && !(o.panel && panelMayCall(method, pathname) && panelSession(req, o.panel) !== null)) {
       if (isApi || (method !== 'GET' && method !== 'HEAD')) return sendJson(res, 401, { error: 'Unauthorized' })
       // A chat (or its popout) or a pending Web Share Target (`/?shared=...`) comes back to itself after sign-in; the rest to the root.
       const raw = (req.url ?? '/').split('#')[0]!
       const q = raw.indexOf('?')
       const isSharedRoot = pathname === '/' && q !== -1 && new URLSearchParams(raw.slice(q + 1)).has(SHARED_PARAM)
-      const here = chatIdFromPath(pathname) !== null || isSharedRoot ? raw : null
+      const here = chatIdFromPath(pathname) !== null || isSharedRoot || (o.previews && PREVIEW_PATH.test(pathname)) ? raw : null
       res.writeHead(302, { Location: loginPath(here), 'Content-Length': 0 })
       res.end()
       return
     }
     // Cookies ride along on cross-site writes, so every state-changing request must come from our own origin.
     if (method !== 'GET' && method !== 'HEAD' && !(await gate.originOk(req))) return sendJson(res, 403, { error: 'Bad origin' })
+    const pvLink = o.previews && method === 'GET' ? PREVIEW_PATH.exec(pathname) : null
+    if (pvLink) return previewRedirect(req, res, pvLink[1]!)
     if (isApi) {
       if (o.browserFiles && pathname.startsWith('/api/browser/files/'))
         return serveBrowserFile(req, res, o.browserFiles, o.browserHub, o.sessionKey(req), pathname)
@@ -170,6 +215,7 @@ export function createAppServer(o: AppServerOptions): http.Server {
         return handleScreenFrame(req, res, o.screen!, screen)
       }
       if (pathname === VOICE_ROUTE && o.voice) return handleTranscribe(req, res, o.voice)
+      if (pathname === SPEECH_ROUTE && o.speech) return handleSpeak(req, res, o.speech)
       if (pathname === AUDIT_EXPORT_ROUTE && o.audit) return handleAuditExport(req, res, o.audit, Date.now())
       if (pathname === PACK_EXPORT_ROUTE && o.packs) {
         if (method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' }, { Allow: 'GET' })
@@ -209,6 +255,8 @@ export function createAppServer(o: AppServerOptions): http.Server {
       if (shot && (method === 'GET' || method === 'HEAD')) return serveShot(req, res, o.pickShots!, shot)
       const media = o.media ? parseMediaPath(pathname) : null
       if (media !== null && (method === 'GET' || method === 'HEAD')) return serveMedia(req, res, o.media!, media)
+      const proof = o.proofs ? parseProofPath(pathname) : null
+      if (proof !== null && (method === 'GET' || method === 'HEAD')) return serveProof(req, res, o.proofs!, proof)
       const exported = o.exports ? parseExportPath(pathname) : null
       if (exported !== null && (method === 'GET' || method === 'HEAD')) return serveExport(req, res, o.exports!, exported)
       return sendJson(res, 404, { error: 'Not found' })
@@ -221,6 +269,20 @@ export function createAppServer(o: AppServerOptions): http.Server {
     return serveStatic(req, res, o.webDir)
   }
 
+  function previewRedirect(req: IncomingMessage, res: ServerResponse, id: string): void {
+    const { service } = o.previews!
+    const headers = { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }
+    try {
+      const origin = service.previewOrigin(id)
+      // The code is in Location, so it is minted last: a preview with nowhere to go gets none.
+      if (!origin) throw new Error('no origin')
+      const code = service.enterCode(id, true, o.sessionKey(req))
+      res.writeHead(303, { ...headers, Location: `${origin}/__zumi/enter?code=${encodeURIComponent(code)}` }).end()
+    } catch {
+      res.writeHead(404, headers).end(PREVIEW_ENDED_TEXT)
+    }
+  }
+
   const server = http.createServer((req, res) => {
     route(req, res).catch((err) => {
       console.error('request failed:', err instanceof Error ? err.message : err) // message only: never dump headers or bodies
@@ -230,8 +292,23 @@ export function createAppServer(o: AppServerOptions): http.Server {
   })
 
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    const pv = previewHost(req)
+    if (pv && o.previews) {
+      if (pv.kind === 'previewOther') {
+        socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+        socket.destroy()
+        return
+      }
+      return upgradePreview(req, socket, head, {
+        previews: o.previews.service,
+        host: pv,
+        secure: o.previews.secure,
+        limiter: previewLimiter
+      })
+    }
     const pathname = (req.url ?? '').split(/[?#]/)[0]
     if (pathname === GUEST_WS && o.guests) return guestUpgrade(req, socket, head, o.guests, guestWss)
+    if (pathname === PANEL_WS && o.panel) return panelUpgrade(req, socket, head, o.panel, panelWss)
     const browser = pathname === '/ws/browser' && !!o.browserHub
     const desktop = pathname === '/ws/desktop' && !!o.desktopHub
     if (!browser && !desktop && pathname !== '/ws') {

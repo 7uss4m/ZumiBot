@@ -235,3 +235,16 @@
   width: 38px;
   height: 38px;
 }
+
+/* Read aloud: the button pulses while the audio loads, and shows the error colour after a failed play. */
+.speak-btn[data-phase='loading'] {
+  animation: dictation-dim 1.2s ease-in-out infinite;
+}
+.speak-btn[data-phase='error'] {
+  color: var(--error);
+}
+@media (prefers-reduced-motion: reduce) {
+  .speak-btn[data-phase='loading'] {
+    animation: none;
+  }
+}

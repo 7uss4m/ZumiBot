@@ -1,4 +1,6 @@
+import type { LineageFile } from './lineage'
 import type { KeepWarmSettings } from './keepWarm'
+import type { TurnEta } from './turnEta'
 import type { ChatConflict, ChatConflictMap } from './conflicts'
 export type { ChatConflict, ChatConflictMap }
 import type { AcpSessionOffer } from './acp'
@@ -32,7 +34,7 @@ import type {
 import type { RoutineDef, SaveMeta, VersionSummary, WorkflowDef } from './definitionHistory'
 import type { Routine, RoutineInput, RoutineRun, RoutinesSnapshot, WebhookCall } from './routines'
 import type { NightShiftSettings, NightShiftView } from './nightShift'
-import type { SidebarLayout } from './sidebarLayout'
+import type { SectionList, SidebarLayout } from './sidebarLayout'
 import type { TurnCost } from './missionControl'
 import type { InboxMessages, WorkflowApproval } from './inbox'
 import type { BrowserAction, BrowserRecording } from './browserRecording'
@@ -62,6 +64,7 @@ export interface AgentSummary {
   dailySpendCap?: number // USD the agent may spend a day (spendCaps.ts); absent = no cap
   recall?: import('./recall').RecallScope // Hive recall scope (recall.ts); absent = off
   defaultFolder?: string // where a new chat with it starts (`defaultFolder:`); absent = unset, or no longer a folder
+  localTools?: 'core' // a Local agent that may take cards (localModels.ts); absent = chat only, or another engine
   remoteHost?: string // a remote (AG-UI) agent's endpoint host (aguiHost), for its chip; absent = runs here, or no endpoint
 }
 
@@ -254,6 +257,7 @@ export interface QueuedTask {
 export type SendResult = 'sent' | 'queued' | 'steered'
 
 export interface ChatMeta {
+  private?: true // Local chat: never sent to a hosted model, never cleared.
   id: string
   agentName: string
   sessionId: string | null
@@ -262,6 +266,7 @@ export interface ChatMeta {
   title: string
   createdAt: number
   updatedAt: number
+  proofTurn?: true // the running turn films a finished card (proof-reel.md): it moves no card and counts as no reply
   inFlight: boolean
   group?: GroupInfo // absent for single chats; group chats have agentName ''
   reactions?: Record<string, string[]> // emoji per agent message id, in the order added; absent = none
@@ -306,7 +311,7 @@ export interface ChatMeta {
   // (since: where the exchange the agent has not seen begins); handedBack: the owner gave it back, and the next turn's message carries
   // that exchange (UserItem.handBack) before this clears.
   embed?: { embedId: string; visitorId: string; human?: { since: number }; handedBack?: { since: number } }
-  cardComments?: TodoTaskLink // where an agent answers the comments that mention it on that card (one per card and agent)
+  cardComments?: import('./todos').CardCommentsLink // where an agent answers the comments that mention it on that card (one per card, agent and card folder)
   attempt?: ChatAttempt // one of a card's parallel attempts (see review-loop.md); absent = not an attempt
   pr?: ChatPr // the GitHub pull request opened from this chat's worktree branch (see review-loop.md); absent = none
   allowRules?: string[] // `Bash(<prefix>:*)` and `Read(//<folder>/**)` rules the user granted for this chat, passed to its turns outside Plan; absent = none
@@ -317,6 +322,9 @@ export interface ChatMeta {
   checkState?: import('./chatCheck').ChatCheckState // where the check loop stands; absent = never run since it was set
   goal?: import('./reachGoal').ChatGoal // the chat's /reach-goal goal (reach-goal.md); absent = none
   invite?: string // invite id that created this chat (agent-scoped invite); absent = owner's chat
+  teleport?: import('./teleport').TeleportMark // where a chat moved to or came from (teleport.md); absent = it was always here, or is home again
+  teleportId?: string // the last transfer that placed this chat here, so a restart never places it twice
+  movedNote?: { from: string; to: string } // told to the agent at its next turn: the folder it ran in, and the one it runs in now
   forkedFrom?: ForkedFrom // made by Fork (fork.ts): the branch map links it under its source; absent = not a fork, or a fork made before the link
 }
 
@@ -497,6 +505,7 @@ export const isGroup = (c: Pick<ChatMeta, 'group'>): c is ChatMeta & { group: Gr
 // 'remote': a remote (AG-UI) agent's run said something the chat shows, in a fixed sentence (AGUI_TEXT) naming only its reason.
 // 'compactCut': a Compact's summary left out the chat's oldest messages, which did not fit in the agent's one request.
 // 'reverted': the user reverted or restored files; carries the resulting FileChanges and their shown paths.
+// 'moved': the chat came from another server; its text (teleport.md) says where it runs now and what was left alone.
 export type NoticeKind =
   | 'stopped'
   | 'interrupted'
@@ -513,6 +522,7 @@ export type NoticeKind =
   | 'remote'
   | 'compactCut'
   | 'reverted'
+  | 'moved'
 
 export type ApprovalStatus =
   | 'pending'
@@ -561,6 +571,8 @@ export interface TodoCreateInput {
   assignee?: string | null
   folder?: string | null
   priority?: TodoPriority | null
+  /** Makes the new card a subtask of this main task (one level; the main task must be a live card of its own). */
+  parentId?: string
 }
 
 /** A file attached to a message. kind 'image' = goes to the agent as an image block. */
@@ -575,6 +587,7 @@ export interface Attachment {
 export type StageResult = { ok: true; attachment: Attachment } | { ok: false; name: string; error: string }
 
 export type ChatItem = (
+  | { type: 'previewOffer'; id: string; ts: number; processId: string; previewId: string; agent?: string; council?: CouncilStamp }
   | {
       type: 'browser-action'
       id: string
@@ -692,6 +705,7 @@ export type ChatItem = (
       agent?: string
       turn?: string
       risk?: import('./jev').ApprovalRisk // Jev's guess, added while the card waits; absent = no guess
+      twin?: import('./twin').TwinMark // a question card the user's twin is weighing, answered, or passed on (twin.md); absent = no twin
       // Asked every time, Allow once and Deny only, never remembered: an ACP call no rule may hold (an unclassified call, or an
       // edit leaving the chat's folder). The server answers any other choice as Allow once.
       onceOnly?: true
@@ -723,6 +737,7 @@ export interface AppSettings {
   suggestedReplies: boolean // after a reply that asks the user something, offer their next message (replyOptions.ts)
   ackLine: boolean // open each reply with Haiku's one line on what the agent is about to do (acknowledge.ts)
   autoskill: boolean // offer repeated multi-step requests as a skill or /command (core/autoskill/)
+  welcomeBack: boolean // after hours away, one card of what every agent did (welcome-back.md)
   aiTitles: boolean // name a new chat with Haiku after its first reply (chatTitleService.ts); Rename with AI works either way
   keepWarm: KeepWarmSettings // hours a big idle context's prompt cache is kept alive (keepWarm.ts)
   timeZone?: string // the user's IANA zone, as the page last reported it (setTimeZone)
@@ -777,6 +792,7 @@ export interface ClaudeProfile {
 export const USAGE_PAGE_URL = 'https://claude.ai/new#settings/usage'
 
 export const NOTICE_TEXT: Record<NoticeKind, string> = {
+  moved: 'This chat moved to another server.',
   stopped: 'Stopped.',
   interrupted: 'Interrupted — the app closed before this reply finished.',
   expired: "Earlier session expired. Continued in a new session using this chat's history as context.",
@@ -896,6 +912,8 @@ export interface ZumiBotApi {
     setMembers(chatId: string, members: string[]): Promise<ChatMeta>
     // before = the oldest item held, for the page before it; until = an item to reach back to (a jump to an old message)
     items(chatId: string, before?: string, until?: string): Promise<ItemsPage>
+    turnEtas(): Promise<TurnEta[]>
+    onTurnEta(cb: (e: TurnEta) => void): () => void
     turnCosts(): Promise<TurnCost[]> // Mission Control: the cost of every chat+agent's current or last turn (in memory; a restart forgets it)
     onTurnCost(cb: (c: TurnCost) => void): () => void // the same, as a turn's cost grows (about twice a second) and when it ends
     pending(): Promise<Record<string, number>> // every running chat's waiting count, as its approvals push gives it (asked chats too); 0s left out
@@ -919,6 +937,7 @@ export interface ZumiBotApi {
     resend(chatId: string, itemId: string): Promise<void> // reruns from a user message as a new version, same text
     switchVersion(chatId: string, itemId: string, index: number): Promise<void> // shows another version (0-based) of a user message
     fork(chatId: string, itemId: string): Promise<ForkResult> // new chat holding everything before (user) or through (agent) the message
+    outline(chatId: string, query?: string): Promise<import('./outline').OutlineRow[]> // the user's own messages in the whole chat, as short rows (outline.md); query = only those holding its words
     branchTree(chatId: string): Promise<BranchTree> // the chat's family of forks and versions (branch-map.md)
     branchItems(chatId: string, path: BranchStep[]): Promise<ChatItem[]> // the items a branch shows, read without switching to it
     showBranch(chatId: string, path: BranchStep[]): Promise<void> // switches the chat's versions down the path; refused while it runs
@@ -956,7 +975,7 @@ export interface ZumiBotApi {
     answerPlan(chatId: string, requestId: string, approve: boolean, feedback?: string, agent?: string): Promise<void> // false = Keep planning
     answerPeerReply(chatId: string, itemId: string, a: PeerReplyAnswer): Promise<void> // a held reply to a peer server's agent: Send (text: edited), or Decline
     rename(chatId: string, title: string): Promise<ChatMeta>
-    renameWithAi(chatId: string): Promise<ChatMeta> // Haiku names the chat from its messages and latest reply (chatTitle.ts)
+    renameWithAi(chatId: string): Promise<ChatMeta | null> // Haiku names the chat from its messages and latest reply (chatTitle.ts)
     react(chatId: string, itemId: string, emoji: string): Promise<ChatMeta> // adds the reaction, or takes it off when there
     markUnread(chatId: string, itemId: string): Promise<ChatMeta> // unread from this agent message until the chat is next opened
     rewrite(chatId: string, draft: string): Promise<string | null> // the composer's Rewrite: Haiku's clearer version of the draft, sent nowhere; null when no answer came
@@ -970,6 +989,12 @@ export interface ZumiBotApi {
     gitChanges(chatId: string, scope?: GitDiffScope): Promise<GitChanges | null>
     // One listed file on both sides: at HEAD (or at the base commit) and on disk; refused for a path the scope does not list now.
     gitDiff(chatId: string, path: string, scope?: GitDiffScope): Promise<GitFileDiff>
+    // The Changes panel's guided tour of the diff (docs/architecture/diff-tour.md). tourStart costs money, settles once the run
+    // has started and is refused while one runs in this chat or its agent works; onTour says when it ends.
+    tour(chatId: string, scope: GitDiffScope): Promise<import('./diffTour').TourView>
+    tourStart(chatId: string, scope: GitDiffScope): Promise<void>
+    tourCancel(chatId: string): Promise<void>
+    onTour(cb: (e: { chatId: string }) => void): () => void
     /** Worktree chats editing overlapping files in the same repo, keyed by chat id (see conflicts.ts). */
     conflicts(): Promise<ChatConflictMap>
     onConflicts(cb: (conflicts: ChatConflictMap) => void): () => void
@@ -1001,6 +1026,8 @@ export interface ZumiBotApi {
     setAckLine(on: boolean): Promise<boolean> // applies from the next message
     getAiTitles(): Promise<boolean>
     setAiTitles(on: boolean): Promise<boolean> // applies from each chat's next idle
+    getWelcomeBack(): Promise<boolean>
+    setWelcomeBack(on: boolean): Promise<boolean> // off drops a card that is up
     getAutoskill(): Promise<boolean>
     setAutoskill(on: boolean): Promise<boolean> // applies from the next sweep
     getSuggestedReplies(): Promise<boolean>
@@ -1019,6 +1046,12 @@ export interface ZumiBotApi {
     get(): Promise<SidebarLayout>
     save(layout: SidebarLayout): Promise<SidebarLayout> // resolves to the layout as stored
     onChanged(cb: (layout: SidebarLayout) => void): () => void // any tab's save, or a rename or delete the server applied
+  }
+  /** The Routines and Workflows columns' own sections, one layout per list, keyed by routine or workflow id. */
+  sections: {
+    get(list: SectionList): Promise<SidebarLayout>
+    save(list: SectionList, layout: SidebarLayout): Promise<SidebarLayout> // resolves to the layout as stored
+    onChanged(cb: (list: SectionList, layout: SidebarLayout) => void): () => void // any tab's save, or a copy or edited watch the server placed
   }
   approvals: {
     list(agentName: string): Promise<AgentRule[]>
@@ -1045,15 +1078,20 @@ export interface ZumiBotApi {
     restore(ids: string[]): Promise<void> // Undo of a remove
     // The card. addFiles: staged attachment ids; removeFiles: ids of the card's files.
     edit(id: string, patch: TodoCardEdit): Promise<void>
-    // Who does it: 'user', an agent (with the folder its chat runs in), or null for nobody. Starts nothing by itself,
-    // except an agent given a card already in To do or In progress.
+    // Who does it: 'user', an agent, or null for nobody. A null folder keeps the card's own (an agent needs one). Starts
+    // nothing by itself, except an agent given a card already in To do or In progress.
     assign(id: string, assignee: string | null, folder: string | null): Promise<void>
+    // Where agents work on the card, assigned or mentioned; null clears it (refused while an agent has the card). A chat
+    // from another folder is not moved: the next start, message or mention makes a new one.
+    setFolder(id: string, folder: string | null): Promise<void>
     answer(id: string, answers: { id: string; text: string }[]): Promise<void> // stored, then sent to the task's chat as one message
     reply(id: string, text: string): Promise<void> // a message to the task's chat; ends a review
     // As a drop on the board: To do (or In progress) starts the assigned agent, New and Done stop it; an unassigned card
     // is refused To do and In progress.
     move(id: string, status: TodoStatus): Promise<void>
     setPriority(id: string, priority: TodoPriority | null): Promise<void> // null clears it
+    /** Puts a card under a main task, or makes a subtask a card of its own (null). One level: a card with subtasks is refused. */
+    setParent(id: string, parentId: string | null): Promise<void>
     // The 2 to 5 agents (and the folder) the card runs as in a night shift; null clears. Checked as attempts:start checks picks.
     setNightAttempts(id: string, agents: string[] | null, folder: string | null): Promise<void>
     // Comments: anyone's on any card; only its author edits or deletes one (a deleted one stays a tombstone for sync).
@@ -1065,6 +1103,13 @@ export interface ZumiBotApi {
     onChanged(cb: (rev: number) => void): () => void // fires on every change, also at an unchanged rev
     // Agents of other servers a card here may go to (hub.md): the hub's (`name@<hub>`) and those of servers using this one as theirs.
     assignees(): Promise<import('./hub').HubAssignee[]>
+  }
+  // Proof Reel (docs/architecture/proof-reel.md): the agent films its finished card. The clip itself is an HTTP route.
+  proof: {
+    setRecord(todoId: string, on: boolean): Promise<void> // the card's "Record proof" switch
+    record(todoId: string): Promise<void> // films now; the card shows how it goes
+    canRecord(todoId: string): Promise<boolean> // finished, and its worktree is still there
+    sendBack(todoId: string, proofId: string, atMs: number, text: string): Promise<void> // back to the agent with that moment's frame
   }
   attempts: {
     // 2 to 5 agents (the same one may appear twice) each get the card in their own chat and worktree, all from one base
@@ -1102,12 +1147,24 @@ export interface ZumiBotApi {
     get(chatId: string, id: string, from?: number): Promise<{ entry: DispatchEntry; from: number } | null>
     onChanged(cb: (chatId: string) => void): () => void // fires after every save, never dedupe
   }
-  // Turn X-ray (docs/architecture/turn-xray.md): one reply's timeline, put together from the stores on each ask; null when
-  // itemId names no agent message of the chat.
+  // Recorded-edit attribution for today's checkout (docs/architecture/why-this-line.md).
+  lineage: {
+    files(chatId: string): Promise<{ paths: string[]; cut: boolean; root: string }>
+    file(chatId: string, path: string): Promise<LineageFile>
+  }
+  // Turn X-ray: one reply's timeline; null when itemId names no agent message of the chat.
   xray: {
     get(chatId: string, itemId: string): Promise<import('./xray').TurnXray | null>
   }
   // Background processes the chat's agents started (docs/architecture/processes.md). Output reaches only who reads it.
+  previews: {
+    list(args: { chatId: string }): Promise<import('./preview').PreviewList>
+    enter(args: { id: string }): Promise<{ url: string }>
+    makePublic(args: { id: string; ttl: import('./preview').PublicTtl; password?: string; ack: true }): Promise<{ url: string }>
+    revoke(args: { id: string; linkId: string }): Promise<void>
+    qr(args: { id: string }): Promise<{ svg: string }>
+    onChanged(cb: (p: { chatId: string }) => void): () => void
+  }
   processes: {
     list(chatId: string): Promise<ProcessInfo[]> // running first, then ended newest first; commands scrubbed
     // Output from cursor `from` (the newest part when absent), at most 256 KiB, escapes stripped and scrubbed.
@@ -1237,6 +1294,12 @@ export interface ZumiBotApi {
     rotateKey(id: string): Promise<import('./embeds').EmbedView> // the old key stops working at once
     status(): Promise<import('./embeds').EmbedHostStatus>
   }
+  welcome: {
+    get(): Promise<import('./welcomeBack').WelcomeDigest | null> // the card that is up; null when none or the switch is off
+    active(): Promise<void> // a tab is in use now: after hours away this makes the card (welcome:changed)
+    dismiss(): Promise<void> // drops the card on every tab
+    onChanged(cb: (digest: import('./welcomeBack').WelcomeDigest | null) => void): () => void
+  }
   ratings: {
     list(chatId: string): Promise<import('./ratings').ChatRating[]> // the chat's live ratings; [] for an unknown chat
     set(
@@ -1246,6 +1309,14 @@ export interface ZumiBotApi {
       note: string | null
     ): Promise<import('./ratings').ChatRating | null> // full state: a null note removes it; null rating clears
     onChanged(cb: (chatId: string) => void): () => void // `ratings:changed` carries only the chat id
+  }
+  twin: {
+    status(): Promise<import('./twin').TwinStatus>
+    set(patch: import('./twin').TwinSettingsPatch): Promise<import('./twin').TwinStatus> // threshold snaps to 0.05 steps
+    entries(limit?: number): Promise<import('./twin').TwinEntry[]> // newest first
+    review(entryId: string, verdict: 'right' | 'wrong', correction: string | null): Promise<import('./twin').TwinEntry> // a wrong one with a correction teaches the twin
+    learn(): Promise<number> // reads every stored chat for past answers; resolves with how many it added
+    onChanged(cb: () => void): () => void
   }
   whiteboard: {
     get(chatId: string): Promise<import('./whiteboard').Board>
@@ -1352,6 +1423,11 @@ export interface ZumiBotApi {
     revoke(id: string): Promise<void> // the guest's sockets close and its link stops working
     onChanged(cb: () => void): () => void // `invites:changed` carries no payload: create, revoke, and spend (at most once a second)
   }
+  local: {
+    status(): Promise<import('./localModels').LocalStatus>
+    save(patch: { address?: string | null; token?: string | null }): Promise<import('./localModels').LocalStatus> // the token is never sent back
+    check(): Promise<import('./localModels').LocalCheck>
+  }
   jev: {
     status(): Promise<import('./jev').JevStatus>
     setKey(key: string | null): Promise<import('./jev').JevStatus> // the key is never sent back
@@ -1368,6 +1444,7 @@ export interface ZumiBotApi {
       local?: Partial<import('./voice').VoiceLocal>
       talk?: Partial<import('./voice').VoiceTalk>
       clean?: Partial<import('./voice').VoiceClean>
+      speech?: Partial<import('./voice').VoiceSpeech>
     }): Promise<import('./voice').VoiceStatus> // the key is never sent back
     check(): Promise<import('./voice').VoiceCheck>
     onChanged(cb: (s: import('./voice').VoiceStatus) => void): () => void
@@ -1410,6 +1487,16 @@ export interface ZumiBotApi {
     onChanged(cb: () => void): () => void
   }
   /** Paired servers (peer-asks.md). Every call that changes something answers with the new view, which never holds a token or a hash. */
+  /** The user's own Chromes that may send picked elements (chrome-extension.md). */
+  webPick: {
+    list(): Promise<import('./webPick').WebPickView>
+    pair(): Promise<{ code: string; expiresAt: number }> // a one-time code for the extension, shown once
+    remove(id: string): Promise<import('./webPick').WebPickView> // revokes at once
+    // The side panel's page only (its own socket, backend/src/rpc/panelHub.ts): keeps a picked element as its message is sent, and drops it when the message was refused.
+    record(chatId: string, element: import('./webPick').WebPickElement): Promise<import('./picks').PickChip>
+    discard(chatId: string, ids: string[]): Promise<void>
+    onChanged(cb: (v: import('./webPick').WebPickView) => void): () => void // `webpick:changed`
+  }
   peers: {
     list(): Promise<import('./peers').PeersView>
     /** A pair code for another server; shown once, and sent only to the page that asked (never pushed). Rejected on a server that cannot be asked (Local mode). */
@@ -1424,6 +1511,18 @@ export interface ZumiBotApi {
     setHub(peerId: string | null, modules: import('./hub').HubModules): Promise<import('./peers').PeersView>
     retryHub(): Promise<import('./peers').PeersView> // asks the hub again, and reloads what it holds when it answers
     onChanged(cb: (v: import('./peers').PeersView) => void): () => void // `peers:changed`
+  }
+  /** Moving a chat to a paired server and back (docs/architecture/teleport.md). */
+  teleport: {
+    options(chatId: string): Promise<import('./teleport').TeleportOptions>
+    /** `folder`: where the repository is on the receiving machine, when it was not found there. */
+    check(chatId: string, to: { id: string; dir: 'out' | 'in' }, folder?: string): Promise<import('./teleport').TeleportCheck>
+    /** Settles once the chat is locked (or offered); how it ends comes as `onProgress` and as the chat's mark. */
+    move(chatId: string, to: { id: string; dir: 'out' | 'in' }, o: { folder?: string; ignored: string[] }): Promise<void>
+    bringBack(chatId: string, o: { folder?: string; ignored: string[] }): Promise<void>
+    cancel(chatId: string): Promise<boolean> // false: too late
+    unlock(chatId: string): Promise<void> // the server that has it is gone: use the copy here
+    onProgress(cb: (e: import('./teleport').TeleportProgress) => void): () => void
   }
   vault: {
     status(): Promise<import('./vault').VaultStatus>
@@ -1560,6 +1659,10 @@ export interface ZumiBotApi {
     caps(): Promise<AgentCapStatus[]>
     allowMore(agent: string): Promise<AgentCapStatus>
     onChanged(cb: (chatId: string | null) => void): () => void // chatId null = more than one chat changed
+  }
+  // ZumiBot Wrapped (wrapped.md): this week's, month's or year's recap, in the given time zone
+  wrapped: {
+    get(period: import('./wrapped').WrappedPeriod, timeZone: string): Promise<import('./wrapped').WrappedReport>
   }
   notify: {
     status(deviceId: string): Promise<NotifyStatus>

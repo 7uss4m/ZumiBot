@@ -83,6 +83,27 @@ async function until(fn, ms, msg) {
   }
 }
 
+// One raw RPC over a fresh /ws socket from the page, so the auth cookie rides along.
+const rpc = (page, method, ...args) =>
+  page.evaluate(
+    async ({ method, args }) => {
+      const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws`)
+      await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = () => rej(new Error('the socket did not open')))))
+      try {
+        return await new Promise((res, rej) => {
+          ws.onmessage = (e) => {
+            const m = JSON.parse(e.data)
+            if (m.id === 1) m.ok ? res(m.value) : rej(new Error(m.error))
+          }
+          ws.send(JSON.stringify({ id: 1, method, args }))
+        })
+      } finally {
+        ws.close()
+      }
+    },
+    { method, args }
+  )
+
 async function main() {
   const work = await mkdtemp(join(tmpdir(), 'zumibot-e2e-check-'))
   made.push(work)
@@ -98,7 +119,7 @@ async function main() {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.locator(`${tid('agent-row')}[data-agent-name="${AGENT}"]`).waitFor({ timeout: 30_000 })
 
-  // 1. a chat with one reply; the chip offers Check
+  // 1. a chat with one reply and no check: no chip
   await page.locator(`${tid('agent-row')}[data-agent-name="${AGENT}"]`).click()
   await page.locator(tid('new-chat')).waitFor({ timeout: T })
   await page.locator(tid('new-chat-folder')).click()
@@ -110,11 +131,14 @@ async function main() {
   await page.locator(tid('send-button')).click()
   await page.locator(tid('agent-message')).first().waitFor({ timeout: 30_000 })
   const chip = page.locator(tid('check-chip'))
-  await chip.waitFor({ timeout: T })
-  assert((await chip.textContent()).includes('Check'), 'the chip reads Check')
-  ok('a single chat shows the Check chip')
+  assert((await chip.count()) === 0, 'a chat with no check has no chip')
+  ok('a chat with no check shows no chip')
 
-  // 2. attach the check
+  // 2. attach a check as Autopilot does (no UI adds one), then edit it from the chip's menu
+  const [chat] = await rpc(page, 'chats:list')
+  await rpc(page, 'chats:setCheck', chat.id, { command: 'npm test', rounds: 3 })
+  await chip.waitFor({ timeout: T })
+  assert((await chip.textContent()).trim() === 'Check', 'the chip reads Check')
   await chip.click()
   await page.locator(tid('check-menu')).waitFor({ timeout: T })
   await page.locator(tid('check-command')).fill(CMD)
@@ -123,7 +147,7 @@ async function main() {
   await shot(page, 'menu.png')
   await page.locator(tid('check-save')).click()
   await page.locator(tid('check-menu')).waitFor({ state: 'detached', timeout: T })
-  ok('the check is saved from the menu')
+  ok('a chat with a check shows the chip, and its menu saves a change')
 
   // 3. the next turn: the check fails once, its output goes back, the agent replies, the check passes
   await page.locator(tid('composer-input')).fill('fix the tests')
@@ -155,14 +179,8 @@ async function main() {
   assert((await page.locator(tid('process-log-command')).textContent()) === CMD, 'the log is the check')
   await chip.click()
   await page.locator(tid('check-remove')).click()
-  // With the side panel open the row is narrow, where an empty check has no chip at all.
-  await until(
-    async () =>
-      (await chip.count()) === 0 || ((await chip.textContent()).trim() === 'Check' && (await chip.getAttribute('data-tone')) === 'idle'),
-    T,
-    'removed'
-  )
-  ok('Last log opens the check; Remove clears it')
+  await chip.waitFor({ state: 'detached', timeout: T })
+  ok('Last log opens the check; Remove clears it and its chip')
 
   const bad = unexpectedErrors(h.errors, [])
   assert(bad.length === 0, `unexpected console/server errors:\n${bad.join('\n')}`)

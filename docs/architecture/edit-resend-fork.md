@@ -14,3 +14,5 @@
 
 
 Compact on Antigravity, Grok and ACP carries a summary only while its boundary item remains in the selected history. Editing or forking before that boundary discards it, so a later seed cannot leak the removed history.
+
+**Why this line?** See [line attribution](why-this-line.md) for the read-only cross-chat index, checkout mapping, origin cards and selected-lines entry points.

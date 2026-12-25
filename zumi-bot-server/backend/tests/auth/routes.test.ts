@@ -71,7 +71,8 @@ async function startRig(
     webDir: dir,
     origin: mode === 'vps' ? ORIGIN : '',
     localSecret: mode === 'local' ? 'L'.repeat(40) : null,
-    migrateFrom: null
+    migrateFrom: null,
+    preview: { mode: 'off', domain: null, slots: [] }
   }
   const limiter = o.limiter ? o.limiter(createLimiter({ now })) : createLimiter({ now })
   const logs: string[] = []
@@ -125,7 +126,7 @@ async function startRig(
 let rig: Rig
 afterEach(() => rig?.close())
 
-const cookieOf = (res: Response): string => (res.headers.get('set-cookie') ?? '').split(';')[0]!
+const cookieOf = (res: Response): string => (res.headers.getSetCookie()[0] ?? '').split(';')[0]!
 
 function openSocket(r: Rig, cookie: string): Promise<{ ws: WebSocket; closed: Promise<number> }> {
   const ws = new WebSocket(`ws://127.0.0.1:${r.port}/ws`, { origin: ORIGIN, headers: { cookie } })
@@ -157,7 +158,7 @@ describe('vps routes', () => {
   })
 
   it('a WebSocket upgrade with a signed-in cookie but a bad or missing Origin is refused with 4401', async () => {
-    const cookie = `cb_session=${await rig.auth.createSession()}`
+    const cookie = `__Host-cb_session=${await rig.auth.createSession()}`
     for (const origin of [undefined, 'https://evil.test']) {
       const ws = new WebSocket(`ws://127.0.0.1:${rig.port}/ws`, { origin, headers: { cookie } })
       const code = await new Promise<number>((res, rej) => {
@@ -191,8 +192,10 @@ describe('vps routes', () => {
   it('login sets the cookie with exactly the pinned attributes', async () => {
     const res = await rig.login({ password: PASSWORD, code: rig.code() })
     expect(res.status).toBe(204)
-    const sc = res.headers.get('set-cookie')!
-    expect(sc).toMatch(/^cb_session=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/)
+    const [sc, old] = res.headers.getSetCookie()
+    expect(sc).toMatch(/^__Host-cb_session=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/)
+    // the pre-rename name is expired beside it, so no stale duplicate stays
+    expect(old).toBe('cb_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0')
     // and the cookie works
     const ok = await fetch(`${rig.base}/api/attachments/staged/x`, { headers: { cookie: cookieOf(res) } })
     expect(ok.status).not.toBe(401)
@@ -261,18 +264,21 @@ describe('vps routes', () => {
   })
 
   it('logout-all closes an open socket with 4401 and the old cookie then gets 401', async () => {
-    const cookie = `cb_session=${await rig.auth.createSession()}`
+    const cookie = `__Host-cb_session=${await rig.auth.createSession()}`
     const { closed } = await openSocket(rig, cookie)
     const res = await fetch(`${rig.base}/api/logout-all`, { method: 'POST', headers: { cookie, origin: ORIGIN } })
     expect(res.status).toBe(204)
-    expect(res.headers.get('set-cookie')).toMatch(/^cb_session=; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=0$/)
+    expect(res.headers.getSetCookie()).toEqual([
+      '__Host-cb_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0',
+      'cb_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'
+    ])
     expect(await closed).toBe(4401)
     expect((await fetch(`${rig.base}/api/attachments/staged/x`, { headers: { cookie } })).status).toBe(401)
   })
 
   it('logout clears only its own session', async () => {
-    const a = `cb_session=${await rig.auth.createSession()}`
-    const b = `cb_session=${await rig.auth.createSession()}`
+    const a = `__Host-cb_session=${await rig.auth.createSession()}`
+    const b = `__Host-cb_session=${await rig.auth.createSession()}`
     const sa = await openSocket(rig, a)
     const sb = await openSocket(rig, b)
     let bClosed = false
@@ -289,7 +295,7 @@ describe('vps routes', () => {
   })
 
   it('logout needs a session and the right origin', async () => {
-    const cookie = `cb_session=${await rig.auth.createSession()}`
+    const cookie = `__Host-cb_session=${await rig.auth.createSession()}`
     expect((await fetch(`${rig.base}/api/logout`, { method: 'POST', headers: { origin: ORIGIN } })).status).toBe(401)
     expect((await fetch(`${rig.base}/api/logout`, { method: 'POST', headers: { cookie } })).status).toBe(403)
     expect((await fetch(`${rig.base}/api/logout-all`, { method: 'POST', headers: { cookie, origin: 'https://evil.test' } })).status).toBe(
@@ -348,7 +354,7 @@ describe('vps routes', () => {
   })
 
   it('a signed-in GET /login redirects to /', async () => {
-    const cookie = `cb_session=${await rig.auth.createSession()}`
+    const cookie = `__Host-cb_session=${await rig.auth.createSession()}`
     const res = await fetch(`${rig.base}/login`, { headers: { cookie }, redirect: 'manual' })
     expect(res.status).toBe(302)
     expect(res.headers.get('location')).toBe('/')
@@ -364,13 +370,13 @@ describe('sign-out signal', () => {
 
   it('logout reports the session key, never the token', async () => {
     const token = await rig.auth.createSession()
-    await fetch(`${rig.base}/api/logout`, { method: 'POST', headers: { cookie: `cb_session=${token}`, origin: ORIGIN } })
+    await fetch(`${rig.base}/api/logout`, { method: 'POST', headers: { cookie: `__Host-cb_session=${token}`, origin: ORIGIN } })
     expect(ended).toEqual([sessionKeyOf(token)])
     expect(ended).not.toContain(token)
   })
 
   it('logout-all reports all', async () => {
-    const cookie = `cb_session=${await rig.auth.createSession()}`
+    const cookie = `__Host-cb_session=${await rig.auth.createSession()}`
     await fetch(`${rig.base}/api/logout-all`, { method: 'POST', headers: { cookie, origin: ORIGIN } })
     expect(ended).toEqual(['all'])
   })
@@ -382,7 +388,7 @@ describe('sign-out signal', () => {
         throw new Error('hook broke')
       }
     })
-    const cookie = `cb_session=${await rig.auth.createSession()}`
+    const cookie = `__Host-cb_session=${await rig.auth.createSession()}`
     const res = await fetch(`${rig.base}/api/logout`, { method: 'POST', headers: { cookie, origin: ORIGIN } })
     expect(res.status).toBe(204)
   })
@@ -391,7 +397,7 @@ describe('sign-out signal', () => {
 describe('session revocation from outside', () => {
   it('set-password through a second AuthStore on the same dir closes an open socket with 4401 within 2 ping intervals', async () => {
     rig = await startRig({ pingMs: 50 })
-    const cookie = `cb_session=${await rig.auth.createSession()}`
+    const cookie = `__Host-cb_session=${await rig.auth.createSession()}`
     const { closed } = await openSocket(rig, cookie)
     const t0 = Date.now()
     await new AuthStore(rig.dir, () => rig.clock.now).setPassword(await hashPassword('another password entirely'))
@@ -447,7 +453,7 @@ describe('login failure handling', () => {
     const res = await rig.login({ password: PASSWORD, code: '123456' })
     expect(res.status).toBe(401)
     expect(await res.json()).toEqual({ error: GENERIC })
-    expect((await fetch(`${rig.base}/api/attachments/staged/x`, { headers: { cookie: 'cb_session=abc' } })).status).toBe(401)
+    expect((await fetch(`${rig.base}/api/attachments/staged/x`, { headers: { cookie: '__Host-cb_session=abc' } })).status).toBe(401)
   })
 })
 

@@ -39,14 +39,15 @@ function deviceId(v: unknown): string {
 }
 
 function toggles(v: unknown): NotifyToggles {
-  if (!isToggles(v)) throw new TypeError('toggles must be six booleans')
+  if (!isToggles(v)) throw new TypeError('toggles must be seven booleans')
   return {
     waiting: v.waiting,
     replied: v.replied,
     error: v.error,
     routineFailed: v.routineFailed,
     nightShift: v.nightShift,
-    reminders: v.reminders
+    reminders: v.reminders,
+    twinReport: v.twinReport
   }
 }
 

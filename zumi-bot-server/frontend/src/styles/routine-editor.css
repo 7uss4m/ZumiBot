@@ -823,8 +823,10 @@
 .rt-prompt-wrap {
   position: relative;
 }
+/* A set height, always past the collapsed field's 320px cap: a long prompt already fills that, so Expand must raise it. */
 .rt-prompt-wrap.tall .rt-prompt-input {
-  min-height: 280px;
+  height: max(480px, 70dvh);
+  max-height: none;
 }
 .rt-prompt-expand {
   position: absolute;

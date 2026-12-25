@@ -1,3 +1,5 @@
+import type { TodoProof } from '@zumibot/shared/proof'
+import type { TwinAnswerMark } from '@zumibot/shared/twin'
 import { constants as fsConstants, promises as fs } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import { todosPath } from '@zumibot/shared/appPaths'
@@ -6,9 +8,12 @@ import {
   TODO_ADD_MAX,
   addTodos,
   addTaskWithSubtasks,
+  moveTodo,
+  setParent,
   createTodoCard,
   answerTodo,
   askTodo,
+  askTodoAnswered,
   dropAttempts,
   keepAttempt,
   setCardPr,
@@ -25,7 +30,10 @@ import {
   dropTask,
   markShift,
   setNightAttempts,
+  setFolder,
   setPriority,
+  setRecordProof,
+  setProof,
   editTodo,
   liveTodos,
   openTodos,
@@ -120,6 +128,19 @@ export interface TodoServiceDeps {
   shiftOpen?(item: TodoItem): boolean
   /** The link an agent receives for a card in `list` (defaults to the relative `/todos/<id>` path). */
   cardUrl?(id: string): string
+  /**
+   * The user's twin (twin.md) weighs a task agent's questions before they go on its card: answers in order, or null to ask the
+   * user as before. Never throws (a failure is null).
+   */
+  twinAnswer?(o: {
+    chatId: string
+    agent: string
+    todoId: string
+    context: string
+    questions: { text: string; options: string[] }[]
+  }): Promise<{ answers: string[]; mark: TwinAnswerMark } | null>
+  /** Questions on a card were answered, by the user or (with `answer.twin`) by the twin. */
+  onAnswered?(item: TodoItem, answered: TodoQuestion[]): void
 }
 
 const NOTE_MAX = 4000
@@ -143,7 +164,7 @@ const STATUS_TEXT: Record<TodoStatus, string> = {
 }
 // Its priority (when set), who made it, who does it and where it stands, so an agent reading the board knows whose an item is.
 const owner = (i: TodoItem): string =>
-  `${i.priority ? `priority ${i.priority}; ` : ''}by ${who(i.addedBy)}; ${i.assignee ? `for ${who(i.assignee)}` : 'nobody assigned'}; ${STATUS_TEXT[statusOf(i)]}`
+  `${i.priority ? `priority ${i.priority}; ` : ''}by ${who(i.addedBy)}; ${i.assignee ? `for ${who(i.assignee)}` : 'nobody assigned'}; ${STATUS_TEXT[statusOf(i)]}${i.parentId !== undefined ? `; subtask of [${i.parentId}]` : ''}`
 const short = (i: TodoItem): string => `- [${i.id}] ${i.group ? `(${i.group}) ` : ''}${i.text} (${owner(i)})`
 const NOTES_SHOWN = 300
 // Fits one max-size inline image (3.75 MiB raw -> 5 MiB base64) inside the 8 MiB IPC response limit.
@@ -337,6 +358,7 @@ export class TodoService {
     assignee?: string | null
     folder?: string | null
     priority?: TodoPriority | null
+    parentId?: string
   }): Promise<TodoItem> {
     const chatId = input.chatId ?? null
     if (chatId !== null && !(await this.deps.store.get(chatId))) throw new Error(`Chat not found: ${chatId}`)
@@ -354,7 +376,10 @@ export class TodoService {
         },
         { by: 'user', from, now: at, newId: () => this.deps.newId() }
       )
-      return { file, changed: [item], item }
+      if (input.parentId === undefined) return { file, changed: [item], item }
+      // Linked in the same change, so a refused parent leaves no stray card behind.
+      const linked = setParent(file, item.id, input.parentId, at)
+      return { file: linked.file, changed: [linked.item], item: linked.item }
     })
     if (chatId !== null) this.added(chatId, r.changed, 'user')
     return r.item
@@ -565,8 +590,30 @@ export class TodoService {
   }
 
   // The four below are restamps like userAssign: every tab hears, no agent does.
+  async userSetRecordProof(id: string, on: boolean): Promise<TodoItem> {
+    return this.restamp((f) => setRecordProof(f, id, on, this.deps.now()))
+  }
+
+  async setProof(id: string, proof: TodoProof | null): Promise<TodoItem> {
+    return this.restamp((f) => setProof(f, id, proof, this.deps.now()))
+  }
+
+  /** Includes tombstones so start-up can sweep removed cards' recordings too. */
+  async withProof(): Promise<TodoItem[]> {
+    return (await this.deps.store.loadBoard()).items.filter((item) => item.proof !== undefined)
+  }
+
+  async userSetFolder(id: string, folder: string | null): Promise<TodoItem> {
+    return this.restamp((f) => setFolder(f, id, folder, this.deps.now()))
+  }
+
   async userSetPriority(id: string, p: TodoPriority | null): Promise<TodoItem> {
     return this.restamp((f) => setPriority(f, id, p, this.deps.now()))
+  }
+
+  /** The card menu's move under a main task, or out of it (null). Agents hear of it as of an edit. */
+  async userSetParent(id: string, parentId: string | null): Promise<void> {
+    await this.mutate((f) => moveTodo(f, id, parentId, 'user', this.deps.now()))
   }
 
   async userSetNightAttempts(id: string, v: NightAttempts | null): Promise<TodoItem> {
@@ -620,9 +667,9 @@ export class TodoService {
    */
   chatPush(p: ChatPush): void {
     if (p.kind !== 'meta') return
-    const { id, inFlight, task } = p.meta
+    const { id, inFlight, task, proofTurn } = p.meta
     const was = this.runningTasks.has(id)
-    if (!inFlight || !task) {
+    if (!inFlight || !task || proofTurn) {
       this.runningTasks.delete(id)
       return
     }
@@ -632,7 +679,8 @@ export class TodoService {
   }
 
   /** A turn ended in a chat: in a task's chat its card moves to Blocked, In review or New. */
-  turnEnded(e: { chatId: string; outcome: 'ok' | 'error' | 'stopped' }): Promise<void> {
+  turnEnded(e: { chatId: string; outcome: 'ok' | 'error' | 'stopped'; proof?: true }): Promise<void> {
+    if (e.proof) return Promise.resolve()
     this.runningTasks.delete(e.chatId)
     // Resolves once the card has moved: Night Shift's PR step needs the card In review.
     return this.taskStep(async () => {
@@ -654,8 +702,16 @@ export class TodoService {
     )
   }
 
-  async userAnswer(id: string, answers: { id: string; text: string }[]): Promise<{ item: TodoItem; answered: TodoQuestion[] }> {
+  async userAnswer(
+    id: string,
+    answers: { id: string; text: string; twin?: TwinAnswerMark }[]
+  ): Promise<{ item: TodoItem; answered: TodoQuestion[] }> {
     const r = await this.mutate((f) => ({ ...answerTodo(f, id, answers, this.deps.now()), changed: [] }), 'file')
+    try {
+      this.deps.onAnswered?.(r.item, r.answered)
+    } catch (err) {
+      console.error('onAnswered failed:', (err as { code?: unknown } | null)?.code ?? 'error')
+    }
     return { item: r.item, answered: r.answered }
   }
 
@@ -915,8 +971,8 @@ export class TodoService {
   }
 
   /**
-   * An agent's edit of cards' titles and notes, any card on the board, all in one write. A card that cannot take its edit
-   * (unknown, removed, an empty title) is named in the answer; the others still change.
+   * An agent's edit of cards' titles, notes and main task, any card on the board, all in one write. A card that cannot take
+   * its edit (unknown, removed, an empty title, a main task that cannot hold it) keeps all it had and is named in the answer; the others still change.
    */
   async agentEdit(_chatId: string, agent: string, turn: string, items: TodoAgentEdit[]): Promise<string> {
     if (items.length > TODO_ADD_MAX) throw new Error(`At most ${TODO_ADD_MAX} items per edit`)
@@ -925,12 +981,14 @@ export class TodoService {
     const r = await this.mutate((f) => {
       let file = f
       const changed = new Map<string, TodoItem>()
-      for (const { id, assignee: _a, folder: _f, status: _s, ...patch } of items) {
-        if (patch.text === undefined && patch.description === undefined && patch.priority === undefined) continue
+      for (const { id, parentId, assignee: _a, folder: _f, status: _s, ...patch } of items) {
+        if (patch.text === undefined && patch.description === undefined && patch.priority === undefined && parentId === undefined) continue
         try {
-          const e = editTodo(file, id, patch, agent, this.deps.now())
-          file = e.file
-          for (const i of e.changed) changed.set(i.id, i)
+          const at = this.deps.now()
+          const e = editTodo(file, id, patch, agent, at)
+          const m = parentId !== undefined ? moveTodo(e.file, id, parentId, agent, at) : { file: e.file, changed: [] }
+          file = m.file
+          for (const i of [...e.changed, ...m.changed]) changed.set(i.id, i)
         } catch (e) {
           failed.push(`${id} (${e instanceof Error ? e.message : 'refused'})`)
           failedIds.add(id)
@@ -975,6 +1033,8 @@ export class TodoService {
       return `Put your questions on "${title}" as your comment and moved it to Blocked. End your turn now: the user answers in that comment's thread.`
     }
     const todoId = card.id
+    const twinned = await this.twinFirst(chatId, agent, todoId, questions)
+    if (twinned) return twinned
     let asked: TodoQuestion[] = []
     await this.mutate((f) => {
       const r = askTodo(f, todoId, chatId, agent, questions, this.deps.now(), () => this.deps.newId())
@@ -985,6 +1045,48 @@ export class TodoService {
     t.asked = [...(t.asked ?? []), ...asked.map((q) => q.text)]
     const n = asked.length
     return `Put ${n} question${n === 1 ? '' : 's'} on the task card. End your turn now: the user answers on the card, and the answers come back as a new message.`
+  }
+
+  /**
+   * The twin's answers to a task agent's questions, or null to ask the user. Answered: the questions and answers stay on the card,
+   * which keeps its column; the turn's touch records no question, so neither Blocked, a notification nor Autopilot's block follows.
+   */
+  private async twinFirst(chatId: string, agent: string, todoId: string, questions: TodoAsk[]): Promise<string | null> {
+    if (!this.deps.twinAnswer) return null
+    const shown = questions
+      .map((q) => ({ text: q.text.trim(), options: (q.options ?? []).map((o) => o.trim()).filter((o) => o !== '') }))
+      .filter((q) => q.text !== '')
+    if (shown.length === 0) return null
+    const item = (await this.deps.store.loadBoard()).items.find((i) => i.id === todoId)
+    const context = [item?.text ?? '', item?.description ?? ''].filter((s) => s.trim() !== '').join('\n\n')
+    const r = await this.deps.twinAnswer({ chatId, agent, todoId, context, questions: shown }).catch(() => null)
+    if (!r || r.answers.length !== shown.length) return null
+    let answered: TodoQuestion[] = []
+    try {
+      await this.mutate((f) => {
+        const a = askTodoAnswered(
+          f,
+          todoId,
+          chatId,
+          agent,
+          shown,
+          r.answers.map((text) => ({ text, twin: r.mark })),
+          this.deps.now(),
+          () => this.deps.newId()
+        )
+        answered = a.asked
+        return { file: a.file, changed: [] }
+      }, 'file')
+    } catch {
+      // The card changed under the twin (too many questions, the task moved): ask the user as before.
+      return null
+    }
+    const lines = answered.map((q) => `> ${q.text.replace(/\n/g, '\n> ')}\n\n${q.answer?.text ?? ''}`)
+    return [
+      "The user's twin answered for them (it answers only when it knows how they decide this kind of thing; the user can check it on the card):",
+      ...lines,
+      'Go on with these answers in this turn. Do not end your turn to wait for the user.'
+    ].join('\n\n')
   }
 
   /** The task agent says the card's work is done. */
@@ -1015,16 +1117,23 @@ export class TodoService {
     return this.answer(r.file, [`Commented on "${title}".`])
   }
 
+  /** A reminder the agent set this turn (`remind`): the reply shows it beside the board's changes. */
+  noteReminder(turn: string, r: { text: string; at: number }): void {
+    const t = this.touchFor(turn)
+    t.reminded = [...(t.reminded ?? []), { text: r.text, at: r.at }]
+  }
+
   /** What the turn did to the board so far, or null if nothing; a copy, so the caller may keep it. */
   touch(turn: string): TodoTouch | null {
     const t = this.touches.get(turn)
     const asked = t?.asked ?? []
     const commented = t?.commented ?? []
     const edited = t?.edited ?? []
+    const reminded = t?.reminded ?? []
     if (
       !t ||
       (t.added === 0 &&
-        t.ticked.length + t.unticked.length + t.removed.length + asked.length + commented.length + edited.length === 0 &&
+        t.ticked.length + t.unticked.length + t.removed.length + asked.length + commented.length + edited.length + reminded.length === 0 &&
         !t.review)
     )
       return null
@@ -1036,7 +1145,8 @@ export class TodoService {
       ...(asked.length > 0 ? { asked: [...asked] } : {}),
       ...(t.review ? { review: true as const } : {}),
       ...(commented.length > 0 ? { commented: [...commented] } : {}),
-      ...(edited.length > 0 ? { edited: [...edited] } : {})
+      ...(edited.length > 0 ? { edited: [...edited] } : {}),
+      ...(reminded.length > 0 ? { reminded: reminded.map((r) => ({ ...r })) } : {})
     }
   }
 

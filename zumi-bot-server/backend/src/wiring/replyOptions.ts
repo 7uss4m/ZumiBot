@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import type { ChatPush } from '@zumibot/shared/types'
 import type { ChatService } from '../core/chat/chatService'
 import { runReplyOptions } from '../core/chat/replyOptions'
@@ -33,6 +34,7 @@ export function wireReplyOptions(ctx: Pick<WiringContext, 'home'>, needs: ReplyO
       await runEnv.ready()
       // No tools and no session: the home folder is only where the call starts.
       return runReplyOptions({
+        source: chatSource(await needs.chats.get(chatId)),
         bin,
         cwd: ctx.home,
         env: runEnv.env(),

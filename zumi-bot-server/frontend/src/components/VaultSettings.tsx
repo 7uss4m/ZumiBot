@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { AgentSummary } from '@zumibot/shared/types'
-import { CONTACT_FIELDS, FILL_FIELD_LABELS, type VaultKind, type VaultListItem, type VaultStatus } from '@zumibot/shared/vault'
+import {
+  CONTACT_FIELDS,
+  FILL_FIELD_LABELS,
+  PASSWORD_SCRUB_MIN,
+  type VaultKind,
+  type VaultListItem,
+  type VaultStatus
+} from '@zumibot/shared/vault'
 import { api } from '../api'
 import { errorMessage } from '../errors'
 import { vaultGrantNote } from '../state/agentEngine'
@@ -20,6 +27,7 @@ import {
   keepReveal,
   keyProblem,
   keyProblemCopy,
+  maskWarning,
   rowLine,
   showLabel,
   vaultErrorText,
@@ -302,6 +310,7 @@ function VaultForm(p: FormProps) {
                 stored={stored?.kind === 'login' && stored.hasPassword}
                 placeholder="Password"
                 error={err('password')}
+                hint={maskWarning(d.password, PASSWORD_SCRUB_MIN, p.agentNames) ?? undefined}
               />
               <SecretField
                 label="2FA secret"
@@ -419,6 +428,7 @@ function VaultForm(p: FormProps) {
                 stored={stored?.kind === 'apiKey' && stored.hasValue}
                 placeholder="Paste the key"
                 error={err('value')}
+                hint={maskWarning(d.value, 0, p.agentNames) ?? undefined}
               />
               <Field label="What it is for" error={err('description')} hint="Agents read this to know when to use the key.">
                 <textarea

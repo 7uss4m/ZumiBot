@@ -1,10 +1,12 @@
 import type { SideQuestion } from './btw'
 import type { ChatConflictMap } from './conflicts'
 import type { TurnCost } from './missionControl'
+import type { TurnEta } from './turnEta'
 import type { NotifyClear, NotifyPayload } from './notify'
 import type { PeersView } from './peers'
+import type { WebPickView } from './webPick'
 import type { RoutinesSnapshot } from './routines'
-import type { SidebarLayout } from './sidebarLayout'
+import type { SectionList, SidebarLayout } from './sidebarLayout'
 import type { TerminalInfo } from './terminals'
 import type { UpdateStatus } from './update'
 import type { GuestPush } from './invite'
@@ -18,13 +20,18 @@ export type RpcResponse = { id: number; ok: true; value: unknown } | { id: numbe
 /** What a guest socket gets: its own push, an items list numbered by the guest feed (never the owner's numbering). */
 export type GuestWire = Exclude<GuestPush, { kind: 'items' }> | Extract<WirePush, { kind: 'items' }>
 export type RpcEvent =
+  | { event: 'previews:changed'; payload: { chatId: string } }
   | { event: 'guest:push'; payload: GuestWire } // only over /guest/ws, only for a chat in the invite's scope
   | { event: 'btw:changed'; payload: { chatId: string; entry: SideQuestion } }
   | { event: 'chats:push'; payload: WirePush }
+  | { event: 'chats:turnEta'; payload: TurnEta }
   | { event: 'chats:turnCost'; payload: TurnCost }
   | { event: 'chats:conflicts'; payload: ChatConflictMap } // worktree chats editing overlapping files; pushed only when changed
+  | { event: 'chats:tour'; payload: { chatId: string } } // a diff tour started or ended: an open Changes panel refetches
   | { event: 'agents:changed'; payload: AgentRename[] }
   | { event: 'sidebar:changed'; payload: SidebarLayout }
+  | { event: 'sections:changed'; payload: { list: SectionList; layout: SidebarLayout } } // the Routines or Workflows column's sections
+  | { event: 'welcome:changed'; payload: { digest: import('./welcomeBack').WelcomeDigest | null } } // the Welcome back card was made or dismissed: every tab shows or drops it
   | { event: 'app:suggestedReplies'; payload: { on: boolean } } // the Suggested replies switch changed: every tab shows or hides them at once
   | { event: 'approvals:changed'; payload: { agent: string } }
   | { event: 'memory:changed'; payload: { agent: string } }
@@ -43,6 +50,7 @@ export type RpcEvent =
   | { event: 'coach:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'autoskill:changed'; payload: Record<string, never> } // no text: the tab refetches
   | { event: 'ratings:changed'; payload: { chatId: string } } // no text: the tab refetches that chat
+  | { event: 'twin:changed'; payload: Record<string, never> } // the twin's settings, examples or decisions changed: the Twin page refetches
   | { event: 'whiteboard:changed'; payload: { chatId: string } } // no board content: the tab refetches that chat
   | { event: 'autopilot:changed'; payload: Record<string, never> } // no text: the tab reads autopilot:list
   | { event: 'reminders:changed'; payload: Record<string, never> } // no text: the tab refetches
@@ -57,6 +65,8 @@ export type RpcEvent =
   | { event: 'extensions:changed'; payload: null } // a server, plugin, skill or hook was written: refetch the loadout
   | { event: 'connectors:changed'; payload: null } // a switch, the switch-over or the catalog's servers changed: refetch
   | { event: 'channels:changed'; payload: null } // a channel's token, pairing, state or switches changed: Settings › Channels refetches
+  | { event: 'teleport:progress'; payload: import('./teleport').TeleportProgress } // a chat on its way to or from a paired server
+  | { event: 'webpick:changed'; payload: WebPickView } // a Chrome was paired or removed: no token, hash or code in it
   | { event: 'peers:changed'; payload: PeersView } // a paired server was added, changed or removed: no token, hash or code in it
   | { event: 'nightShift:changed'; payload: Record<string, never> } // the switches, a shift or its queue changed: the panel refetches
   | { event: 'miniapps:changed'; payload: Record<string, never> } // pinned apps changed: open tabs refetch miniapps:list

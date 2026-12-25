@@ -160,7 +160,7 @@ export async function createBrowserApplication(d: {
         return null
       }
     },
-    create: (owner, onHandoff) => ipc.createBrowserTurn(owner, onHandoff)
+    create: (owner, onHandoff, o) => ipc.createBrowserTurn(owner, onHandoff, o?.proof === undefined ? {} : { proof: true })
   }
   let closing: Promise<void> | undefined
   return {

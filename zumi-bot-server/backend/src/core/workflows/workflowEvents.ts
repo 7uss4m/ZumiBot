@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import type { ChatMeta } from '@zumibot/shared/types'
 import type { Workflow, WorkflowRun } from '@zumibot/shared/workflows'
 import { filtersMatch } from '@zumibot/shared/workflowTemplate'
@@ -66,7 +67,7 @@ export class WorkflowEventDispatcher {
   // A deleted chat has nothing left to report on, so it fires nothing.
   private async normalChat(chatId: string): Promise<boolean> {
     const m = await this.d.chatMeta(chatId)
-    return !!m && !workflowChat(m)
+    return chatSource(m) === 'open' && !!m && !workflowChat(m)
   }
 
   /**

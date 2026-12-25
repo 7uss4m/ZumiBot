@@ -33,6 +33,8 @@ interface Early extends Pending {
 export function createRpcClient(o: {
   url: string
   WebSocketImpl?: typeof WebSocket
+  /** Asked before each socket: its subprotocols, or null when the session is gone. A rejection is retried like a drop. */
+  protocols?(): Promise<string[] | null>
   onSignedOut(): void
   backoffMs?: (attempt: number) => number
 }): RpcClient {
@@ -80,7 +82,23 @@ export function createRpcClient(o: {
   }
 
   const connect = (): void => {
-    const sock = new Impl(o.url)
+    if (!o.protocols) return use(new Impl(o.url))
+    o.protocols().then(
+      (p) => (p === null ? leave() : use(new Impl(o.url, p))),
+      () => void setTimeout(connect, backoff(attempt++))
+    )
+  }
+
+  const leave = (): void => {
+    signedOut = true
+    const waiting = early ?? []
+    early = null
+    for (const c of waiting) c.reject(new Error(NOT_CONNECTED))
+    setStatus('reconnecting')
+    o.onSignedOut()
+  }
+
+  const use = (sock: WebSocket): void => {
     ws = sock
     sock.onopen = () => {
       attempt = 0
@@ -124,12 +142,7 @@ export function createRpcClient(o: {
     probing = false
     failPending()
     if (code === CLOSE_SIGNED_OUT) {
-      signedOut = true
-      const waiting = early ?? []
-      early = null
-      for (const c of waiting) c.reject(new Error(NOT_CONNECTED))
-      setStatus('reconnecting')
-      o.onSignedOut()
+      leave()
       return
     }
     setStatus('reconnecting')

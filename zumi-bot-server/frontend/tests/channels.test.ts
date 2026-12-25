@@ -13,7 +13,16 @@ const status = (o: Partial<ChannelStatus>): ChannelStatus => ({
   pairing: null,
   agents: [],
   sharedCards: false,
-  notify: { waiting: false, replied: false, error: false, routineFailed: false, nightShift: false, reminders: true, workflow: false },
+  notify: {
+    waiting: false,
+    replied: false,
+    error: false,
+    routineFailed: false,
+    nightShift: false,
+    reminders: true,
+    twinReport: false,
+    workflow: false
+  },
   ...o
 })
 const agent = (name: string, error: string | null = null) => ({ name, error }) as AgentSummary

@@ -1,6 +1,6 @@
 import { useContext, type ReactNode } from 'react'
-import { appLinkClick } from '../state/appLink'
-import { AppLinkContext } from './Markdown'
+import { appLinkClick, cardLinkId } from '../state/appLink'
+import { AppLinkContext, CardLinkContext } from './Markdown'
 
 /**
  * A link to one of the app's own pages (a sub-workflow's run, its parent's): a plain click moves in the app as Back
@@ -9,6 +9,7 @@ import { AppLinkContext } from './Markdown'
  */
 export function AppLink({ href, className, testId, children }: { href: string; className?: string; testId?: string; children: ReactNode }) {
   const openApp = useContext(AppLinkContext)
+  const openCard = useContext(CardLinkContext)
   return (
     <a
       href={href}
@@ -19,6 +20,9 @@ export function AppLink({ href, className, testId, children }: { href: string; c
         if (action === 'browser') return
         e.preventDefault()
         if (action === 'context') return openApp?.(href)
+        // A card's link opens it over the page (CardLinkContext), so the page the link sits on stays put.
+        const card = openCard ? cardLinkId(href) : null
+        if (card !== null) return openCard?.(card)
         if (action === 'same') return
         history.pushState(null, '', href)
         window.dispatchEvent(new PopStateEvent('popstate'))

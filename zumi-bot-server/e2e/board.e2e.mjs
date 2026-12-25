@@ -27,10 +27,12 @@
 //   data-collapsed), todo-add-input, todo-add-button, todo-card, todo-card-creator,
 //   todo-card-status-select, todo-card-assignee, todo-card-assign (the chip: opens assignee-menu, assignee-menu-item + data-who), todo-card-starts, todo-card-state, todo-card-edit,
 //   todo-card-notes-input, todo-card-save, todo-card-notes, todo-card-file-input, todo-card-paste, todo-card-file, todo-give,
-//   todo-give-agent, todo-give-pick, todo-give-folder, todo-give-button, todo-question (+ data-answered), todo-option,
+//   todo-card-folder, todo-card-folder-clear, todo-give-agent, todo-give-pick, todo-give-folder, todo-give-button, todo-question (+ data-answered), todo-option,
 //   todo-card-send-answers, todo-card-review, todo-card-reply, todo-card-reply-send, todo-card-open-chat, inbox-card
 //   (+ data-kind), inbox-open, inbox-answered, agent-message, user-message, todo-change, approval-card, todo-comment-ask,
-//   card-ask (+ card-ask-status, card-ask-title, card-ask-open), full-prompt-toggle, full-prompt.
+//   card-ask (+ card-ask-status, card-ask-title, card-ask-open), full-prompt-toggle, full-prompt, card-edit-toast,
+//   card-edit-toast-open, card-dialog, board-menu-parent, board-show-subtasks,
+//   todo-parent-dialog, todo-parent-select, todo-parent-save, todo-make-subtask, todo-make-task.
 // Stored state read: <dataDir>/chats.json, <dataDir>/todos.json (the board), <dataDir>/chats/<id>.todos.json (gone).
 
 import { randomUUID } from 'node:crypto'
@@ -230,6 +232,8 @@ async function main() {
   await h.restartServer()
   await page.goto(`${h.origin}/todos`)
   await page.locator(tid('todo-board')).waitFor({ timeout: T })
+  // The open page's socket is refused while the server is down; only errors up to here may be that.
+  const restarted = h.errors.length
   // The columns draw once the board's first fetch answers, after the page itself.
   await page.locator(tid('board-col')).first().waitFor({ timeout: T })
   const cols = await page.locator(tid('board-col')).evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
@@ -359,19 +363,32 @@ async function main() {
   assert((await card.locator(tid('todo-give-button')).textContent()) === 'Assign and move to To do', 'the button does not say the move')
   await card.locator(tid('todo-give-button')).click()
   await inCol('m1', 'todo', 'the card in To do')
-  assert((await stored('m1')).assignee === 'user', 'the card is not assigned to the user')
+  // The board shows a change before the server stored it (step 13b), so what is stored is waited for.
+  await waitFor(
+    async () => (await stored('m1')).assignee === 'user' && (await stored('m1')).status === 'todo',
+    T,
+    'the card to be stored as the user’s, in To do'
+  )
   assert((await cardOf('m1').locator(tid('board-card-assignee')).textContent()) === 'You', 'the board card does not name its assignee')
   await page.click(tid('board-drawer-close'))
   await cardOf('m1').dragTo(col('new'))
   await inCol('m1', 'new', 'the card back in New')
-  assert(
-    (await stored('m1')).status === 'new' && (await stored('m1')).assignee === 'user',
-    `the card back in New: ${JSON.stringify(await stored('m1'))}`
-  )
+  await waitFor(async () => (await stored('m1')).status === 'new', T, 'the card to be stored back in New')
+  assert((await stored('m1')).assignee === 'user', `the card back in New: ${JSON.stringify(await stored('m1'))}`)
   ok('3 a drag of an unassigned card to To do asked who first, Me moved it there; a drag took it back to New, still yours')
 
   // 4. Assigning the agent starts nothing; a drag to To do starts its chat with the card, and its question blocks the card.
   await cardOf(todoId).locator(tid('board-card-open')).click()
+  // Any card takes a folder, here one that is the user's; the menu then clears it, and it is picked again.
+  await card.locator(tid('todo-card-folder')).click()
+  await waitFor(async () => (await stored(todoId)).folder === folder, T, "the user's card with a folder")
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, 'board-card-folder.png') })
+  await card.locator(tid('todo-card-folder')).click()
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, 'board-card-folder-menu.png') })
+  await page.locator(tid('todo-card-folder-clear')).click()
+  await waitFor(async () => (await stored(todoId)).folder === undefined, T, 'the folder cleared')
+  await card.locator(tid('todo-card-folder')).click()
+  await waitFor(async () => (await stored(todoId)).folder === folder, T, 'the folder picked again')
   await card.locator(tid('todo-card-assign')).click()
   // The chip opens the assignee menu (portalled to <body>); an agent opens the form with it chosen, to confirm the folder.
   await page.locator(`${tid('assignee-menu')} ${tid('assignee-menu-item')}[data-who="${AGENT}"]`).click()
@@ -380,6 +397,7 @@ async function main() {
   await waitFor(async () => (await card.locator(tid('todo-give-folder')).textContent()) === folder, T, 'the picked folder')
   await card.locator(tid('todo-give-button')).click()
   await card.locator(tid('todo-card-starts')).waitFor({ timeout: T })
+  await waitFor(async () => (await stored(todoId)).assignee === AGENT, T, 'the assigned agent to be stored')
   const s4 = await stored(todoId)
   assert(
     s4.assignee === AGENT && s4.folder === folder && (s4.status ?? 'new') === 'new' && !s4.task,
@@ -519,7 +537,7 @@ async function main() {
   assert((await page.locator('input[type="checkbox"]').count()) === 0, 'the board still shows a checkbox')
   await cardOf(todoId).dragTo(col('done'))
   await inCol(todoId, 'done', 'the card moved to Done')
-  assert((await stored(todoId)).done?.by === 'user', 'Done did not tick the card')
+  await waitFor(async () => (await stored(todoId)).done?.by === 'user', T, 'Done to tick the card')
   await waitFor(async () => (await col('done').locator(tid('board-col-count')).textContent()) === '2', T, 'Done to count 2')
   await pickOption(page.locator(tid('board-filter')), 'user')
   await waitFor(async () => (await page.locator(tid('board-card')).count()) === 1, T, 'only your card under Made by you')
@@ -561,7 +579,7 @@ async function main() {
     T,
     'the strip to count the dropped card'
   )
-  assert((await stored('m1')).status === 'blocked', `the card dropped on the strip: ${JSON.stringify(await stored('m1'))}`)
+  await waitFor(async () => (await stored('m1')).status === 'blocked', T, 'the card dropped on the strip to be stored')
   assert((await col('blocked').locator(tid('board-card')).count()) === 0, 'the collapsed column shows its cards')
   await shot(page, '9-collapsed')
   await col('blocked').locator(tid('board-col-expand')).click()
@@ -628,7 +646,7 @@ async function main() {
   assert((await stored('m2')).status === 'review', 'the unassigned card moved before anyone was picked')
   await page.click(tid('board-drawer-close'))
   await shot(page, '10-grid')
-  await rowIn('m1').locator('td').nth(3).click()
+  await rowIn('m1').locator('td').last().click() // Updated: plain text, no control of its own
   await waitFor(
     async () =>
       (await drawer
@@ -746,7 +764,10 @@ async function main() {
   )
   await shot(page, '13-comments')
   await drawer13.locator(tid('todo-comment-edit')).click()
-  await drawer13.locator(tid('todo-comment-edit-input')).fill('Check the Q4 numbers first')
+  // Its autofocus puts the cursor at the end: a fill before that lands is added to the old text.
+  const edit13 = drawer13.locator(tid('todo-comment-edit-input'))
+  await waitFor(() => edit13.evaluate((el) => el === document.activeElement), T, 'the comment editor to take the focus')
+  await edit13.fill('Check the Q4 numbers first')
   await drawer13.locator(tid('todo-comment-save')).click()
   await waitFor(async () => (await stored('m2')).comments[0].text === 'Check the Q4 numbers first', T, 'the edit to be stored')
   await waitFor(
@@ -774,6 +795,148 @@ async function main() {
   assert((await stored('m2')).comments[0].text === '', 'a deleted comment kept its text')
   await page.click(tid('board-drawer-close'))
   ok('13 a comment was posted from the drawer, counted on the card, edited and deleted (kept as a tombstone)')
+
+  // 13b. A status, an assignee and a priority show before the server answers, on the board and in the drawer. A refused one goes back,
+  // with a toast (over another page too) that opens the card.
+  const page13b = await h.newPage()
+  let held = [] // the answers to card changes, kept from the page until the test lets them go
+  await page13b.routeWebSocket('**/ws', (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((m) => {
+      const { id, method } = JSON.parse(m)
+      if (['todos:move', 'todos:assign', 'todos:setPriority', 'todos:edit', 'todos:remove'].includes(method)) {
+        held.push({ store: () => server.send(m), refuse: (error) => ws.send(JSON.stringify({ id, ok: false, error })) })
+      } else server.send(m)
+    })
+  })
+  const card13b = page13b.locator(`${tid('board-card')}[data-todo-id="m2"]`)
+  const drawer13b = page13b.locator(tid('board-drawer'))
+  const who13b = drawer13b.locator(tid('todo-card-assignee'))
+  const toast13b = page13b.locator(tid('card-edit-toast'))
+  const assign13b = async (who) => {
+    await drawer13b.locator(tid('todo-card-assign')).click()
+    await page13b.locator(`${tid('assignee-menu')} ${tid('assignee-menu-item')}[data-who="${who}"]`).click()
+  }
+  const before13b = await stored('m2')
+  assert(before13b.assignee === undefined, 'step 13b needs m2 unassigned')
+  const col13b = before13b.done ? 'done' : (before13b.status ?? 'new')
+  const next13b = col13b === 'review' ? 'blocked' : 'review'
+  await page13b.goto(`${h.origin}/todos/m2`)
+  await who13b.waitFor({ timeout: T })
+  await assign13b('user')
+  await waitFor(async () => (await who13b.textContent()) === 'you', 1000, 'the held assignee to show')
+  await pickOption(drawer13b.locator(tid('todo-card-status-select')), next13b)
+  await waitFor(async () => (await card13b.getAttribute('data-col')) === next13b, 1000, 'the held status to move the card')
+  assert((await selectValue(drawer13b.locator(tid('todo-card-status-select')))) === next13b, 'the drawer does not show the held status')
+  const still = await stored('m2')
+  assert(still.assignee === undefined && held.length === 1, `only the assign is sent, and is not stored yet: ${held.length} held`)
+  held.shift().store()
+  await waitFor(async () => held.length === 1, T, 'the move to follow the assign')
+  assert((await stored('m2')).assignee === 'user', 'the assignee is not stored before the move goes')
+  // The move is refused while another page is up: only the move goes back.
+  await page13b.locator(tid('rail-inbox')).click()
+  await drawer13b.waitFor({ state: 'detached', timeout: T })
+  held.shift().refuse('Disk full')
+  await toast13b.waitFor({ timeout: T })
+  const said = await toast13b.textContent()
+  assert(
+    said.includes('Approve the budget sheet') && said.includes("didn't get updated") && said.includes('Disk full'),
+    `the toast: ${said}`
+  )
+  await shot(page13b, '13b-refused')
+  await toast13b.locator(tid('card-edit-toast-open')).click()
+  await who13b.waitFor({ timeout: T })
+  assert(new URL(page13b.url()).pathname === '/todos/m2', `the toast opened ${page13b.url()}`)
+  assert((await toast13b.count()) === 0, 'the toast stayed after its click')
+  await waitFor(async () => (await card13b.getAttribute('data-col')) === col13b, T, 'the card back in its column')
+  assert((await who13b.textContent()) === 'you', 'the stored assignee went back with the refused move')
+  // A refused assignee goes back too, with the drawer still open.
+  await assign13b('')
+  await waitFor(async () => (await who13b.textContent()) === 'Nobody', 1000, 'nobody to show')
+  await waitFor(async () => held.length === 1, T, 'the assign to be sent')
+  held.shift().refuse('Disk full')
+  await waitFor(async () => (await who13b.textContent()) === 'you', T, 'the old assignee back')
+  await toast13b.waitFor({ timeout: T })
+  await shot(page13b, '13b-refused-drawer')
+  // A priority works the same way.
+  const priority13b = drawer13b.locator(tid('todo-card-priority'))
+  const old13b = await priority13b.getAttribute('data-priority')
+  const new13b = old13b === 'high' ? 'low' : 'high'
+  await priority13b.click()
+  await page13b.locator(`${tid('priority-menu-item')}[data-priority="${new13b}"]`).click()
+  await waitFor(async () => (await priority13b.getAttribute('data-priority')) === new13b, 1000, 'the held priority to show')
+  await waitFor(async () => held.length === 1, T, 'the priority to be sent')
+  held.shift().refuse('Disk full')
+  await waitFor(async () => (await priority13b.getAttribute('data-priority')) === old13b, T, 'the old priority back')
+  await toast13b.waitFor({ timeout: T })
+  // So does the title, and a refused edit opens again with what was typed.
+  const title13b = drawer13b.locator(tid('board-drawer-title'))
+  await drawer13b.locator(tid('todo-card-edit')).click()
+  await drawer13b.locator(tid('todo-card-title')).fill('Approve the new budget')
+  await drawer13b.locator(tid('todo-card-notes-input')).fill('Typed with care')
+  await drawer13b.locator(tid('todo-card-save')).click()
+  await waitFor(async () => (await title13b.textContent()) === 'Approve the new budget', 1000, 'the held title to show')
+  await waitFor(async () => held.length === 1, T, 'the edit to be sent')
+  held.shift().refuse('Disk full')
+  await waitFor(async () => (await title13b.textContent()) === 'Approve the budget sheet', T, 'the old title back')
+  assert((await drawer13b.locator(tid('todo-card-notes-input')).inputValue()) === 'Typed with care', 'the refused notes are lost')
+  // A removed card leaves at once, and comes back when refused; the toast's link opens it.
+  await drawer13b.locator(tid('board-drawer-remove')).click()
+  await waitFor(async () => (await card13b.count()) === 0, 1000, 'the held removal to take the card away')
+  await waitFor(async () => held.length === 1, T, 'the removal to be sent')
+  held.shift().refuse('Disk full')
+  await waitFor(async () => (await card13b.count()) === 1, T, 'the card back')
+  await toast13b.locator(tid('card-edit-toast-open')).click()
+  await who13b.waitFor({ timeout: T })
+  await page13b.close()
+  await rpc(page, 'todos:assign', 'm2', null, null) // as the next step expects it
+  ok(
+    '13b a status, an assignee, a priority, a title and a removal showed before the server answered; refused ones went back, and the toast opened the card'
+  )
+
+  // 13c. The card menu puts a card under a main task and, with Show subtasks on, takes it out again; the drawer does both too.
+  {
+    const main = (await rpc(page, 'todos:create', { text: 'Plan the offsite' })).id
+    const sub = (await rpc(page, 'todos:create', { text: 'Book the venue' })).id
+    const cardOf = (id) => page.locator(`${tid('board-card')}[data-todo-id="${id}"]`)
+    const menuItem = async (id) => {
+      await cardOf(id)
+        .locator(`button${tid('board-card-menu')}`)
+        .click()
+      return cardOf(id).locator(tid('board-menu-parent'))
+    }
+    const parentOf = async (id) => (await stored(id)).parentId
+    await cardOf(sub).waitFor({ timeout: T })
+    await (await menuItem(sub)).click()
+    await page.locator(tid('todo-parent-dialog')).waitFor({ timeout: T })
+    await shot(page, '13c-make-subtask')
+    await pickOption(page.locator(tid('todo-parent-select')), main)
+    await page.click(tid('todo-parent-save'))
+    await page.locator(tid('todo-parent-dialog')).waitFor({ state: 'detached', timeout: T })
+    await cardOf(sub).waitFor({ state: 'detached', timeout: T })
+    await waitFor(async () => (await parentOf(sub)) === main, T, 'the card to be stored under the main task')
+    // A card with subtasks cannot become one, so its menu does not offer it.
+    assert((await (await menuItem(main)).count()) === 0, 'a main task offers to become a subtask')
+    await cardOf(main)
+      .locator(`button${tid('board-card-menu')}`)
+      .click()
+    await page.click(tid('board-show-subtasks'))
+    await cardOf(sub).waitFor({ timeout: T })
+    await (await menuItem(sub)).click()
+    await waitFor(async () => (await parentOf(sub)) === undefined, T, 'the menu to make the subtask a task')
+    await page.click(tid('board-show-subtasks'))
+    await cardOf(sub).locator(tid('board-card-open')).click()
+    await drawer.locator(tid('todo-make-subtask')).click()
+    await pickOption(page.locator(tid('todo-parent-select')), main)
+    await page.click(tid('todo-parent-save'))
+    await drawer.locator(tid('todo-make-task')).waitFor({ timeout: T })
+    await shot(page, '13c-subtask-drawer')
+    await drawer.locator(tid('todo-make-task')).click()
+    await drawer.locator(tid('todo-make-subtask')).waitFor({ timeout: T })
+    await waitFor(async () => (await parentOf(sub)) === undefined, T, 'the drawer to make the subtask a task')
+    await page.click(tid('board-drawer-close'))
+    ok('13c a card became a subtask and a task again, from its menu and from its drawer')
+  }
 
   // 14. An @agent in a comment: the `@` list picks the agent, it answers in its own chat for the card, and its last
   // message lands as a reply under the comment; a plain reply from the drawer joins the same thread and asks that agent again.
@@ -879,10 +1042,10 @@ async function main() {
     (await user14.locator(`.bubble.user ${tid('mention')}[data-agent-name="${AGENT}"]`).count()) === 1,
     "the bubble does not draw the agent's mention as a chip"
   )
-  // The card sits above the bubble.
-  const cardBox = await ask14.boundingBox()
+  // The card sits above the bubble. Its foot tucks under the bubble like a tab (mentions.css), but never its title.
+  const titleBox = await ask14.locator(tid('card-ask-title')).boundingBox()
   const bubbleBox = await user14.locator('.bubble.user').boundingBox()
-  assert(cardBox.y + cardBox.height <= bubbleBox.y, 'the card is not above the bubble')
+  assert(titleBox.y + titleBox.height <= bubbleBox.y, "the bubble covers the card's title")
   assert((await user14.locator(tid('full-prompt')).count()) === 0, 'the full prompt is open before the click')
   await user14.locator(tid('full-prompt-toggle')).click()
   const full14 = await user14.locator(tid('full-prompt')).textContent()
@@ -898,19 +1061,25 @@ async function main() {
     await shot(page, '14-card-ask-dark')
     await page.emulateMedia({ colorScheme: 'light' })
   }
-  // Open card → lands on the card's page with its drawer open.
+  // Open card → shows the card's drawer over the chat, which stays open.
+  const chatPath = new URL(page.url()).pathname
   await ask14.locator(tid('card-ask-open')).click()
   await drawer.waitFor({ timeout: T })
-  assert(new URL(page.url()).pathname === '/todos/m2', `Open card went to ${page.url()}`)
+  assert(chatPath.startsWith('/chat/') && new URL(page.url()).pathname === chatPath, `Open card left the chat for ${page.url()}`)
   assert((await drawer.locator(tid('todo-card')).textContent()).includes('Approve the budget sheet'), 'the drawer is not the card m2')
   await page.click(tid('board-drawer-close'))
+  await drawer.waitFor({ state: 'detached', timeout: T })
+  await ask14.waitFor({ timeout: T })
   ok(
     '14 an @agent in a comment ran in its own chat for the card, its answer was posted as a threaded reply, and a plain reply in the thread asked it again'
   )
 
-  const bad = unexpectedErrors(h.errors, [])
+  // The fake claude does not answer the commands probe, as in the other suites.
+  const probe = /^server stderr: engine commands probe failed \(claude\)$/
+  const refused = /WebSocket connection to '[^']*\/ws' failed: .*net::ERR_CONNECTION_REFUSED/
+  const bad = [...unexpectedErrors(h.errors.slice(0, restarted), [probe, refused]), ...unexpectedErrors(h.errors.slice(restarted), [probe])]
   assert(bad.length === 0, `unexpected errors: ${bad.join(' | ')}`)
-  ok('no console or server errors')
+  ok('no unexpected console or server errors')
 }
 
 const timer = setTimeout(() => {

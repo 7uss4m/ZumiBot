@@ -49,7 +49,13 @@ export function wireChatRuntime(ctx: Pick<WiringContext, 'dataDir'>) {
   return { tmp, pauseHooks, readFile }
 }
 
-/** The tools a run of this agent may never use: Zumi Bot's deny rules, nothing for any other agent. */
+/**
+ * The CLI's in-session schedulers. Each run ends at its reply (`claudeRunner` closes stdin at `result`), so a job they set
+ * dies with it while the agent tells the user it is set. Reminders go through `mcp__zumibot_todos__remind`, checks through `watch`.
+ */
+export const SESSION_SCHEDULER_TOOLS = ['CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup'] as const
+
+/** The tools a run of this agent may never use: the session schedulers for every agent, plus Zumi Bot's deny rules. */
 export function disallowedToolsOf(agentsDir: string) {
-  return (n: string): string[] => (n === ZUMI_BOT_NAME ? zumiBotDenyRules(agentsDir) : [])
+  return (n: string): string[] => [...SESSION_SCHEDULER_TOOLS, ...(n === ZUMI_BOT_NAME ? zumiBotDenyRules(agentsDir) : [])]
 }

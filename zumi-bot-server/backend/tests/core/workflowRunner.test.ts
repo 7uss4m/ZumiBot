@@ -2390,6 +2390,18 @@ describe('chat step', () => {
   const user = (id: string, text = 'x'): ChatItem => ({ type: 'user', id, text, ts: NOW })
   const settleQueue = () => new Promise((resolve) => setTimeout(resolve, 30))
 
+  it('private workflow chats omit private text and send ordinary text', async () => {
+    const secret = await made({ private: true })
+    const one = await runner.run(flow([K('c', secret.id, 'secret-unique-workflow')], [e('t', 'c')]), 'manual')
+    await ended(one.id)
+    const ordinary = await made()
+    turns.push({ tail: () => [said('reply')] })
+    const two = await runner.run(flow([K('c', ordinary.id, 'ordinary-unique-workflow')], [e('t', 'c')]), 'manual')
+    await ended(two.id)
+    expect(JSON.stringify(sends)).not.toContain('secret-unique-workflow')
+    expect(JSON.stringify(sends)).toContain('ordinary-unique-workflow')
+  })
+
   it('posts into the given chat, outputs its turn, never archives or marks it', async () => {
     turns.push({ tail: () => [said('x'), said('reply')] })
     const chat = await made()

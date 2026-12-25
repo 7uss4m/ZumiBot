@@ -1,0 +1,86 @@
+/* Fixed-height rows keep the large-file window aligned with its scroll position. */
+.lineage-panel {
+  gap: 8px;
+  background: var(--bg);
+}
+.lineage-panel > .files-head .files-title {
+  flex: 1;
+}
+.lineage-panel .lines-search {
+  flex: none;
+  margin: 4px 12px 0;
+  border-color: var(--border);
+  box-shadow: none;
+}
+.lineage-panel .lines-search:focus-within {
+  border-color: var(--ring);
+}
+.lines-list {
+  flex: 1;
+  max-height: none;
+}
+.lines-file-head {
+  min-width: 0;
+}
+.lines-file-head .files-title {
+  overflow-wrap: anywhere;
+}
+.lineage-code {
+  flex: 1;
+  min-height: 100px;
+  overflow: auto;
+}
+.lineage-code .file-body {
+  overflow: visible;
+  border-top: 0;
+}
+.lineage-code .file-rows {
+  padding: 0;
+  line-height: 21px;
+}
+.lineage-code .diff-row {
+  height: 21px;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+.lineage-code .diff-row .code {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.lineage-code .lines-related {
+  background: var(--bg-selected);
+}
+.lineage-code .lines-picked {
+  background: var(--sel-bg);
+  outline: 1px solid var(--sel-border);
+  outline-offset: -1px;
+}
+.lineage-code .lines-cursor {
+  border-bottom: 2px dotted var(--ring);
+}
+.lineage-card {
+  flex: none;
+  margin: 0 12px 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  max-height: 40%;
+  overflow: auto;
+}
+.lineage-card .file-note {
+  padding: 2px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lineage-prompt {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.lineage-actions {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

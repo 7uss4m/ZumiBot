@@ -120,6 +120,7 @@ export function parseCatchUp(stdout: string): string | null {
 }
 
 export function runCatchUp(o: {
+  source: 'private' | 'open'
   bin: string
   cwd: string
   env?: NodeJS.ProcessEnv
@@ -127,6 +128,7 @@ export function runCatchUp(o: {
   signal: AbortSignal
   onCost?(cost: RunCost, id: string | null): void
 }): Promise<string | null> {
+  if (o.source === 'private') return Promise.resolve(null)
   return runJsonCall({
     ...o,
     args: catchUpArgs(),

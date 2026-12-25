@@ -9,7 +9,7 @@ type UserItem = Extract<ChatItem, { type: 'user' }>
 export const asksTodos = (user: Pick<UserItem, 'todo' | 'command'>): boolean => user.todo === true || user.command?.todos === true
 
 /**
- * What `reader` is shown for a user message: the filled prompt of its own command, the typed text for anyone else; a card ask wraps either in its card's context.
+ * What `reader` is shown for a user message: the filled prompt of its own command, the typed text for anyone else; a card ask wraps the typed text in its card's context.
  * A to-do message loses its `/todo` and ends with the request line, for every reader: whichever member answers it
  * should put its action items on the list. The stored text is untouched (the bubble and the moderator read that).
  * `bridges`: false for a reader without ZumiBot's to-do tools (remote): the request line is left off, since it names
@@ -17,7 +17,9 @@ export const asksTodos = (user: Pick<UserItem, 'todo' | 'command'>): boolean => 
  * it gets here; this keeps an older one in a reseeded history from carrying it.
  */
 export function readAs(user: UserItem, reader: string, bridges = true): string {
-  const body = user.command && user.command.agent === reader ? user.command.prompt : user.todo ? splitTodo(user.text).rest : user.text
+  // A card ask quotes the user's own words: its command's instructions are already in the ask (commentAsk's `after`).
+  const body =
+    user.command && user.command.agent === reader && !user.cardAsk ? user.command.prompt : user.todo ? splitTodo(user.text).rest : user.text
   const text = !user.todo || !bridges ? body : body === '' ? TODO_REQUEST : `${body}\n\n${TODO_REQUEST}`
   // A routed card ask shows its written line but quotes the comment itself, the ground truth the line was made from.
   const asked = user.cardAsk ? cardAskPrompt(user.cardAsk, cardAskComment(user.cardAsk, text)) : text

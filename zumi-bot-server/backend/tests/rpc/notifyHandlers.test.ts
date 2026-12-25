@@ -90,11 +90,11 @@ describe('notifyHandlers: argument checks', () => {
     }
   })
 
-  it('notifyHandlers toggles takes six booleans', async () => {
+  it('notifyHandlers toggles takes seven booleans', async () => {
     const h = setup()
     await enablePush(h)
     await expect(h['notify:setPrefs']!(conn, ID, { waiting: true, replied: true, error: true, routineFailed: true })).rejects.toThrow(
-      /six booleans/
+      /seven booleans/
     )
     const st = (await h['notify:setPrefs']!(conn, ID, { ...DEFAULT_TOGGLES, nightShift: false })) as NotifyStatus
     expect(st.devices[0]!.toggles.nightShift).toBe(false)
@@ -336,17 +336,25 @@ describe('notifyHandlers: disable, remove, prefs, test, state', () => {
   it('setPrefs replaces the toggles', async () => {
     const h = setup()
     await enablePush(h)
-    const next: NotifyToggles = { waiting: false, replied: true, error: false, routineFailed: true, nightShift: false, reminders: false }
+    const next: NotifyToggles = {
+      waiting: false,
+      replied: true,
+      error: false,
+      routineFailed: true,
+      nightShift: false,
+      reminders: false,
+      twinReport: false
+    }
     const st = (await h['notify:setPrefs']!(conn, ID, next)) as NotifyStatus
     expect(st.devices[0]!.toggles).toEqual(next)
     expect((await store.get(ID))?.toggles).toEqual(next)
   })
 
-  it('setPrefs refuses five booleans; takes six', async () => {
+  it('setPrefs refuses six booleans; takes seven', async () => {
     const h = setup()
     await enablePush(h)
-    const { reminders: _r, ...five } = DEFAULT_TOGGLES
-    await expect(h['notify:setPrefs']!(conn, ID, five)).rejects.toThrow('toggles must be six booleans')
+    const { reminders: _r, ...six } = DEFAULT_TOGGLES
+    await expect(h['notify:setPrefs']!(conn, ID, six)).rejects.toThrow('toggles must be seven booleans')
     const st = (await h['notify:setPrefs']!(conn, ID, { ...DEFAULT_TOGGLES, reminders: false })) as NotifyStatus
     expect(st.devices[0]!.toggles.reminders).toBe(false)
   })

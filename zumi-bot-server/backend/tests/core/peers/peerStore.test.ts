@@ -492,3 +492,23 @@ describe('damaged or unreadable storage', () => {
     expect(JSON.parse(await text()).inbound[0].agents).toEqual(['robert'])
   })
 })
+
+describe('teleport permission', () => {
+  it('defaults off, persists both permissions, and revokes them with mine', async () => {
+    const s = make()
+    const inv = await s.invite('https://b.test', { agents: [], auto: false, mine: true })
+    await s.redeem(inv.code.split('#')[1]!, { serverId: SID_A, label: 'a' })
+    await s.addOutbound({ serverId: SID_B, label: 'b', url: 'https://b.test', token: 'secret', agents: [], mine: true })
+    expect((await s.view()).inbound[0].teleport).toBe(false)
+    await s.updateInbound(SID_A, { teleport: true })
+    await s.updateOutbound(SID_B, { teleport: true })
+    expect((await make().view()).inbound[0].teleport).toBe(true)
+    expect((await make().view()).outbound[0].teleport).toBe(true)
+    await s.updateInbound(SID_A, { mine: false })
+    await s.updateOutbound(SID_B, { mine: false })
+    expect((await s.view()).inbound[0].teleport).toBe(false)
+    expect((await s.view()).outbound[0].teleport).toBe(false)
+    await expect(s.updateInbound(SID_A, { teleport: true })).rejects.toThrow()
+    await expect(s.updateOutbound(SID_B, { teleport: true })).rejects.toThrow()
+  })
+})

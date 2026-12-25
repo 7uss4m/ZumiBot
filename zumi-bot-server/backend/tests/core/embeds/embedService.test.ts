@@ -1437,3 +1437,17 @@ describe('EmbedService.dropQueued', () => {
     await expect(make().dropQueued('nope', true)).resolves.toBeUndefined()
   })
 })
+
+it('private embed history omits private replies and retains ordinary replies', async () => {
+  const s = make()
+  await post(s)
+  await until(() => turns.length === 1)
+  await turns[0].finish('private-embed-secret')
+  const meta = (await chatStore.list())[0]
+  await chatStore.update(meta.id, { private: true })
+  expect(JSON.stringify(await s.history(KEY, V1, ORIGIN))).not.toContain('private-embed-secret')
+  await post(s, { visitorId: V2 })
+  await until(() => turns.length === 2)
+  await turns[1].finish('ordinary-embed-text')
+  expect(JSON.stringify(await s.history(KEY, V2, ORIGIN))).toContain('ordinary-embed-text')
+})

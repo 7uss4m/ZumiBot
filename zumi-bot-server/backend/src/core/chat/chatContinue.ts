@@ -28,6 +28,7 @@ export async function continueChat(
   // The worktree is shared, as Fork and Clone room share it; a fixed folder has none.
   const keep = fixed === null && src.worktree !== undefined
   return d.store.create(agentName, fixed ?? src.cwd, {
+    ...(src.private ? { private: true } : {}),
     title,
     ...(keep ? { worktree: src.worktree } : {}),
     ...(handoff !== null

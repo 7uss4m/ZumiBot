@@ -28,6 +28,14 @@
   color: var(--fg);
   overflow-wrap: anywhere;
 }
+/* Its own box so it turns when the card opens, like a tool row's caret. */
+.approval-head-caret {
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+.approval-head[aria-expanded='true'] .approval-head-caret {
+  transform: rotate(90deg);
+}
 .approval-head.connector {
   font-family: inherit;
   font-size: 14px;

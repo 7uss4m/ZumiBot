@@ -28,6 +28,18 @@ A slash command is a shortcut you type at the start of a message. Some are built
 
 After you send, your message shows the command as a colored chip. Choose the chip, or **Full prompt** under the message, to see exactly what the agent received.
 
+### A command further in the message
+
+You don't have to put an agent's own command first. Write it anywhere, after a space, and it still runs: `Please /card make one for the login bug` runs `/card` with the rest of the message as its text. The chip shows where you wrote it. This works the same everywhere a message reaches an agent:
+
+- a message you type in a chat
+- a card's title or notes when the card starts as a task (not its comments)
+- a comment that mentions an agent, such as `@Workiom Master /card …`
+- one agent asking another, such as an agent's ask that says `/card create a bug for …`
+- a message from Slack or another channel, and a `/later` message
+
+Only the agent's own commands run this way. A path like `/etc/hosts`, text in `code`, or a name the agent doesn't have stays plain text. In a group chat, a name that more than one member has stays text unless it comes first and you pick it from the menu. Built-in commands such as `/btw` or `/later` still have to come first. A routine's prompt also needs its command first, so text filled in from a webhook never runs one.
+
 ## The built-in commands
 
 | Command | What it does |

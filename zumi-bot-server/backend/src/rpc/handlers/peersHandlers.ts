@@ -13,6 +13,7 @@ const TEXT = {
   invites: 'Too many pair codes are waiting. Use one or wait for it to expire.',
   peers: `This server already has ${PEER_CAPS.peers} paired servers, the most it allows. Remove one first.`,
   label: `That label is taken or not valid. Use ${PEER_CAPS.labelMax} or fewer lowercase letters, digits and dashes.`,
+  permission: 'Only a server marked as mine can move chats.',
   unknown: 'That server is not paired any more.',
   pairFailed: "Couldn't pair with that server.",
   id: 'id must be 1 to 64 characters',
@@ -176,10 +177,11 @@ export function createPeersHandlers(d: PeersHandlerDeps): AreaHandlers {
     },
     'peers:updateInbound': async (id, patch) => {
       const pid = peerId(id)
-      const p = shape(patch, 'patch', ['label', 'mine', 'agents', 'auto', 'sendWithoutOk', 'dailyCap'])
+      const p = shape(patch, 'patch', ['label', 'mine', 'teleport', 'agents', 'auto', 'sendWithoutOk', 'dailyCap'])
       const out: Parameters<ReturnType<typeof admin>['store']['updateInbound']>[1] = {}
       if ('label' in p) out.label = label(p.label)
       if ('mine' in p) out.mine = bool(p.mine, 'mine')
+      if ('teleport' in p) out.teleport = bool(p.teleport, 'teleport')
       if ('agents' in p) out.agents = await exposable(strings(p.agents, 'agents'))
       if ('auto' in p) out.auto = bool(p.auto, 'auto')
       if ('sendWithoutOk' in p) out.sendWithoutOk = bool(p.sendWithoutOk, 'sendWithoutOk')
@@ -199,10 +201,11 @@ export function createPeersHandlers(d: PeersHandlerDeps): AreaHandlers {
     },
     'peers:updateOutbound': async (id, patch) => {
       const pid = peerId(id)
-      const p = shape(patch, 'patch', ['label', 'mine'])
-      const out: { label?: string; mine?: boolean } = {}
+      const p = shape(patch, 'patch', ['label', 'mine', 'teleport'])
+      const out: { label?: string; mine?: boolean; teleport?: boolean } = {}
       if ('label' in p) out.label = label(p.label)
       if ('mine' in p) out.mine = bool(p.mine, 'mine')
+      if ('teleport' in p) out.teleport = bool(p.teleport, 'teleport')
       const a = admin()
       let found: boolean
       try {

@@ -35,7 +35,7 @@ describe('audit page rules', () => {
   })
 
   it('words for decisions, durations, sizes and who made the call', () => {
-    expect(DECISION_OPTIONS).toHaveLength(15)
+    expect(DECISION_OPTIONS).toHaveLength(16)
     expect(decisionTone({ kind: 'deniedBySandbox', target: 'api.github.com' })).toBe('bad')
     expect(decisionTone({ kind: 'allowedByAllowlist', host: 'example.com' })).toBe('ok')
     expect(decisionWhy({ kind: 'deniedBySandbox', target: 'api.github.com' }, 'auto')).toContain('api.github.com')

@@ -112,6 +112,7 @@ interface Host {
   insert(text: string): void
   send(): void
   lang(): VoiceLang
+  chatId(): string | null
 }
 
 /** The page runs one dictation at a time: starting one drops this. */
@@ -255,7 +256,17 @@ function createDictation(host: Host) {
     if (!blob) return dispatch({ type: 'failed', run, error: 'failed' })
     const ac = new AbortController()
     upload = ac
-    void transcribeClip((...a) => fetch(...a), blob, contentTypeOf(recorderType), host.lang(), 'full', ac.signal).then((r) => {
+    void transcribeClip(
+      (...a) => fetch(...a),
+      blob,
+      contentTypeOf(recorderType),
+      host.lang(),
+      'full',
+      ac.signal,
+      undefined,
+      false,
+      host.chatId()
+    ).then((r) => {
       if (upload === ac) upload = null
       dispatch(r.ok ? { type: 'result', run, text: r.text } : { type: 'failed', run, error: r.error })
     })
@@ -283,7 +294,8 @@ function createDictation(host: Host) {
   return { dispatch, state: () => state }
 }
 
-export function useDictation(o: { insert(text: string): void; send(): void }): Dictation {
+/** `chatId`: the chat the words are for, which the server checks; absent outside one. */
+export function useDictation(o: { insert(text: string): void; send(): void; chatId?: string }): Dictation {
   const [state, setState] = useState<DictationState>(IDLE)
   const [now, setNow] = useState(0)
   const [lang, setLang] = useState<VoiceLang>(() => loadLang())
@@ -309,7 +321,8 @@ export function useDictation(o: { insert(text: string): void; send(): void }): D
       insert: (text) => opts.current.insert(text),
       send: () => opts.current.send(),
       // Read at upload, so the chip can still be changed while recording.
-      lang: () => langNow.current
+      lang: () => langNow.current,
+      chatId: () => opts.current.chatId ?? null
     })
   )
 

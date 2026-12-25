@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { engineCaps } from '@zumibot/shared/engine'
+import { PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import type { Options, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { claudeSdkEngine, sdkDecision, sdkResume, splitExtraArgs, type QueryFn } from '../../src/core/engines/claudeSdkEngine'
 import { turnStart, type EngineTurn } from '../../src/core/engines/engine'
@@ -193,6 +194,13 @@ describe('claudeSdkEngine options', () => {
     expect(outcome.spawnError).toContain('--thing')
     expect(f.calls).toHaveLength(0)
     expect(outcome.result).toBeNull()
+  })
+
+  it('refuses a private chat before the SDK is called', async () => {
+    const f = fake([RESULT])
+    const out = await adapter(f.query).start({ ...turn(), privateChat: true }, CONFIG).done
+    expect(out.spawnError).toBe(PRIVATE_REFUSAL)
+    expect(f.calls).toEqual([])
   })
 
   it("merges the run env under the turn's own", async () => {

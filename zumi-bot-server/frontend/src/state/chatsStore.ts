@@ -1,6 +1,6 @@
 import { askHandle } from '@zumibot/shared/agentAsk'
 import type { PickChip } from '@zumibot/shared/picks'
-import type { AgentRename, AgentSummary, ChatMeta, ItemsPage, WirePush } from '@zumibot/shared/types'
+import { ITEMS_PAGE, type AgentRename, type AgentSummary, type ChatMeta, type ItemsPage, type WirePush } from '@zumibot/shared/types'
 import { applyPeerAsk, type PeerLiveMap } from './agentAsk'
 import { applyApprovalCount, mergeApprovalCounts } from './approvals'
 import {
@@ -19,6 +19,7 @@ import { loadFailed, loadStarted, onItemsPush, onLoaded, unsynced, type ItemSync
 import { agentDefaultCwd, emptyNewChatDraft, renameDraftAgent, type NewChatDraft } from './newChat'
 import { retried, type PendingSend, type UserItem } from './pendingSends'
 import { createGate } from './resync'
+import { undoneText } from './undoSend'
 import { clearNotice, setNotice, type SendNotice } from './sendNotices'
 import { applyAgentRenames, chatTitle } from './sidebarTree'
 
@@ -433,6 +434,16 @@ export interface BeginSendInput {
   item: UserItem
   fromComposer: boolean
   clearPicks: boolean
+  /** An undo-send hold emptied the box already: what is in it now was typed since, not this message. */
+  boxCleared?: boolean
+}
+
+/** The composer emptied for a sent message: text, files, reply and (when they went with it) picked elements. */
+export function applyClearComposer(state: ChatsState, chatId: string, clearPicks: boolean): ChatsState {
+  let next = applySetDraft(state, chatId, '')
+  next = applyUpdateFiles(next, chatId, () => emptyDraftFiles)
+  if (clearPicks) next = applyUpdatePicks(next, chatId, () => NO_PICKS)
+  return applySetReply(next, chatId, null)
 }
 
 export function applyBeginSend(state: ChatsState, chatId: string, input: BeginSendInput): ChatsState {
@@ -442,12 +453,7 @@ export function applyBeginSend(state: ChatsState, chatId: string, input: BeginSe
   next = applyDismissSendError(next, chatId)
   next = applyDismissSendNotice(next, chatId)
   // ChatService.send settles only when the turn ends, so clear the draft now and restore it on rejection.
-  if (input.fromComposer) {
-    next = applySetDraft(next, chatId, '')
-    next = applyUpdateFiles(next, chatId, () => emptyDraftFiles)
-    if (input.clearPicks) next = applyUpdatePicks(next, chatId, () => NO_PICKS)
-    next = applySetReply(next, chatId, null)
-  }
+  if (input.fromComposer && !input.boxCleared) next = applyClearComposer(next, chatId, input.clearPicks)
   return next
 }
 
@@ -465,6 +471,19 @@ export function applyRestoreSendDraft(state: ChatsState, chatId: string, input: 
   if ((next.draftFiles[chatId]?.files.length ?? 0) === 0) next = applyUpdateFiles(next, chatId, () => input.files)
   if (input.picks.length > 0 && (next.draftPicks[chatId]?.length ?? 0) === 0) {
     next = applyUpdatePicks(next, chatId, () => input.picks)
+  }
+  return next
+}
+
+/** Undo send: the held message back in the box, ahead of anything typed, attached or picked since. */
+export function applyUndoSend(state: ChatsState, chatId: string, input: RestoreSendDraftInput): ChatsState {
+  let next = applySetDraft(state, chatId, undoneText(input.text, state.drafts[chatId] ?? ''))
+  if (input.replyTo !== undefined) next = applyRestoreReply(next, chatId, input.replyTo)
+  if (input.files.files.length > 0) {
+    next = applyUpdateFiles(next, chatId, (d) => ({ files: [...input.files.files, ...d.files], error: d.error }))
+  }
+  if (input.picks.length > 0) {
+    next = applyUpdatePicks(next, chatId, (d) => [...input.picks, ...d.filter((p) => !input.picks.some((h) => h.id === p.id))])
   }
   return next
 }
@@ -568,6 +587,8 @@ export interface ChatsStore {
   updatePending(chatId: string, change: (list: PendingSend[]) => PendingSend[]): void
   beginSend(chatId: string, input: BeginSendInput): void
   restoreSendDraft(chatId: string, input: RestoreSendDraftInput): void
+  clearComposer(chatId: string, clearPicks: boolean): void
+  undoSend(chatId: string, input: RestoreSendDraftInput): void
   setReply(chatId: string, itemId: string | null): void
   setToolsOpen(chatId: string, open: boolean): void
   setNewDraft(next: NewChatDraft | ((prev: NewChatDraft) => NewChatDraft)): void
@@ -649,9 +670,23 @@ export function createChatsStore(deps: ChatsStoreDeps): ChatsStore {
     if (!first || !view.start || olderLoads.has(chatId)) return
     olderLoads.add(chatId)
     set(applyLoadingOlder(state, chatId, true))
-    void deps
-      .chatItems(chatId, first.id, until)
-      .then((page) => set(applyPrependPage(state, chatId, page, first.id)), onError)
+    const read = async (): Promise<void> => {
+      let got: ItemsPage | null = null
+      try {
+        for (;;) {
+          const page = await deps.chatItems(chatId, got?.items[0].id ?? first.id, until)
+          got = got ? { ...page, items: [...page.items, ...got.items], quoted: [...page.quoted, ...got.quoted] } : page
+          // A page longer than usual is on its way to `until`; the usual one means the server does not know it.
+          const more = until !== undefined && page.start > 0 && page.items.length > ITEMS_PAGE && !page.items.some((i) => i.id === until)
+          if (!more || state.chatViews[chatId]?.items[0]?.id !== first.id) break
+        }
+      } finally {
+        // All at once: the list draws once per jump, not once per request.
+        if (got) set(applyPrependPage(state, chatId, got, first.id))
+      }
+    }
+    void read()
+      .catch(onError)
       .finally(() => {
         olderLoads.delete(chatId)
         set(applyLoadingOlder(state, chatId, false))
@@ -865,6 +900,8 @@ export function createChatsStore(deps: ChatsStoreDeps): ChatsStore {
     updatePending: (chatId, change) => set(applyUpdatePending(state, chatId, change)),
     beginSend: (chatId, input) => set(applyBeginSend(state, chatId, input)),
     restoreSendDraft: (chatId, input) => set(applyRestoreSendDraft(state, chatId, input)),
+    clearComposer: (chatId, clearPicks) => set(applyClearComposer(state, chatId, clearPicks)),
+    undoSend: (chatId, input) => set(applyUndoSend(state, chatId, input)),
     setReply: (chatId, itemId) => set(applySetReply(state, chatId, itemId)),
     setToolsOpen: (chatId, open) => set(applySetToolsOpen(state, chatId, open)),
     setNewDraft: (next) => set(applySetNewDraft(state, next)),

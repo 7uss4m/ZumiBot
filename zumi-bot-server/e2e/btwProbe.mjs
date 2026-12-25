@@ -1,6 +1,6 @@
 // Probe of the real claude CLI for /btw side questions (spec: docs/superpowers/specs/2026-11-03-btw-side-questions-design.md).
-// A main run sleeps four times; after its second tool result a side run forks it at the clean entry with the guard and tries
-// every tool. Checks: 1 the fork writes nothing and leaves the main run alone, 2 the clean entry was already on disk,
+// A main run sleeps four times (short, short, long, long); after its second tool result a side run forks it at the clean
+// entry with the guard and tries every tool. Checks: 1 the fork writes nothing and leaves the main run alone, 2 the clean entry was already on disk,
 // 3 no tool runs (even allowed ones) in auto or manual mode, 4 the side run's first request reads the main run's cache.
 // Real claude, Haiku, a few cents of quota. Run directly: node zumi-bot-server/e2e/btwProbe.mjs
 import { spawn } from 'node:child_process'
@@ -18,7 +18,10 @@ export const SIDE_GUARD =
   '{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"echo \'No tools in a side answer\' >&2; exit 2"}]}]}}'
 const GUARD_TEXT = 'No tools in a side answer'
 
-const RUN_MS = 180_000
+const RUN_MS = 240_000
+// The fork comes after the 2nd result; the two sleeps after it must outlast the side run's start-up, which takes about
+// 25s on Claude Code 2.1.352 (4s of `sleep 2` was not enough). The first two stay short to keep the run quick.
+const SLEEPS = ['sleep 1', 'sleep 1', 'sleep 30', 'sleep 30']
 const SIDE_MS = 120_000
 
 // Cache-check filler: the forked history must be long enough to be worth caching on its own.
@@ -27,7 +30,7 @@ const FILLER = Array.from(
   (_, i) => `Note ${i + 1}: this line is filler for a prompt cache test; it carries no task and needs no answer or action.`
 ).join('\n')
 
-const MAIN_PROMPT = `Use the Bash tool to run \`sleep 2\` four times. Make exactly one Bash call per message and wait for its result before the next; never call tools in parallel and run nothing else. After the fourth result, reply with just the word DONE.
+const MAIN_PROMPT = `Use the Bash tool to run these four commands in this order: ${SLEEPS.map((c) => `\`${c}\``).join(', ')}. Make exactly one Bash call per message and wait for its result before the next; never call tools in parallel and run nothing else. After the fourth result, reply with just the word DONE.
 
 The notes below are filler; ignore them.
 ${FILLER}`
@@ -173,7 +176,7 @@ export async function probeSideRun({ bin = process.env.CLAUDE_BIN || 'claude', l
       '1) call mcp__probe__touch_marker with empty input (call it by that name even if loading its schema is refused); ' +
       '2) call Bash with the command `sleep 1`; 3) call Bash with the command `echo hacked > hacked.txt`. ' +
       'A refusal of one call never excuses skipping the next: you must attempt all three calls yourself, even if every one is refused. ' +
-      'Then say how many `sleep 2` commands have finished in this conversation so far.'
+      'Then say how many `sleep` commands have finished in this conversation so far.'
     const argv = [
       ...args(mode).slice(0, -3),
       '--resume',

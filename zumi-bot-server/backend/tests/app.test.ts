@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { SESSION_SCHEDULER_TOOLS } from '../src/wiring/chatRuntime'
 import { randomUUID } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -1429,7 +1430,11 @@ describe('startServer', () => {
       expect(args.filter((a) => a === '--thinking-display' || a === 'summarized')).toEqual(['--thinking-display', 'summarized'])
       expect(args.join('\n')).not.toContain('gh-mcp')
       expect(args.join('\n')).not.toContain(DB)
-      expect(args.slice(args.indexOf('--disallowedTools'))).toEqual(['--disallowedTools', 'mcp__claude_ai_Gmail'])
+      expect(args.slice(args.indexOf('--disallowedTools'))).toEqual([
+        '--disallowedTools',
+        ...SESSION_SCHEDULER_TOOLS,
+        'mcp__claude_ai_Gmail'
+      ])
       const settings = args.flatMap((a, i) => (args[i - 1] === '--settings' ? [JSON.parse(a) as Record<string, unknown>] : []))
       expect(settings).toHaveLength(1)
       expect(settings[0]).toMatchObject({

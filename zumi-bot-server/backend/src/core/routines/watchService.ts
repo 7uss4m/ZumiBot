@@ -1,6 +1,7 @@
 import { capRefusal, engineCaps, type Engine } from '@zumibot/shared/engine'
 import type { MissedPolicy, Routine, RoutineWatch, Schedule } from '@zumibot/shared/routines'
 import { describeSchedule, wallClock } from '@zumibot/shared/schedule'
+import type { SectionList } from '@zumibot/shared/sidebarLayout'
 import { isArchived } from '@zumibot/shared/archive'
 import type { Edge, Step, Workflow } from '@zumibot/shared/workflows'
 import { REMEMBER_PER_CHAT, REMEMBER_TOTAL, checkTime, rememberedEnd, type LooseEnd, type Remembered } from '@zumibot/shared/remembering'
@@ -42,6 +43,8 @@ export interface WatchDeps {
   /** Deletes through the editing services, so history, runs and the schedulers follow. */
   removeRoutine(id: string): Promise<void>
   removeWorkflow(id: string): Promise<void>
+  /** An edited watch is stored anew: its row keeps the old one's place in its column's sections. */
+  replaced(list: SectionList, from: string, to: string): Promise<void>
   timeZone(): Promise<string>
   now(): number
   newId(): string
@@ -58,6 +61,9 @@ const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6]
 // A remembered thread without the switch-off's mark.
 const unpaused = ({ pausedBySwitch: _mark, ...rem }: Remembered): Remembered => rem
 
+/** A watch just stored, and what the agent is told about it. */
+type Made = { kind: Watch['kind']; id: string; said: string }
+
 type Watch = { kind: 'routine'; r: Routine } | { kind: 'workflow'; w: Workflow }
 
 /**
@@ -71,7 +77,7 @@ export class WatchService {
   constructor(private readonly d: WatchDeps) {}
 
   create(chatId: string, agent: string, call: WatchCall): Promise<string> {
-    return this.serial(() => this.make(chatId, agent, call, null))
+    return this.serial(async () => (await this.make(chatId, agent, call, null)).said)
   }
 
   /** Replaces one of this chat's watches with a new definition; the old one is deleted, never left switched off. */
@@ -80,8 +86,10 @@ export class WatchService {
       const old = (await this.mine(chatId)).find((x) => idOf(x) === id)
       if (!old) throw new Error('No such watch in this chat')
       const made = await this.make(chatId, agent, call, id)
+      // A watch that turned from a routine into a workflow, or back, changed columns: it has no place there yet.
+      if (made.kind === old.kind) await this.d.replaced(old.kind === 'routine' ? 'routines' : 'workflows', id, made.id)
       await this.remove(old)
-      return made.replace(/ is on:/, ' is updated:')
+      return made.said.replace(/ is on:/, ' is updated:')
     })
   }
 
@@ -236,7 +244,7 @@ export class WatchService {
     return routine
   }
 
-  private async make(chatId: string, agent: string, call: WatchCall, replacing: string | null): Promise<string> {
+  private async make(chatId: string, agent: string, call: WatchCall, replacing: string | null): Promise<Made> {
     const { d } = this
     const meta = await d.chats.get(chatId)
     if (!meta || isArchived(meta) || meta.asked) throw new Error("This chat can't have watches")
@@ -281,7 +289,8 @@ export class WatchService {
       await d.rearmWorkflows()
       d.workflowsChanged()
       const steps = then.length
-      return `${said(w.name, w.id)} Once the goal is met it runs ${steps} step${steps === 1 ? '' : 's'} and switches off.`
+      const text = `${said(w.name, w.id)} Once the goal is met it runs ${steps} step${steps === 1 ? '' : 's'} and switches off.`
+      return { kind: 'workflow', id: w.id, said: text }
     }
     const routine = await this.saveWatchRoutine({
       id: d.newId(),
@@ -295,7 +304,7 @@ export class WatchService {
       watch: { agent, chatId, createdAt: now },
       now
     })
-    return said(routine.name, routine.id)
+    return { kind: 'routine', id: routine.id, said: said(routine.name, routine.id) }
   }
 
   async list(chatId: string): Promise<string> {

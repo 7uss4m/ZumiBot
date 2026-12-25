@@ -7,6 +7,9 @@
   flex-direction: column;
   background: var(--bg);
   color: var(--fg);
+  /* A stacking context for the snow, as .main (main.css). */
+  position: relative;
+  isolation: isolate;
 }
 .guest-head {
   flex: none;

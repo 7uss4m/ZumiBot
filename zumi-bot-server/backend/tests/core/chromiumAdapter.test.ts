@@ -2334,3 +2334,26 @@ describe('pickShot', () => {
     await vi.waitFor(() => expect(i.status().loads).toEqual({}))
   })
 })
+
+for (const software of [false, true])
+  it(`film launch reports its actual scale (software=${software})`, async () => {
+    if (software) {
+      vi.stubEnv('__EGL_VENDOR_LIBRARY_FILENAMES', '/usr/share/glvnd/egl_vendor.d/50_mesa.json')
+      vi.stubEnv('LIBGL_ALWAYS_SOFTWARE', '1')
+    }
+    try {
+      const i = await launch(dir, { film: true } as Partial<typeof config>)
+      const page = (i as any).context.pages()[0] as import('playwright-core').Page
+      expect(await page.evaluate(() => devicePixelRatio)).toBe(i.scale)
+      if (software) expect(i.scale).toBe(1)
+      const cdp = await (i as any).context.browser().newBrowserCDPSession()
+      try {
+        const info = await cdp.send('SystemInfo.getProcessInfo')
+        expect(info.processInfo.filter((p: { type: string }) => p.type === 'browser')).toHaveLength(1)
+      } finally {
+        await cdp.detach()
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })

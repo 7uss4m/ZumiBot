@@ -156,6 +156,13 @@ label.set-row:has(input:disabled) .set-text {
 .set-actions > .set-value {
   align-self: center;
 }
+/* Three schedule fields beside a hint squeezed it to a word a line: they wrap under it instead. */
+.set-row:has(> .set-schedule) {
+  flex-wrap: wrap;
+}
+.set-row:has(> .set-schedule) > .set-text {
+  flex: 1 1 240px;
+}
 .set-follow {
   display: inline-flex;
   align-items: center;
@@ -267,6 +274,18 @@ label.set-row:has(input:disabled) .set-text {
   .set-row > .field {
     flex: 1 1 12rem;
     min-width: 0;
+  }
+  /* How often on its own line, then the day and the time side by side: in one line the time ran off the card. */
+  .set-row > .set-schedule {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+  .set-schedule > .field {
+    flex: 1 1 7rem;
+    min-width: 0;
+  }
+  .set-schedule > .field:first-child {
+    flex-basis: 100%;
   }
 }
 
@@ -475,4 +494,11 @@ label.set-row:has(input:disabled) .set-text {
 }
 .set-link:hover {
   text-decoration: underline;
+}
+
+.chrome-steps {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding-inline-start: 20px;
 }

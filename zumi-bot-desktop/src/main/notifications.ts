@@ -1,7 +1,6 @@
-import { safeOpenPath, type DesktopNotification, type DesktopNotificationTarget } from '@zumibot/shared/desktop'
+import { DESKTOP_TEXT_MAX, safeOpenPath, type DesktopNotification, type DesktopNotificationTarget } from '@zumibot/shared/desktop'
 import { NOTIFY_KINDS, type NotifyPayloadKind } from '@zumibot/shared/notify'
 
-const MAX_TEXT = 200
 const MAX_SHOWN = 100 // a bound on what a page can pile up in the OS notification list
 // The shared list, so a new payload kind is never silently dropped here.
 const KINDS: readonly NotifyPayloadKind[] = NOTIFY_KINDS
@@ -22,7 +21,7 @@ interface Entry {
 
 /** A server's label leads the title so notifications from several servers tell apart; the result stays within the page's own cap. */
 export function notificationTitle(title: string, label: string | null): string {
-  return (label === null ? title : `${label} · ${title}`).slice(0, MAX_TEXT)
+  return (label === null ? title : `${label} · ${title}`).slice(0, DESKTOP_TEXT_MAX)
 }
 
 export function createDesktopNotifier(o: {
@@ -95,7 +94,7 @@ export function createDesktopNotifier(o: {
 export function checkDesktopNotification(v: unknown): DesktopNotification | null {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return null
   const r = v as Record<string, unknown>
-  const short = (x: unknown): x is string => typeof x === 'string' && x.length <= MAX_TEXT
+  const short = (x: unknown): x is string => typeof x === 'string' && x.length <= DESKTOP_TEXT_MAX
   const { tag, chatId, kind, title, body } = r
   if (!short(tag) || tag === '' || !short(title) || !short(body)) return null
   if (chatId !== null && !short(chatId)) return null

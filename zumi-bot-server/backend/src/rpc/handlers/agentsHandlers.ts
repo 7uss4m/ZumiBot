@@ -19,6 +19,7 @@ export type AgentsHandlerDeps = Pick<
   | 'agyInfo'
   | 'ollamaInfo'
   | 'grokInfo'
+  | 'turnTimes'
   | 'approvals'
   | 'browsers'
   | 'channels'
@@ -131,6 +132,7 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
           case 'agy':
           case 'ollama':
           case 'grok':
+          case 'local':
             steps.push(lt.remove([result.name]))
             break
           default:
@@ -149,6 +151,7 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
       if (result.ok && result.renamedFrom && result.renamedFrom !== result.name) {
         // First, before any await: the watcher's removal pass for the old file must find the rules already moved.
         void approvals.renameAgent(result.renamedFrom, result.name).catch((err) => console.error('moving approvals failed:', err))
+        void d.turnTimes?.renameAgent(result.renamedFrom, result.name).catch((err) => console.error('moving turn times failed:', err))
         // The same for the names exposed to paired servers (in memory at once, the write queued).
         d.peers?.renameAgent(result.renamedFrom, result.name)
         // Isolation moves in memory before its first await too, so the renamed agent never runs as Off for a moment.

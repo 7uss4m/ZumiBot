@@ -7,6 +7,7 @@ const peer: InboundPeer = {
   id: 'p1',
   label: 'laptop',
   mine: false,
+  teleport: false,
   agents: ['bob'],
   auto: false,
   sendWithoutOk: false,

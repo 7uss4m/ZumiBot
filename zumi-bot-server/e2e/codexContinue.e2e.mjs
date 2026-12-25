@@ -217,8 +217,7 @@ async function main() {
   ok(`3 the same chat's turn runs ${A} on Codex from its history; no model, no claude turn (only the ack line)`)
 
   // 5. nothing unexpected
-  // The open chat's / menu asks Codex for its skills once the chat runs there; the fake app-server has no `skills/list`.
-  const bad = unexpectedErrors(h.errors, [/^server stderr: engine commands probe failed \(codex\)$/])
+  const bad = unexpectedErrors(h.errors, [])
   assert(bad.length === 0, `unexpected console/server errors:\n${bad.join('\n')}`)
   ok('no unexpected console or server errors')
 }

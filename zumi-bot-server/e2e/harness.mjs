@@ -17,6 +17,7 @@
 // connectors seeds <dataDir>/connectors.json (0600) before the server starts, unless the file exists, so no other suite runs the first-start
 // switch-over (a probe of the home folder): the default is "migrated, every connector off for every agent"; null writes nothing.
 // chromeArgs go to Chrome's command line (the voice suite's fake mic); contextOptions go to the first browser context;
+// undoSend: true keeps the 5 s Undo send hold (off by default so sends go at once);
 // newContext(options) opens another signed-in context.
 import { spawn } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
@@ -210,6 +211,7 @@ export async function start({
   signIn: doSignIn = true,
   chromeArgs = [],
   contextOptions = {},
+  undoSend = false,
   connectors = { v: 1, agents: {}, migration: 'kept' }
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'cb-e2e-'))
@@ -371,6 +373,15 @@ export async function start({
     browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true, args: chromeArgs })
     // contextOptions: extra Playwright context options, such as the docs screenshots' deviceScaleFactor.
     const context = await browser.newContext({ acceptDownloads: true, ...contextOptions })
+    // Undo send holds each composer message 5 s; suites send at once unless they test the hold (`undoSend: true`).
+    // A new page starts on about:blank, whose localStorage throws; the script runs again on the app's own origin.
+    const noUndoSend = (ctx) =>
+      undoSend
+        ? Promise.resolve()
+        : ctx.addInitScript(() => {
+            if (location.protocol.startsWith('http')) localStorage.setItem('zumibot.undoSend', 'off')
+          })
+    await noUndoSend(context)
     const watch = (p) => {
       p.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`))
       p.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
@@ -393,6 +404,7 @@ export async function start({
       // VPS mode copies the main context's session cookie. Closed with the browser in stop().
       async newContext(options = {}) {
         const ctx = await browser.newContext({ acceptDownloads: true, ...options })
+        await noUndoSend(ctx)
         ctx.on('page', watch)
         if (mode === 'local') await ctx.addCookies([{ name: 'cb_local', value: secret, url: origin }])
         else await ctx.addCookies(await context.cookies(origin))

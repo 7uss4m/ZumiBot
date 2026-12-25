@@ -79,3 +79,14 @@ export function pathToOpen(path: string, origin: string, here: string): string |
   const p = appPath(path, origin)
   return p === null || p === here ? null : p
 }
+
+/** The card an in-app path opens on the board (`/todos/<id>`), or null when it names the board itself or another page. */
+export function cardLinkId(path: string): string | null {
+  let pathname: string
+  try {
+    pathname = new URL(path, 'http://x').pathname
+  } catch {
+    return null
+  }
+  return todosFromPath(pathname)?.taskId ?? null
+}

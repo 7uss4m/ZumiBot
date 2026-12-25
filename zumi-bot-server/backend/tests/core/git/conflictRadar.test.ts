@@ -177,6 +177,32 @@ describe('ConflictRadar', () => {
     expect(broadcasts).toHaveLength(1)
   })
 
+  it('drops files whose work already landed on main, even squash-merged, so a chat started after the merge sees no conflict', async () => {
+    const { repo, base, trees } = await makeRepoWithWorktrees({ 'a.txt': 'v0\n', 'b.txt': 'v0\n' }, ['one'])
+    // Chat 1 commits a.txt; it is squash-merged to main (a new commit, not chat 1's own).
+    await write(trees.one!.root, { 'a.txt': 'from one\n' })
+    sh(trees.one!.root, 'commit', '-qam', 'one edits a')
+    await write(repo, { 'a.txt': 'from one\n' })
+    sh(repo, 'commit', '-qam', 'squash one')
+    const merged = sh(repo, 'rev-parse', 'HEAD').trim()
+    // Chat 2 starts from the merged main and edits a.txt again.
+    const twoRoot = join(repo, '..', 'repo-two')
+    sh(repo, 'worktree', 'add', '-q', '-b', 'zumibot/two', twoRoot, merged)
+    await write(twoRoot, { 'a.txt': 'from two\n' })
+
+    const chats = [
+      makeChat('c1', { root: trees.one!.root, branch: trees.one!.branch, source: repo, base }),
+      makeChat('c2', { root: twoRoot, branch: 'zumibot/two', source: repo, base: merged })
+    ]
+    const { radar } = makeRadar(chats)
+    expect(await radar.refresh()).toEqual({})
+
+    // Chat 1 edits a.txt again after the merge: that work is not on main, so the overlap is back.
+    await write(trees.one!.root, { 'a.txt': 'one again\n' })
+    const again = await radar.refresh()
+    expect(again.c2?.[0]?.files).toEqual(['a.txt'])
+  })
+
   it('reports no conflict for disjoint files', async () => {
     const { repo, base, trees } = await makeRepoWithWorktrees({ 'a.txt': 'v0\n', 'b.txt': 'v0\n' }, ['one', 'two'])
     await write(trees.one!.root, { 'a.txt': 'one\n' })

@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ServerMode } from '@zumibot/shared/types'
 import { hostError } from '@zumibot/shared/isolation'
+import { parseSlotRange, type PreviewMode } from '@zumibot/shared/preview'
 
 export interface Config {
   mode: ServerMode
@@ -18,6 +19,8 @@ export interface Config {
   origin: string
   localSecret: string | null
   migrateFrom: string | null
+  /** Live preview links: how an agent's dev server is reached (preview.ts). */
+  preview: { mode: PreviewMode; domain: string | null; slots: number[] }
 }
 
 const LOCAL_SECRET_MIN = 32
@@ -93,7 +96,41 @@ function parseOrigin(raw: string, allowLoopbackHttp: boolean): string {
   return url.origin
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv): Config {
+const DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/
+
+/** Subdomain previews need a parent domain apart from the app's own host, or a preview could shadow the app. */
+function parsePreviewDomain(raw: string, originHost: string): string {
+  const domain = raw.trim().toLowerCase()
+  const problem = 'must be a bare host name such as preview.example.com, different from the ZUMIBOT_ORIGIN host'
+  if (!DOMAIN_RE.test(domain) || domain === originHost) fail('ZUMIBOT_PREVIEW_DOMAIN', problem)
+  return domain
+}
+
+function parsePreviewPorts(raw: string, origin: URL): number[] {
+  const slots = parseSlotRange(raw)
+  if (!slots) fail('ZUMIBOT_PREVIEW_PORTS', 'must be a range such as 9100-9119 (ports 1024 to 65535, at most 20)')
+  // A bare origin has no port: https is 443, http is 80.
+  const originPort = origin.port ? Number(origin.port) : origin.protocol === 'https:' ? 443 : 80
+  if (slots.includes(originPort)) fail('ZUMIBOT_PREVIEW_PORTS', 'must not include the port ZUMIBOT_ORIGIN uses')
+  return slots
+}
+
+function loadPreview(env: NodeJS.ProcessEnv, mode: ServerMode, origin: string, log: (line: string) => void): Config['preview'] {
+  // Local mode opens the dev server's own port: no proxy, so no host setup.
+  if (mode === 'local') return { mode: 'direct', domain: null, slots: [] }
+  const domainRaw = val(env, 'ZUMIBOT_PREVIEW_DOMAIN')
+  const portsRaw = val(env, 'ZUMIBOT_PREVIEW_PORTS')
+  const url = new URL(origin)
+  if (domainRaw !== undefined) {
+    const domain = parsePreviewDomain(domainRaw, url.hostname)
+    if (portsRaw !== undefined) log('ZUMIBOT_PREVIEW_PORTS ignored: ZUMIBOT_PREVIEW_DOMAIN is set')
+    return { mode: 'subdomain', domain, slots: [] }
+  }
+  if (portsRaw !== undefined) return { mode: 'port', domain: null, slots: parsePreviewPorts(portsRaw, url) }
+  return { mode: 'off', domain: null, slots: [] }
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv, log: (line: string) => void = (l) => console.error(l)): Config {
   const mode = val(env, 'ZUMIBOT_MODE') ?? 'vps'
   if (mode !== 'vps' && mode !== 'local') fail('ZUMIBOT_MODE', 'must be "vps" or "local"')
 
@@ -132,6 +169,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     webDir: val(env, 'ZUMIBOT_WEB_DIR') ?? join(dirname(fileURLToPath(import.meta.url)), 'web'),
     origin,
     localSecret,
-    migrateFrom
+    migrateFrom,
+    preview: loadPreview(env, mode, origin, log)
   }
 }

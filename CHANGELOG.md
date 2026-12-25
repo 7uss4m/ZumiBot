@@ -2,6 +2,74 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.9.0 — 2026-12-25
+
+- Sections in Routines and Workflows: group your routines, and your workflows, under names of your own, as in the Agents sidebar. Press **New section** at the top of the list, then drag rows in or use a row's **⋯** menu. Collapse, rename, reorder or delete a section any time; deleting one keeps everything in it. Your arrangement is the same on every device.
+- ZumiBot in your own Chrome: a new extension puts your chats in Chrome's side panel, beside any page. Read replies, approve steps, and click any element on any site to tell an agent "fix this" or "build one like this". Of the sites you visit, only the elements you click are sent, with your message, and you see them first. Get it and connect it in **Settings**, **Chrome extension**.
+- Local models: run an agent on Ollama or LM Studio, on the machine your ZumiBot server runs on, with no token bill. Save the address in **Settings**, **Local models**, then set the agent's engine to **Local** in Agent Studio. Its chats are private: ZumiBot never sends them to Claude or any other hosted model, so AI titles, suggested replies, voice and similar helpers are off there. Choose **Chat only**, or **Chat and simple cards** to let it work on task cards with file and command tools you approve. Needs a model with at least 8,000 tokens of context, or 32,000 for cards.
+- Chats with any engine now show **Working…** when an agent has said something and then takes a while to write a file or a command. The chat used to look stuck.
+- Fixed: the expand button on a routine's prompt now makes the box taller for long prompts too.
+
+## v0.8.6 — 2026-12-24
+
+- Agents can add subtasks: ask any agent to break a card on the task board into subtasks, and an agent working on a card can split it into steps itself and tick them off as it goes. Turn a card into a subtask of another one with **Make a subtask of…** in its menu, turn it back with **Make a task of its own**, or ask an agent to do either. They show in the card's **Subtasks** section with its progress bar.
+- Card folders: every task card now has a **Folder**, where its agents work, whether you assign them or mention them in a comment. The card keeps it when you assign it to someone else, and new subtasks start with their main task's folder. Change it later and the next start, or your next message on the card, opens a new chat in the new folder.
+- Task card changes show at once, with no wait for the server. If a change is refused, the card goes back to how it was and a message tells you why. Click it to open the card. Text you typed is kept.
+- Your twin's report: every night at 21:00 a notification lists what your twin answered for you. Nothing is sent when it answered nothing. Pick every day, every week or every month, the day and the hour, or turn it off, in **Settings**, **Your twin**. Telegram and Slack can get the number of answers too.
+- Search settings: a box at the top of **Settings** finds any setting on any page, by its name or by other words for it, and takes you right to it.
+- Time left: hide the estimate shown while an agent works by turning off **Time left** in **Settings**, **General**. Set per device, on by default.
+- Desktop app: when another ZumiBot server already uses your data folder, the error screen now offers **Force stop and restart**. It stops that server and starts again, so you no longer have to find and end it yourself. A downloaded server update is also no longer dropped when this happens.
+- Chats moved with **Continue on Antigravity now** no longer ask before every command in Auto. They use Antigravity's own auto mode, which runs edits and safe commands and asks about the rest, and the **Auto** choice in the chat's options now says so.
+- The **Check** button under the message box is gone. To keep an agent working until your tests pass, use `/reach-goal`. A chat that already has a check command, such as one Autopilot started, still shows its chip, where you can change or remove it.
+- Every **Delete** and **Remove card** action is now red, in chat menus, the Inbox, review comments, the whiteboard and the task board.
+- Fixed: **Save** and **Discard** in the "Unsaved changes" question now take you where you were going, instead of leaving you on the same page.
+- Fixed: the **Add a subtask** box on a task card now fills the full width of its section.
+
+## v0.8.5 — 2026-12-24
+
+- Proof Reel: turn on **Record proof** on a task card and, when the agent finishes, it films itself using the new feature in its own browser. The clip shows on the card with clickable steps. **Approve** it, or **Send back** from the exact moment that looks wrong, picture included. Finished cards have a **Record proof** button too. Needs the agent browser on Linux, and `ffmpeg` for video.
+- Move a chat to another server: closing your laptop? Send a chat with its worktree and unsaved changes to your VPS, let the agent carry on there, and bring it back the same way. ZumiBot first checks what is missing there: the repository, programs, vault items, MCP servers, skills and packages. Files git ignores, such as `.env`, go only if you tick them. Pair the two servers in **Settings**, **Peers** and turn on **May move chats here and back**.
+- Diff tour: choose **Tour** in the Changes panel to have a big change laid out as up to 12 stops in the order that makes sense, core first and tests and docs last. Each stop shows the real lines, what changed and why, and you can comment as you go. The last screen lists every file the tour did not cover. It runs only when you press it, and its cost is counted in Usage.
+- Why this line?: pick a line of code to see which agent wrote it, in which chat, from which prompt and what that reply cost. Jump to the edit with **Show in chat**, or **Ask** that agent about it. Open it from the side panel, or from selected lines in **Files** or **Changes**. A line ZumiBot cannot trace shows **Unknown**, never a guess.
+- Outline: a side panel lists every message you sent in the open chat. Filter them, see which part you are reading, and click one to jump to it.
+- Long chats stay fast while you type, send and jump around.
+- Falling snow: piles now hug the message box's rounded corners with soft, rounded ends and no gap over its border. Just move the pointer through a pile to brush it off, no click needed. Each panel has its own snow, so only the one under the pointer changes.
+- The terminal button under the message box is gone. Open a terminal from the side panel with **Open Terminal**.
+
+## v0.8.4 — 2026-12-23
+
+- Public preview links from your own computer: in the desktop app's Local mode, choose **Make public** in **Processes** to share an agent's running web app through a Cloudflare quick tunnel, with an expiry and an optional password. It needs `cloudflared`, which you install yourself. Up to five links can be public at once, and revoking one ends access. Servers without preview links set up can share this way too.
+- Dev server card: ask an agent to see, open, check or share its app and it offers a card with **Open** and **Make public…**. Servers an agent starts only for its own checks are no longer announced, and agents never receive preview addresses.
+- Subtasks on the task board: open a card and add subtasks in its **Subtasks** section. Each one is a full card you can give to an agent, comment on and move. They stay off the board, and the main card shows how many are done with a progress bar. Turn on **Show subtasks** in the filter bar to list them on the board and in the Grid. Removing a main task removes its subtasks.
+- Conflict radar: the warning beside the branch chip is now a single icon that opens a **Conflicts** side panel with the shared files, a suggested merge order, the heads-up message and the pause buttons.
+- Conflict radar no longer warns about work that is already merged: files that match `main` or `master` are left out, squash merges included.
+- Falling snow: light snow drifts behind the app and the sign-in pages and slowly piles up on panels. Drag across a pile to brush it off. It is on by default, and stays off if your system asks for reduced motion. Turn it off per browser in **Settings**, **General**, **Falling snow**.
+- Chat tables: the filter is now a search box with a clear button, and **Esc** clears it.
+- The arrow on an approval card now turns down when the card is open.
+
+## v0.8.3 — 2026-12-20
+
+- Your twin: an agent that learns how you answer agents, from the question cards you answer, your short replies to an agent's question, your reply ratings and your corrections. When an agent asks you something, your twin answers it when it is sure enough and passes it to you when it is not, so long runs stop waiting on easy questions. A task card's agent gets the answer at once and goes on in the same turn. Questions about secrets, money, deleting or shipping, tool approvals and plans always come to you. Turn it on, set how sure it must be, and check its answers in **Settings**, **Your twin**.
+- Live preview links: open an agent's running web app from Processes, copy a private link or show its QR code for another device, and make an expiring public link with an optional password. Server installs support separate preview subdomains or configured port slots; Local mode opens the dev server directly.
+- Undo send: after Send, an Undo pill shows over the box for 5 seconds. Click it and the message goes back into the box, with its files and reply, before the turn starts. It saves you from typos and the wrong chat. Turn it off per device in **Settings**, **General**.
+- Chat tables: click headings to sort, filter larger tables, copy the visible rows as CSV or download them as an Excel spreadsheet, where currency and percent cells stay real numbers you can sum.
+- Running chats and room members show a time-left guess based on the agent’s past similar turns, once enough history exists.
+- Shortcut sheet: press **?** or choose **Keyboard shortcuts** in the command palette to search keyboard shortcuts, built-in `/` commands and the open chat’s agent commands.
+- Sign in again once: on https servers the session cookie now has a protected host-only name, so everyone signs in again after this update.
+
+## v0.8.2 — 2026-12-18
+
+- ZumiBot Wrapped: a recap of your week, month or year with your agents. See your agent hours, top agents, what you spent, your busiest night, your longest Night Shift, the replies you loved and a personality for each agent. It ends with a share card to download or copy. Open it with **Ctrl+K**, "wrapped", or **Settings › Usage › Your Wrapped**.
+- Read replies aloud: a play button beside each agent reply reads it in an ElevenLabs voice through OpenRouter, with the same key as voice input. Pick the voice, model and speed in **Settings**, **Voice input**, **Read replies aloud**, and preview it there. Code blocks are skipped, and a reply you play again is not billed again.
+- Welcome back card: after three hours or more away, one card over the current view shows what your agents shipped, what waits on you, what failed and what it cost while you were gone. Each line opens its chat, card, report or run. Turn it off in **Settings**, **General**.
+- Agent reminders now work: ask any agent "remind me tomorrow at 5pm to send the invoice" and it sets a real ZumiBot reminder, shown under its reply. It notifies you on your devices and in Telegram or Slack, and fires even after the chat ends. Agents can no longer use Claude Code's own schedulers, which stopped when the reply ended.
+- An agent's command now runs from anywhere in a message, not only at the start: `Please /card make one for the login bug` runs `/card`. This works in chats, in a card's title or notes when it starts as a task, in a comment that mentions an agent, and when one agent asks another. Routines still need the command first.
+- A card's link in a chat opens the card in a panel over the chat, so you stay where you were. The undo notice after removing a card stays after the panel closes.
+- Slack: a thread message that mentions someone else and not the app is left for that person, with no agent reply. Asks now match an agent by its display name, always answer with a real agent, and treat a command you typed in quotes or brackets, such as "/create-card", as yours.
+- Vault: agent names are no longer hidden in channel messages, even when a saved secret matches part of a name. Saved secrets are still hidden from the chat titles a channel shows. The Vault form warns you when a secret is a plain word or part of an agent's name, since every place that word appears would be hidden.
+- The server no longer stops when the system kills one of an agent's background processes (such as `ng serve`) for using too much memory.
+- Trays, the pausing line, composer strips, the autopilot card and the cold notice now line up with the left edge of the prompt box on every screen size.
+
 ## v0.8.1 — 2026-12-17
 
 - The desktop app now updates itself. On Linux (`.deb` and AppImage) and Windows, a notice or **Settings**, **About** offers the new version, downloads it, checks it came from the ZumiBot publisher, installs it and restarts the app. A `.deb` asks for your system password. A Mac shows a **Download** button instead. If agents are working or an editor has unsaved changes, ZumiBot asks first. Cancelling leaves everything as it was.

@@ -1745,16 +1745,16 @@ async function main() {
         window.__clips = []
         window.addEventListener('copy', (e) => window.__clips.push(e.clipboardData?.getData('text/plain') ?? ''))
       })
-      // Text selected earlier in the sidebar (as a drag over it would) is let go by the click on a step, so Ctrl+C is the
+      // Text selected earlier in the sidebar (its title: the rows drag, so theirs is not selectable) is let go by the click on a step, so Ctrl+C is the
       // canvas's: a step's press keeps a text selection, and the editor leaves a live one to the browser. The trigger is
       // picked too: it is never copied.
-      await page.locator(`${tid('workflow-row')}[data-workflow-id="${source.id}"] .routine-row`).evaluate((el) => {
+      await page.locator(`${tid('workflows-sidebar')} .sidebar-title`).evaluate((el) => {
         const r = document.createRange()
         r.selectNodeContents(el)
         window.getSelection().removeAllRanges()
         window.getSelection().addRange(r)
       })
-      assert((await page.evaluate(() => window.getSelection().toString())).includes('Source'), 'the sidebar text was not selected')
+      assert((await page.evaluate(() => window.getSelection().toString())).includes('Workflows'), 'the sidebar text was not selected')
       await node(page, 'a').click()
       await node(page, 'b').click({ modifiers: ['Control'] })
       await node(page, 'trig').click({ modifiers: ['Control'] })
@@ -3911,6 +3911,7 @@ async function main() {
               step('fetch', 'http', 'Fetch items', 260, 0, {
                 method: 'GET',
                 url: `${apiOrigin}/items?t={{key}}`,
+                allowLocalNetwork: true,
                 headers: [{ name: 'Authorization', value: 'Bearer {{key}}' }],
                 bodyType: 'json',
                 key: key.id
@@ -3920,6 +3921,7 @@ async function main() {
               step('bad', 'http', 'Broken', 260, 240, {
                 method: 'GET',
                 url: `${apiOrigin}/broken`,
+                allowLocalNetwork: true,
                 headers: [],
                 bodyType: 'json',
                 onFailure: 'branch'

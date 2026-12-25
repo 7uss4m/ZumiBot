@@ -116,10 +116,11 @@ describe('Send to Board / Night Shift (todos:create)', () => {
     await expect(cards.create({ text: 'Task', assignee: 'Builder', folder: '/nope' })).rejects.toThrow('Folder not found')
     await expect(cards.create({ text: 'Task', chatId: 'missing-chat' })).rejects.toThrow('Chat not found')
 
-    // Unassigned card succeeds without a folder and links back to the chat.
+    // An unassigned card keeps its folder for whoever takes it later, and links back to the chat.
     const plain = await cards.create({ text: 'Idea for later', chatId: chat.id, itemId: 'msg-7', assignee: null, folder: workDir })
     expect(plain.assignee).toBeUndefined()
-    expect(plain.folder).toBeUndefined()
+    expect(plain.folder).toBe(workDir)
+    await expect(cards.create({ text: 'Task', folder: '/nope' })).rejects.toThrow('Folder not found')
     expect(plain.from.itemId).toBe('msg-7')
   })
 

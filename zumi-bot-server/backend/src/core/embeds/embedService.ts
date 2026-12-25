@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import { displayName } from '@zumibot/shared/agentName'
 import { embedTones, resolveAccent } from '@zumibot/shared/embedLook'
 import { EMBED_COPY, EMBED_DEFAULTS, isVisitorId, type Embed, type EmbedPublicConfig, type VisitorItem } from '@zumibot/shared/embeds'
@@ -546,6 +547,7 @@ export class EmbedService {
   private async runJob(chatId: string, job: Job): Promise<void> {
     // The owner took the chat over first: HumanMode stores this message, no turn runs.
     if (job.dropped) return
+    if (chatSource(await this.d.chatStore.get(chatId)) === 'private') return this.lose(job)
     const embed = this.d.store.get(job.embedId)
     // Turned off or deleted while it waited: its streams were closed by embedChanged.
     if (!embed || !embed.enabled) return this.lose(job)
@@ -556,6 +558,7 @@ export class EmbedService {
     const back = await this.handedBack(chatId)
     // The last await: from the check to `send`'s claim of the chat nothing yields, so a jump-in either marked this job or stops its turn.
     if (job.dropped) return
+    if (chatSource(await this.d.chatStore.get(chatId)) === 'private') return this.lose(job)
     this.active.set(chatId, { embedId: embed.id, visitorId: job.visitorId })
     try {
       await this.d.chats.send(chatId, job.text, job.messageId, back?.note ?? undefined)
@@ -574,7 +577,9 @@ export class EmbedService {
   /** What the owner handed back with, as the next turn's note: the exchange since the point (the stored items, so it survives a restart). */
   private async handedBack(chatId: string): Promise<{ note: string | null } | null> {
     try {
-      const since = (await this.d.chatStore.get(chatId))?.embed?.handedBack?.since
+      const meta = await this.d.chatStore.get(chatId)
+      if (chatSource(meta) === 'private') return null
+      const since = meta?.embed?.handedBack?.since
       if (since === undefined) return null
       return { note: handBackContext(await this.d.chatStore.loadItems(chatId), since) }
     } catch (err) {
@@ -629,6 +634,7 @@ export class EmbedService {
   /** The chat's turns are all over: the visitor gets what they ended with, then `idle`. */
   private async finish(chatId: string): Promise<void> {
     try {
+      if (chatSource(await this.d.chatStore.get(chatId)) === 'private') return
       const items = await this.d.chatStore.loadItems(chatId)
       // Another message came in meanwhile: its own end will say it.
       if (this.lanes.has(chatId)) return
@@ -776,8 +782,14 @@ export class EmbedService {
   }
 
   private onPush(p: ChatPush): void {
+    // Before the look-up below: every chat's every push comes through here.
     if (p.kind !== 'items' && p.kind !== 'meta') return
     if (!this.refs.has(p.chatId) || this.subsOf(p.chatId).size === 0) return
+    void this.shownPush(p).catch((err: unknown) => this.log('embed push failed', err))
+  }
+
+  private async shownPush(p: Extract<ChatPush, { kind: 'items' | 'meta' }>): Promise<void> {
+    if (chatSource(await this.d.chatStore.get(p.chatId)) === 'private') return
     if (p.kind === 'items') return this.emitItems(p.chatId, p.items)
     const was = this.inFlight.get(p.chatId) === true
     this.inFlight.set(p.chatId, p.meta.inFlight)

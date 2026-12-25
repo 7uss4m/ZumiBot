@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentSummary } from '@zumibot/shared/types'
-import { chipBroken, leadChips, startsWithCommand, toggled } from '../src/state/commandBubble'
+import { chipBroken, leadChips, splitAtCommand, startsWithCommand, toggled } from '../src/state/commandBubble'
 
 const agent = (over: Partial<AgentSummary> = {}): AgentSummary =>
   ({
@@ -90,5 +90,17 @@ describe('leadChips', () => {
     expect(leadChips('/todo x', null, false)).toEqual([])
     expect(leadChips('/todo hello /check', 'check', true)).toEqual(['todo'])
     expect(leadChips('hello', 'check', false)).toEqual([])
+  })
+})
+
+describe('splitAtCommand', () => {
+  it('splits at the first /name written as a word', () => {
+    expect(splitAtCommand('Run /card for X', 'card')).toEqual(['Run ', ' for X'])
+    expect(splitAtCommand('@wk /card', 'card')).toEqual(['@wk ', ''])
+    expect(splitAtCommand('/card x /card y', 'card')).toEqual(['', ' x /card y'])
+  })
+
+  it('a path, a longer name or a glued slash is no command', () => {
+    expect(splitAtCommand('see /card/x and /cards and a/card', 'card')).toBeNull()
   })
 })

@@ -1,3 +1,4 @@
+import { isLocalAgent } from '@zumibot/shared/engine'
 import {
   useCallback,
   useEffect,
@@ -585,6 +586,7 @@ export function IslandNewChat({
         inFlight={false}
         cliFound={cliFound}
         blockedReason={blockedReason}
+        noVoice={isLocalAgent(agent)}
         mentionMembers={askable}
         everyone={false}
         commandAgents={commandAgents}

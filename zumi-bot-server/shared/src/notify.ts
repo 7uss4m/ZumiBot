@@ -11,8 +11,9 @@ export type NotifyKind = 'waiting' | 'replied' | 'error' | 'routine-failed'
 // quiet: the summary at quiet hours' end (counts only); a click opens its chat, or with `message` the shift report's Inbox entry.
 // embed: a website visitor's chat needs the owner (a new chat, a request for a person, a message while the owner answers, a day cap);
 // sent under the `waiting` toggle, title and a fixed line only, never the visitor's words (website-embed.md).
+// twin-report: what the user's twin answered since its last report, under its own `twinReport` toggle (twin.md); a click opens Settings › Your twin.
 export type NotifyPayloadKind =
-  NotifyKind | 'test' | 'paused' | 'workflow' | 'spend-cap' | 'miniapp-share' | 'shift' | 'reminder' | 'quiet' | 'embed'
+  NotifyKind | 'test' | 'paused' | 'workflow' | 'spend-cap' | 'miniapp-share' | 'shift' | 'reminder' | 'quiet' | 'embed' | 'twin-report'
 
 export interface NotifyToggles {
   waiting: boolean
@@ -21,6 +22,7 @@ export interface NotifyToggles {
   routineFailed: boolean
   nightShift: boolean
   reminders: boolean
+  twinReport: boolean
 }
 
 export const DEFAULT_TOGGLES: NotifyToggles = {
@@ -29,10 +31,11 @@ export const DEFAULT_TOGGLES: NotifyToggles = {
   error: true,
   routineFailed: true,
   nightShift: true,
-  reminders: true
+  reminders: true,
+  twinReport: true
 }
 
-/** A paired channel (Telegram, Slack) as a notification target: push's six toggles plus a workflow's Notify step. */
+/** A paired channel (Telegram, Slack) as a notification target: push's seven toggles plus a workflow's Notify step. */
 export interface ChannelNotifyToggles extends NotifyToggles {
   workflow: boolean
 }
@@ -44,6 +47,7 @@ export const DEFAULT_CHANNEL_TOGGLES: ChannelNotifyToggles = {
   routineFailed: false,
   nightShift: false,
   reminders: true,
+  twinReport: false,
   workflow: false
 }
 
@@ -61,6 +65,8 @@ export function isChannelToggles(v: unknown): v is ChannelNotifyToggles {
 export function channelNotifyText(p: NotifyPayload): { title: string; line: string } {
   const t = notifyText(p)
   if (p.kind === 'workflow') return { title: t.title, line: 'A workflow sent you a message. It is in the Inbox.' }
+  // The count only: the questions and answers stay in Settings.
+  if (p.kind === 'twin-report') return { title: t.title, line: `${t.body.split('\n')[0]} See them in Settings › Your twin.` }
   return { title: t.title, line: t.body }
 }
 
@@ -164,6 +170,7 @@ export interface SubscriptionInput {
 }
 
 export interface TurnEnd {
+  proof?: true // the turn filmed a finished card: only the proof service hears of it (proof-reel.md)
   chatId: string
   agent: string
   outcome: 'ok' | 'error' | 'stopped'
@@ -182,6 +189,8 @@ export interface RoutineFailure {
 
 // Cut so the encrypted body always fits one 4096-byte push record.
 const TEXT_MAX = 100
+/** A twin report lists several answers, so it gets more than a Notify body; still far below the push record's size. */
+export const TWIN_REPORT_BODY_MAX = 600
 
 /** Every payload kind; the page reads shown notifications back by it, so one list serves both sides. */
 export const NOTIFY_KINDS: readonly NotifyPayloadKind[] = [
@@ -197,7 +206,8 @@ export const NOTIFY_KINDS: readonly NotifyPayloadKind[] = [
   'shift',
   'reminder',
   'quiet',
-  'embed'
+  'embed',
+  'twin-report'
 ]
 const KINDS: readonly string[] = NOTIFY_KINDS
 
@@ -228,7 +238,7 @@ export function buildPayload(o: {
   const p: NotifyPayload = { v: 1, kind: o.kind, tag: o.tag, chatId: o.chatId, title: cut(o.title), at: o.at }
   if (o.agent !== undefined) p.agent = cut(o.agent)
   if (o.run !== undefined) p.run = { workflowId: o.run.workflowId, runId: o.run.runId }
-  if (o.body !== undefined) p.body = o.body.slice(0, NOTIFY_BODY_MAX)
+  if (o.body !== undefined) p.body = o.body.slice(0, o.kind === 'twin-report' ? TWIN_REPORT_BODY_MAX : NOTIFY_BODY_MAX)
   // Only a Notify step, a shift report and a summary pointing at one have an Inbox message; any other kind never carries one.
   if (o.message !== undefined && (o.kind === 'workflow' || o.kind === 'shift' || o.kind === 'quiet')) p.message = cut(o.message)
   if (o.inbox && (o.kind === 'waiting' || o.kind === 'reminder')) p.inbox = true
@@ -264,6 +274,8 @@ export function notifyText(p: NotifyPayload, agents?: readonly string[]): { titl
     case 'reminder':
       return { title: p.title, body: p.body ?? '' }
     case 'quiet':
+      return { title: p.title, body: p.body ?? '' }
+    case 'twin-report':
       return { title: p.title, body: p.body ?? '' }
     case 'embed':
       return { title: p.title, body: p.body ?? '' }

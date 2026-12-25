@@ -29,15 +29,16 @@ A browser tab opened on a desktop app that runs in Local mode cannot get push no
 
 3. **Choose Send test.** A notification that reads "Notifications work on this device" should show in a moment. The page says "Sent. It should show on this device in a moment." If you have not enabled the device, it says "Nothing was sent. Enable this device first."
 
-4. **Choose your events.** Each has its own switch, and all four start on:
+4. **Choose your events.** Each has its own switch, and they all start on. The main ones:
    - **Needs you:** an agent waits for an approval or an answer, a spend cap paused a run, or a website visitor needs you.
    - **Replied:** an agent finished its reply.
    - **Reply error:** a reply ended with an error.
    - **A routine or workflow failed:** a routine or workflow run failed.
+   - **Your twin's report:** what [your twin](/agents/your-twin/#the-report) answered for you.
 
 </Steps>
 
-Choose **Turn off** to stop notifications on this device. That removes the device and its choices, so **Enable** starts again from the defaults, with all four switches on.
+Choose **Turn off** to stop notifications on this device. That removes the device and its choices, so **Enable** starts again from the defaults, with every switch on.
 
 ## What a notification says
 
@@ -81,7 +82,7 @@ Muting only stops notifications. The chat still shows its unread dot, the unread
 
 Quiet hours hold notifications overnight. Under **Settings › Notifications › Quiet hours**, turn on **Hold notifications at night**, then pick the window and the nights it applies to. A window such as 23:00 to 07:00 runs past midnight. It follows the server's time zone, the same one [Night Shift](/automation/night-shift/) and [spend caps](/safety/spend-caps/) use. The schedule is the same for every device on the server. If you [sync](/desktop/sync/) between servers, it goes with the sync.
 
-During the window you get nothing for "Needs you", "Replied", errors, failed routines, spend caps, website visitors or the Night Shift report. [Reminders](/projects/reminders/), a workflow's Notify step and the test notification still arrive.
+During the window you get nothing for "Needs you", "Replied", errors, failed routines, spend caps, website visitors or the Night Shift report. [Reminders](/projects/reminders/), [your twin's report](/agents/your-twin/#the-report), a workflow's Notify step and the test notification still arrive.
 
 When the window ends you get one notification, "While you were away", with counts such as "2 waiting · 3 replies · Night Shift report ready". It counts only what is still open: chats waiting for you (a pending approval or card question), and unread replies that came in during the window. Anything you already handled, muted chats and Night Shift chats are left out. Your device's own switches apply, so a device with "Replied" off does not count replies. Choosing it opens the oldest waiting chat, or else the Night Shift report, or else the newest unread reply. If nothing is open, nothing is sent.
 

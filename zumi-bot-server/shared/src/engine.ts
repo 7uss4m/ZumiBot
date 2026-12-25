@@ -1,6 +1,6 @@
 import type { AgentSummary, ChatMeta } from './types'
 
-export type Engine = 'claude' | 'codex' | 'agy' | 'ollama' | 'grok' | 'acp' | 'ag-ui'
+export type Engine = 'claude' | 'codex' | 'agy' | 'ollama' | 'grok' | 'acp' | 'ag-ui' | 'local'
 
 /** Every engine but Claude: an agent's `provider:` value and a session's engine mark, where absent means Claude. */
 export type Provider = Exclude<Engine, 'claude'>
@@ -16,7 +16,8 @@ export const ENGINE_LABEL: Record<Engine, string> = {
   ollama: 'Ollama (Local)',
   grok: 'Grok',
   acp: 'ACP',
-  'ag-ui': 'AG-UI'
+  'ag-ui': 'AG-UI',
+  local: 'Local'
 }
 export const ENGINES = Object.keys(ENGINE_LABEL) as Engine[]
 
@@ -25,12 +26,12 @@ export function assertNever(x: never): never {
   throw new Error(`No case for engine ${String(x)}`)
 }
 
-const PROVIDERS: Record<Provider, true> = { codex: true, agy: true, ollama: true, grok: true, acp: true, 'ag-ui': true }
+const PROVIDERS: Record<Provider, true> = { codex: true, agy: true, ollama: true, grok: true, acp: true, 'ag-ui': true, local: true }
 
 /**
  * The engines a Claude agent's single chat can move onto in place (Continue on…, usage-limit-waits.md): native CLIs that run
  * the agent file's body as their instructions and reseed from the chat's history. ACP and AG-UI need an agent's own launch
- * or endpoint, so they are never one. A new native engine joins once its turn does both.
+ * or endpoint, and Local needs a model of its own (and its chats never leave it), so they are never one. A new native engine joins once its turn does both.
  */
 export const SWITCH_ENGINES = ['codex', 'agy', 'grok'] as const satisfies readonly Provider[]
 export type SwitchEngine = (typeof SWITCH_ENGINES)[number]
@@ -317,6 +318,34 @@ const AGUI_CAPS: EngineCaps = {
   container: false
 }
 
+// See docs/architecture/local-models.md. The Claude CLI on a model of this machine. Everything that would hand its text to a hosted
+// model, or another agent, is off; `bridges` is only the to-do tools of a card's own chat. No cost: the CLI's figure is invented.
+const LOCAL_CAPS: EngineCaps = {
+  pause: true,
+  btw: false,
+  compact: true,
+  rewind: true,
+  files: true,
+  desktop: false,
+  vaultKeys: false,
+  rooms: false,
+  questions: false,
+  plan: false,
+  memory: false,
+  keepWarm: false,
+  dispatch: false,
+  steer: true,
+  processes: false,
+  resend: true,
+  fork: true,
+  cost: false,
+  models: true,
+  remote: false,
+  bridges: true,
+  isolation: false,
+  container: false
+}
+
 // The features whose buttons or pickers an engine's missing cap takes away, in the order a user meets them. Plan mode and the
 // like are left out: nothing visible goes missing in a chat that never had them.
 const FEATURE_LABELS: readonly [keyof EngineCaps, string][] = [
@@ -348,7 +377,8 @@ const CAPS: Record<Engine, EngineCaps> = {
   ollama: OLLAMA_CAPS,
   grok: GROK_CAPS,
   acp: ACP_CAPS,
-  'ag-ui': AGUI_CAPS
+  'ag-ui': AGUI_CAPS,
+  local: LOCAL_CAPS
 }
 
 // An unknown name keeps what it always got (Claude's), so stored data this build does not know changes nothing here.
@@ -363,6 +393,15 @@ export function engineOfAgent(a: Pick<AgentSummary, 'provider'> | undefined): En
 /** Whether an agent runs outside this machine (the `remote` cap): never an ask target, and never picked for the user. */
 export const isRemoteAgent = (a: Pick<AgentSummary, 'provider'> | undefined, caps: (e: Engine) => EngineCaps = engineCaps): boolean =>
   caps(engineOfAgent(a)).remote
+
+export const isLocalAgent = (a: Pick<AgentSummary, 'provider'> | undefined): boolean => engineOfAgent(a) === 'local'
+
+/**
+ * Whether only the user may start this agent's chats: a remote agent would take the text off this machine, and a Local one's
+ * chat is private, so nothing it says can go back to an agent, a routine, a voice request or another server.
+ */
+export const isUserOnlyAgent = (a: Pick<AgentSummary, 'provider'> | undefined, caps: (e: Engine) => EngineCaps = engineCaps): boolean =>
+  isRemoteAgent(a, caps) || isLocalAgent(a)
 
 /**
  * The engine a chat's agent runs on. In a room, `member`'s own agent's; the room itself (its moderator, the CLI it needs to
@@ -461,6 +500,18 @@ export const AGUI_REFUSALS = {
   room: (name: string) => `${name} is a remote agent, and it can't join a room.`
 }
 
+/** What a Local agent's chat says for a cap its engine lacks: fixed text, never model output. */
+export const LOCAL_REFUSALS = {
+  btw: 'Side questions are not available for Local agents.',
+  compact: 'Compact is not available for Local agents.', // never while its `compact` is on; the same for the three below
+  pause: 'Pause is not available for Local agents.',
+  resend: 'Edit, Resend and switching versions are not available for Local agents.',
+  fork: 'Fork is not available for Local agents.',
+  room: (name: string) => `${name} runs on a local model, and it can't join a room.`,
+  userOnly: (name: string) => `${name} runs on a local model, so only you can start its chats.`,
+  card: 'Choose Chat and simple cards for this agent in Agent Studio first.'
+}
+
 /** Why a room refuses a member whose engine has no `rooms` (a later probe turned it off): fixed text per engine. */
 export function roomRefusal(engine: Engine, member: string): string {
   switch (engine) {
@@ -478,6 +529,8 @@ export function roomRefusal(engine: Engine, member: string): string {
       return ACP_REFUSALS.room(member) // never while ACP rooms are on
     case 'ag-ui':
       return AGUI_REFUSALS.room(member)
+    case 'local':
+      return LOCAL_REFUSALS.room(member)
     default:
       return assertNever(engine)
   }
@@ -512,6 +565,8 @@ export function capRefusal(engine: Engine, cap: RefusedCap): string {
       return ACP_REFUSALS[cap]
     case 'ag-ui':
       return AGUI_REFUSALS[cap]
+    case 'local':
+      return LOCAL_REFUSALS[cap]
     default:
       return assertNever(engine)
   }
@@ -537,6 +592,8 @@ export function spendCapRefusal(engine: Engine, agent: string): string {
       return `${agent} is an ACP agent that may omit billable usage, so a spend cap can't hold for it.`
     case 'ag-ui':
       return `${agent} runs on a remote server that may omit billable usage, so a spend cap can't hold for it.`
+    case 'local':
+      return `${agent} runs on a local model, which has no cost, so a spend cap can't hold for it.`
     default:
       return assertNever(engine)
   }
@@ -562,6 +619,8 @@ export function bridgeRefusal(engine: Engine, agent: string): string {
       return `${agent} is an ACP agent and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.` // never today
     case 'ag-ui':
       return `${agent} is a remote agent and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
+    case 'local':
+      return `${agent} runs on a local model and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.` // never while its `bridges` is on
     default:
       return assertNever(engine)
   }
@@ -588,6 +647,8 @@ export function todoRefusal(engine: Engine, agent: string): string {
       return `${agent} is an ACP agent and ${tail}` // never today
     case 'ag-ui':
       return `${agent} is a remote agent and ${tail}`
+    case 'local':
+      return `${agent} runs on a local model and ${tail}`
     default:
       return assertNever(engine)
   }
@@ -624,6 +685,10 @@ export function isolationRefusal(engine: Engine, level: 'sandbox' | 'container' 
       return level === null
         ? 'Isolation is not available for remote agents: their tools run on their own server, outside this machine.'
         : `${level === 'sandbox' ? 'Sandboxed' : 'Container'} isolation is not available for remote agents, so the run was not started. Set this agent's Isolation to Off in Agent Studio to run it.`
+    case 'local':
+      return level === null
+        ? 'Isolation is not available for Local agents yet.'
+        : `${level === 'sandbox' ? 'Sandboxed' : 'Container'} isolation is not available for Local agents, so the run was not started. Set this agent's Isolation to Off in Agent Studio to run it.`
     default:
       return assertNever(engine)
   }
@@ -650,6 +715,8 @@ export function commentAskRefusal(engine: Engine, agent: string): string {
       return `${agent} is an ACP agent and ${tail}` // never today
     case 'ag-ui':
       return `${agent} is a remote agent and ${tail}`
+    case 'local':
+      return `${agent} runs on a local model and ${tail}`
     default:
       return assertNever(engine)
   }

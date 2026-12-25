@@ -120,6 +120,7 @@ export function parseRoute(stdout: string, candidates: readonly string[]): Route
 }
 
 export function runRoute(o: {
+  source: 'private' | 'open'
   bin: string
   cwd: string
   env?: NodeJS.ProcessEnv
@@ -127,6 +128,7 @@ export function runRoute(o: {
   signal: AbortSignal
   onCost?(cost: RunCost, id: string | null): void
 }): Promise<RoutedAsk[] | null> {
+  if (o.source === 'private') return Promise.resolve(null)
   const names = o.input.candidates.map((c) => c.name)
   return runJsonCall({
     ...o,

@@ -39,7 +39,7 @@ export async function cloneRoom(
       : { ...fresh.group!, handoff: { text: handoff, from: { chatId: src.id, title: src.title.trim() || UNTITLED_ROOM }, at: d.now() } }
   let chat: ChatMeta
   try {
-    chat = await d.store.update(fresh.id, { title, group })
+    chat = await d.store.update(fresh.id, { title, group, ...(src.private ? { private: true } : {}) })
   } catch (err) {
     await d.store.remove(fresh.id).catch(() => undefined)
     throw err

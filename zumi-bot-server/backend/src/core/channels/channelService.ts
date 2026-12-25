@@ -1,3 +1,5 @@
+import { isLocalAgent } from '@zumibot/shared/engine'
+import { chatSource, isPrivateChat, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { basename } from 'node:path'
 import { matchAgent } from '@zumibot/shared/agentMatch'
 import { displayName } from '@zumibot/shared/agentName'
@@ -472,7 +474,7 @@ export class ChannelService {
     if (this.adapter)
       await this.say(
         s.paired.chatId,
-        { html: `Continuing here: ${this.headerHtml(chat)}`, plain: `Continuing here: ${chat.title}` },
+        { html: `Continuing here: ${this.headerHtml(chat)}`, plain: `Continuing here: ${this.d.scrub(chat.title)}` },
         chat.id
       )
   }
@@ -488,11 +490,14 @@ export class ChannelService {
   // --- Eligibility ------------------------------------------------------------------------------------------------
 
   private async enabledAgents(s: Settings): Promise<AgentSummary[]> {
-    return (await this.d.agents()).filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && s.agents.includes(a.name))
+    return (await this.d.agents()).filter(
+      (a) => a.error === null && a.name !== ZUMI_BOT_NAME && !isLocalAgent(a) && s.agents.includes(a.name)
+    )
   }
 
   /** Why a chat can't be used from the channel now (checked at every send and press, since switches change), or null. */
   private async refusal(chat: ChatMeta, s: Settings): Promise<string | null> {
+    if (isPrivateChat(chat)) return PRIVATE_REFUSAL
     if (chat.asked || isEmbedChat(chat)) return 'That chat is read-only.'
     const enabled = new Set((await this.enabledAgents(s)).map((a) => a.name))
     const members = isGroup(chat) ? chat.group!.members : [chat.agentName]
@@ -511,12 +516,17 @@ export class ChannelService {
     return out
   }
 
+  /**
+   * Scrubbed, html and plain alike. Only the title: an agent's name is a file name, never a secret, and a vault value that
+   * matches it ("Workiom" in "Workiom Master") would otherwise mask it in every header and show the value to the thread.
+   */
   private titleOf(chat: ChatMeta): string {
-    return isGroup(chat) ? `Room: ${chat.title}` : `${displayName(chat.agentName)} · ${chat.title}`
+    const title = this.d.scrub(chat.title)
+    return isGroup(chat) ? `Room: ${title}` : `${displayName(chat.agentName)} · ${title}`
   }
 
   private headerHtml(chat: ChatMeta): string {
-    return this.dl.bold(this.dl.escape(this.d.scrub(this.titleOf(chat))))
+    return this.dl.bold(this.dl.escape(this.titleOf(chat)))
   }
 
   // --- Inbound ----------------------------------------------------------------------------------------------------
@@ -546,12 +556,13 @@ export class ChannelService {
     }
     // Anyone but the paired account is ignored, never answered and never read further. The paired account counts in its own
     // direct chat with the bot, and (Slack) in a shared channel only when it mentions the bot or writes in a thread that
-    // already is a chat: nothing else said in a channel is read.
+    // already is a chat: nothing else said in a channel is read. A message there that names someone else and not the bot
+    // is meant for that person ("@Sam please take this"), so it is never a turn, even in a thread that is a chat.
     if (m.from.id !== s.paired.userId) return
     if (
       m.direct
         ? m.conv !== s.paired.chatId
-        : !adapter.sharedConvs || (!m.mentioned && (await this.d.state.get()).current[m.conv] === undefined)
+        : !adapter.sharedConvs || (!m.mentioned && (m.othersMentioned === true || (await this.d.state.get()).current[m.conv] === undefined))
     )
       return
 
@@ -720,8 +731,8 @@ export class ChannelService {
       }
 
       const note = ctx.messages === null ? "\n\n(Couldn't read the thread; asked with the link only.)" : ''
-      const echo = `Asked ${displayName(checked.agent)}:\n\n${checked.message}${note}`
-      await this.say(m.conv, this.plain(this.d.scrub(echo)), chat.id)
+      const echo = `Asked ${displayName(checked.agent)}:\n\n${this.d.scrub(`${checked.message}${note}`)}`
+      await this.say(m.conv, this.plain(echo), chat.id)
       if (this.closed || signal.aborted) {
         for (const id of staged) await this.d.discard(id).catch(() => undefined)
         return
@@ -873,7 +884,7 @@ export class ChannelService {
         const group = `chats:${this.d.now()}`
         const rows = list.map((c) => [
           {
-            label: this.d.scrub(this.titleOf(c)).slice(0, 60),
+            label: this.titleOf(c).slice(0, 60),
             token: this.buttons.issue(conv, group, { kind: 'openChat', chatId: c.id }, true)
           }
         ])
@@ -1083,6 +1094,7 @@ export class ChannelService {
   private onPush(drv: Drive, p: ChatPush): Promise<void> {
     // In order, one at a time: the items of a push are sent before the next push's.
     const run = async () => {
+      if (chatSource(await this.d.chats.get(p.chatId)) === 'private') return
       switch (p.kind) {
         case 'delta':
           if (p.thought) return
@@ -1226,7 +1238,7 @@ export class ChannelService {
     // Read now, never the push's copy: this queue can lag behind, and a channel message sent meanwhile may have joined the
     // drive after that push was made.
     const m = await this.d.chats.get(chatId)
-    if (!m) {
+    if (!m || chatSource(m) === 'private') {
       this.drives.delete(chatId)
       await this.saveOpen()
       return

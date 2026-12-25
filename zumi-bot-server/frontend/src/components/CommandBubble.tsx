@@ -43,13 +43,15 @@ export function CommandBubble({
         </span>
       )
   }))
+  // A command written mid-text ("Run /card for X", a card's comment or ask) has its chip where it was written.
+  const inlineLead = command && !leads.some((l) => l.name === command.name) ? { name: command.name, node: commandChip(command) } : undefined
   return (
     <div className="bubble user">
-      <UserText text={text} mentions={mentions} leads={leads} />
+      <UserText text={text} mentions={mentions} leads={leads} {...(inlineLead ? { inlineLead } : {})} />
     </div>
   )
 
-  // The text should always start with the command; if not, leadChips leaves it out and only the toggle is left.
+  // A leading command's chip stands in for it; one written later is drawn where it was written.
   function commandChip(c: SentCommand) {
     const broken = chipBroken(agent, c.name, c.engine !== undefined, c.builtin === true)
     const tint = !broken && agent ? agentInk(agent.color) : null

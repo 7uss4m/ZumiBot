@@ -1,4 +1,4 @@
-/* Conflict radar warning chip and popover (ConflictChip.tsx, docs/architecture/conflict-radar.md). */
+/* Conflict radar warning icon and side panel view (ConflictChip.tsx, docs/architecture/conflict-radar.md). */
 .picker.conflict-chip {
   color: var(--warning);
   background: color-mix(in srgb, var(--warning) 12%, transparent);
@@ -13,44 +13,25 @@
   width: 14px;
   height: 14px;
 }
-/* Short file count by default; the full "Conflict: N files with <chat>" label shows only when the composer container
-   (declared in studio.css) is wide enough that it will not crowd the git branch chip. */
-.conflict-chip .conflict-label-long {
-  display: none;
+/* Icon only: the details live in the side panel's Conflicts view, so the chip never crowds the row. */
+.picker.conflict-chip {
+  flex: none;
+  justify-content: center;
+  min-width: 26px;
+  padding-inline: 6px;
 }
-@container (min-width: 780px) {
-  .conflict-chip .conflict-label-short {
-    display: none;
-  }
-  .conflict-chip .conflict-label-long {
-    display: inline;
-  }
-}
-/* Give up width before the run and git chips (same shrink ratio as .folder-path), while keeping the warning icon visible. */
-.pickers.one-line.compact > .conflict-chip {
-  flex: 0 100 auto;
-  min-width: 34px;
-}
-@media (max-width: 799px) {
-  .pickers.one-line > .conflict-chip {
-    flex: 0 100 auto;
-    min-width: 34px;
-  }
-}
-@container (max-width: 620px) {
-  .pickers.one-line > .conflict-chip,
-  .pickers.one-line.compact > .conflict-chip {
-    min-width: 26px;
-  }
-}
-.menu.conflict-menu {
-  width: 340px;
-  max-width: calc(100vw - 24px);
-  max-height: min(460px, calc(100vh - 80px));
-  overflow-y: auto;
+.conflicts-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  padding: 10px;
+}
+.conflicts-intro {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--fg-muted);
 }
 .conflict-card {
   display: flex;
@@ -68,9 +49,10 @@
   gap: 8px;
   min-width: 0;
 }
-/* .menu button defaults to full-width menu rows; override for inline link and action buttons inside the card. */
-.menu .conflict-chat-link {
+.conflicts-panel .conflict-chat-link {
   display: inline-block;
+  min-width: 0;
+  cursor: pointer;
   width: auto;
   padding: 0;
   border: none;
@@ -83,7 +65,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.menu .conflict-chat-link:hover {
+.conflicts-panel .conflict-chat-link:hover {
   background: none;
   text-decoration: underline;
 }
@@ -113,14 +95,17 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 132px;
+  max-height: 240px;
   overflow-y: auto;
 }
-.menu .conflict-file-row {
+.conflicts-panel .conflict-file-row {
   display: block;
   width: 100%;
   padding: 3px 6px;
+  border: none;
   border-radius: 6px;
+  background: none;
+  cursor: pointer;
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--fg);
@@ -128,6 +113,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.conflicts-panel .conflict-file-row:hover {
+  background: var(--bg-hover);
 }
 .conflict-more {
   padding: 2px 6px;
@@ -170,8 +158,8 @@
   display: flex;
   gap: 6px;
 }
-.menu .conflict-rebase-btn,
-.menu .conflict-pause-row .btn {
+.conflicts-panel .conflict-rebase-btn,
+.conflicts-panel .conflict-pause-row .btn {
   display: inline-block;
   width: auto;
   padding: 4px 10px;
@@ -185,20 +173,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.menu .conflict-pause-row .btn {
+.conflicts-panel .conflict-pause-row .btn {
   flex: 1 1 0;
   min-width: 0;
 }
-.menu .conflict-rebase-btn {
+.conflicts-panel .conflict-rebase-btn {
   align-self: flex-start;
   margin-top: 2px;
 }
-.menu .conflict-rebase-btn:hover:not(:disabled),
-.menu .conflict-pause-row .btn:hover:not(:disabled) {
+.conflicts-panel .conflict-rebase-btn:hover:not(:disabled),
+.conflicts-panel .conflict-pause-row .btn:hover:not(:disabled) {
   background: var(--bg-hover);
 }
-.menu .conflict-rebase-btn:disabled,
-.menu .conflict-pause-row .btn:disabled {
+.conflicts-panel .conflict-rebase-btn:disabled,
+.conflicts-panel .conflict-pause-row .btn:disabled {
   opacity: 0.5;
   cursor: default;
 }

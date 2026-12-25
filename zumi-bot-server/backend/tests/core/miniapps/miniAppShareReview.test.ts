@@ -122,14 +122,14 @@ const script = (name: string, body: string): string => writeFakeNodeBin(dir, nam
 
 test('runShareReview gives an error when the CLI fails', async () => {
   const bin = script('fail', 'process.exit(2)')
-  const r = await runShareReview(base, { bin, cwd: dir, signal: new AbortController().signal })
-  expect('error' in r).toBe(true)
+  const r = await runShareReview(base, { source: 'open', bin, cwd: dir, signal: new AbortController().signal })
+  expect(r !== null && 'error' in r).toBe(true)
 })
 
 test('runShareReview returns the parsed review', async () => {
   const out = env({ summary: 'ok', exposes: [], issues: [issue(1)] })
   const bin = script('ok', `process.stdin.resume();process.stdin.on('end',()=>console.log(${JSON.stringify(out)}))`)
-  const r = await runShareReview(base, { bin, cwd: dir, signal: new AbortController().signal })
+  const r = await runShareReview(base, { source: 'open', bin, cwd: dir, signal: new AbortController().signal })
   expect(r).toMatchObject({ summary: 'ok' })
 })
 

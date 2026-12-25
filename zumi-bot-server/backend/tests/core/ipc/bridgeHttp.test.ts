@@ -129,7 +129,7 @@ describe('serveBridgeHttp', () => {
 describe('bridges served over HTTP', () => {
   it('gives a Claude run the http form with the token in a header placeholder, and the stdio form to everyone else', async () => {
     http = await serveBridgeHttp()
-    const ipc = await serveTodoIpc({ service: {} as never, watches: {} as never, runtime, http })
+    const ipc = await serveTodoIpc({ service: {} as never, watches: {} as never, reminders: {} as never, runtime, http })
     try {
       const turn = ipc.createTodoTurn({ chatId: 'c1', agent: () => 'ann', turn: 't1', label: 'l' })
       const token = turn.env.ZUMIBOT_TODOS_CAPABILITY!
@@ -166,7 +166,7 @@ describe('bridges served over HTTP', () => {
         return 'No open to-dos.'
       }
     }
-    const ipc = await serveTodoIpc({ service: service as never, watches: {} as never, runtime, http })
+    const ipc = await serveTodoIpc({ service: service as never, watches: {} as never, reminders: {} as never, runtime, http })
     const turn = ipc.createTodoTurn({ chatId: 'c1', agent: () => 'ann', turn: 't1', label: 'l' })
     const url = turn.mcp.http!.url
     const client = await connect(url, turn.env.ZUMIBOT_TODOS_CAPABILITY!)

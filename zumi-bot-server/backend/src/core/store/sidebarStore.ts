@@ -4,19 +4,24 @@ import {
   emptyLayout,
   forgetChatInLayout,
   parseLayout,
+  placeAfterInLayout,
   placeFirstInSection,
   renameAgentInLayout,
+  swapInLayout,
   type SidebarLayout
 } from '@zumibot/shared/sidebarLayout'
 import { writeFileAtomic } from '../fsutil'
 
-/** The sidebar's sections and order (sidebar.json). Every change resolves to the layout now stored. */
+/** A column's sections and order: the sidebar's (sidebar.json), or a list's own file. Every change resolves to the layout now stored. */
 export class SidebarStore {
   private readonly file: string
   private queue: Promise<unknown> = Promise.resolve()
 
-  constructor(private readonly dataDir: string) {
-    this.file = join(dataDir, 'sidebar.json')
+  constructor(
+    private readonly dataDir: string,
+    file = 'sidebar.json'
+  ) {
+    this.file = join(dataDir, file)
   }
 
   private run<T>(op: () => Promise<T>): Promise<T> {
@@ -72,6 +77,16 @@ export class SidebarStore {
   /** A routine's new room, at the top of its section. Null when the section is gone: the room stays outside them. */
   placeFirst(sectionId: string, key: string): Promise<SidebarLayout | null> {
     return this.change((l) => placeFirstInSection(l, sectionId, key))
+  }
+
+  /** A copy, right after its source. Null when the source was never placed. */
+  placeAfter(key: string, source: string): Promise<SidebarLayout | null> {
+    return this.change((l) => placeAfterInLayout(l, key, source))
+  }
+
+  /** `to` takes the place of `from`. */
+  swap(from: string, to: string): Promise<SidebarLayout | null> {
+    return this.change((l) => swapInLayout(l, from, to))
   }
 
   /** The id of the section holding `key` (a groupKey), or null when it is in none. */

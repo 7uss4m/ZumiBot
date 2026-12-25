@@ -12,7 +12,10 @@
 // as real codex does (probe check 11).
 // The harness's `fakeCodex` is a wrapper that first logs each Codex process's argv, folder and env names (never values), and
 // sets FAKE_CODEX_HOOKS_LIST from a file while it exists (`empty`: codex lists no hooks, so none is ever trusted), then runs
-// the fake. FAKE_CODEX_COMPACT_MS holds a compaction open long enough to see "Compacting…".
+// the fake. A process with no argument past `app-server --listen stdio://` is a lookup (the `/` menu's commands probe, started
+// whenever a chat opens or a folder is picked, or the loadout probe of Agent Studio's card), so its requests and start go to files of their own: h.codex.log and the process
+// list hold only what runs, pre-flights and model/list did, and the end checks that no lookup opened a thread.
+// FAKE_CODEX_COMPACT_MS holds a compaction open long enough to see "Compacting…".
 // The fake claude is fake-clone-claude.mjs: a room's moderator call (--json-schema) answers `{}` (routing falls back to the
 // @mentions) and is logged with kind `moderator`; every other call is fake-claude.mjs. The Claude agent's turns read
 // <FAKE_STDOUT_DIR>/<agent>.jsonl; what each fake claude was answered and started with is read from FAKE_RESPONSES_FILE and
@@ -274,6 +277,8 @@ let scripts = null
 let responsesFile = null
 let invocationsFile = null
 let procsFile = null
+let lookupProcsFile = null
+let lookupLog = null
 const SID_A = '5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d'
 const SID_C = '6b7c8d9e-0f1a-4b2c-9d3e-4f5a6b7c8d9e'
 const SID_ROOM_A = '7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f' // A's session in the room
@@ -423,12 +428,16 @@ async function main() {
   // The fake Codex behind a wrapper that logs each process's argv, folder and env names (never values), to see what a run was
   // given, and takes FAKE_CODEX_HOOKS_LIST from the mode file while it exists.
   procsFile = join(logs, 'codex-procs.jsonl')
+  lookupProcsFile = join(logs, 'codex-lookup-procs.jsonl')
+  lookupLog = join(logs, 'codex-lookup-log.jsonl')
   const wrapper = join(await mk('wrapper'), 'codex-procs.mjs')
   await writeFile(
     wrapper,
     [
       `import { appendFileSync, existsSync, readFileSync } from 'node:fs'`,
-      `appendFileSync(${JSON.stringify(procsFile)}, JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env) }) + '\\n')`,
+      `const lookup = JSON.stringify(process.argv.slice(2)) === ${JSON.stringify(JSON.stringify(BASE_ARGV))}`,
+      `if (lookup) process.env.FAKE_CODEX_LOG = ${JSON.stringify(lookupLog)}`,
+      `appendFileSync(lookup ? ${JSON.stringify(lookupProcsFile)} : ${JSON.stringify(procsFile)}, JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env) }) + '\\n')`,
       `if (existsSync(${JSON.stringify(listModeFile)})) process.env.FAKE_CODEX_HOOKS_LIST = readFileSync(${JSON.stringify(listModeFile)}, 'utf8').trim()`,
       `await import(${JSON.stringify(new URL('../backend/tests/fixtures/fake-codex.mjs', import.meta.url).href)})`
     ].join('\n') + '\n'
@@ -445,7 +454,12 @@ async function main() {
       FAKE_INVOCATIONS_OUT: invocationsFile,
       FAKE_CODEX_COMPACT_MS: '1500',
       FAKE_CODEX_HOOKS_OUT: hooksOut,
-      FAKE_CODEX_PIDS: pidsFile
+      FAKE_CODEX_PIDS: pidsFile,
+      // The desktop's programs count as found on any machine, and none can start: 20 only sees the tools offered and a card.
+      ZUMIBOT_DESKTOP_XVNC: '/bin/false',
+      ZUMIBOT_DESKTOP_DBUS_DAEMON: '/bin/false',
+      ZUMIBOT_DESKTOP_SESSION: '/bin/false',
+      ZUMIBOT_CUA_DRIVER: '/bin/false'
     }
   })
   const page = h.page
@@ -605,11 +619,18 @@ async function main() {
     '3a a Bash card (ls -la) allowed once: the fake gets {decision: accept}; the turn resumed the same thread (excludeTurns) on the cached hook trust'
   )
 
-  // 3m. the model picker: Default (the agent file's model), Codex's visible models, a pick that reaches thread/resume, then Default
+  // 3m. the model picker: Default (the agent file's model), Codex's visible models, a pick that reaches thread/resume, then Default.
+  // With model, mode and effort all at their defaults the chat folds them into one Options chip, whose tip names the model.
   const modelPicker = page.locator(tid('chat-model'))
+  const optionsChip = page.locator(tid('chat-run'))
+  const atDefault = async () =>
+    (await modelPicker.count()) === 0 &&
+    (await optionsChip.count()) === 1 &&
+    (await textOf(optionsChip)) === 'Options' &&
+    ((await optionsChip.getAttribute('data-tip')) ?? '').includes('gpt-fake-a')
   const pickerText = async () => (await modelPicker.textContent()).trim()
-  assert((await pickerText()) === 'Default (gpt-fake-a)', `the Codex chat's model picker reads ${JSON.stringify(await pickerText())}`)
-  await modelPicker.click()
+  await waitFor(atDefault, T, 'the Options chip to name gpt-fake-a')
+  await optionsChip.click()
   const offered = await page.locator(tid('chat-model-option')).evaluateAll((els) => els.map((e) => e.getAttribute('data-model')))
   assert(JSON.stringify(offered) === JSON.stringify(['', 'gpt-fake-a', 'gpt-fake-b']), `the picker offers ${JSON.stringify(offered)}`)
   await page.click(`${tid('chat-model-option')}[data-model="gpt-fake-b"]`)
@@ -626,14 +647,14 @@ async function main() {
   )
   await modelPicker.click()
   await page.click(`${tid('chat-model-option')}[data-model=""]`)
-  await waitFor(async () => (await pickerText()) === 'Default (gpt-fake-a)', T, 'the picker to read Default (gpt-fake-a) again')
+  await waitFor(atDefault, T, 'the picker to fold into the Options chip on gpt-fake-a again')
   const back = await metaOf(cId)
   assert(
     back.model === undefined && back.modelByHand === undefined,
     `Default left the chat's model as ${JSON.stringify({ model: back.model, modelByHand: back.modelByHand })}`
   )
   ok(
-    '3m the Codex model picker reads Default (gpt-fake-a), offers the visible models only, gpt-fake-b reaches thread/resume on the same thread, and Default clears it'
+    '3m the Options chip names gpt-fake-a, its menu offers the visible models only, gpt-fake-b reaches thread/resume on the same thread, and Default clears it'
   )
 
   // 11. the next turn's first card is request id 0 again (a new codex process): it shows and is answered, here with Allow for this chat
@@ -728,7 +749,8 @@ async function main() {
   await waitFor(async () => (await codexHooks()).some((l) => l.id === 'exec-step-one'), T, 'step one to pass the hooks')
   await page.locator(tid('pause-button')).click()
   await waitFor(async () => (await metaOf(cId))?.pause === 'pausing', T, 'the chat to be pausing')
-  assert(existsSync(flagOf(cId)), 'no pause flag while pausing')
+  // The state is stored before the flag is written (TaskQueue.pause), so the flag may come a moment later.
+  await waitFor(async () => existsSync(flagOf(cId)), T, 'the pause flag while pausing')
   await writeFile(goFile, '')
   await waitFor(
     async () => {
@@ -828,8 +850,8 @@ async function main() {
   )
   await openSideMenu(page)
   const menu = page.locator(tid('side-menu'))
-  // 9b. the side panel's list: To-dos, Side questions, Files and Dispatched agents yes; no Desktop even with computerUse on
-  // (computer use stays Claude-only: Codex has no forced approval for an MCP tool in auto mode, probe check 12)
+  // 9b. the side panel's list: To-dos, Side questions, Files and Dispatched agents, and Desktop once computerUse is on
+  assert((await menu.locator(tid('side-open-desktop')).count()) === 0, 'a Desktop row is offered without computerUse')
   const plain = await readFile(cFile, 'utf8')
   await writeFile(cFile, plain.replace(/\n---\n/, '\ncomputerUse: true\n---\n'))
   await waitFor(
@@ -837,11 +859,10 @@ async function main() {
     T,
     'C to read computerUse: true'
   )
-  await sleep(300)
+  await menu.locator(tid('side-open-desktop')).waitFor({ timeout: T })
   for (const shown of ['side-open-todos', 'side-open-sides', 'side-open-files', 'side-open-dispatch']) {
     assert((await menu.locator(tid(shown)).count()) === 1, `the Codex chat's side panel lacks ${shown}`)
   }
-  assert((await menu.locator(tid('side-open-desktop')).count()) === 0, "the Codex chat's side panel offers side-open-desktop")
   await writeFile(cFile, plain)
   await waitFor(
     async () => (await rpc(page, 'agents:list')).find((a) => a.name === C)?.computerUse === undefined,
@@ -856,7 +877,7 @@ async function main() {
     'the to-do in the panel'
   )
   ok(
-    '5 the fake\'s mcpCall to zumibot_todos add (its elicitation accepted with no card) puts "Ship the Codex e2e" in the To-dos panel; 9b To-dos, Side questions, Files and Dispatched agents rows, no Desktop (computerUse on)'
+    '5 the fake\'s mcpCall to zumibot_todos add (its elicitation accepted with no card) puts "Ship the Codex e2e" in the To-dos panel; 9b To-dos, Side questions, Files and Dispatched agents rows, and Desktop only with computerUse on'
   )
 
   // 9c + 9d. /btw is in the / menu, and a typed /btw answers from an ephemeral fork of the last completed turn; the side run's
@@ -1553,8 +1574,8 @@ async function main() {
     `19 a room of ${A} (Claude) and ${C} (Codex): both answer; the Codex member's thread has the briefing, its session is stored as codex, and the ${moderated.length} moderator call(s) ran on claude`
   )
 
-  // 20. computerUse: true on the Codex agent gives its run no desktop server or capability, and its chat no Desktop row
-  // (computer use stays Claude-only: probe check 12)
+  // 20. computerUse: true gives the Codex run the desktop server, prompt and capability. Codex forces no approval for an MCP
+  // tool in auto mode (probe check 12), so ZumiBot's desktop IPC holds the action on its own card: denied, it never runs
   await openChat(page, cId)
   const plain20 = await readFile(cFile, 'utf8')
   await writeFile(cFile, plain20.replace(/\n---\n/, '\ncomputerUse: true\n---\n'))
@@ -1563,27 +1584,44 @@ async function main() {
     T,
     'C to read computerUse: true'
   )
-  await codexScript(reply('No desktop here'))
+  await codexScript(
+    {
+      mcpCall: {
+        server: 'zumibot_desktop',
+        tool: 'desktop_click',
+        args: { stamp: { generation: 'g1', epoch: 0, observationId: 'o1' }, x: 10, y: 10 }
+      }
+    },
+    reply('The click was refused')
+  )
   mark = (await codexLog()).length
   procsAt = (await jsonLines(procsFile)).length
   await typeAndSend(page, 'Use the desktop')
-  await waitReply(page, cId, 'No desktop here')
+  await pending(page).first().waitFor({ timeout: T })
+  assert((await metaOf(cId)).inFlight === true, 'the turn did not wait for the desktop card')
+  await pending(page).first().locator(tid('approval-deny')).click()
+  await waitReply(page, cId, 'The click was refused')
   const desk = (await codexLog()).slice(mark).find((l) => l.method === 'thread/resume' || l.method === 'thread/start')
   assert(
-    desk &&
-      !Object.keys(desk.params.config).some((k) => k.includes('desktop')) &&
-      !desk.params.baseInstructions.includes('desktop_screenshot'),
+    desk?.params.config['mcp_servers.zumibot_desktop']?.env_vars?.includes('ZUMIBOT_DESKTOP_CAPABILITY') &&
+      desk.params.baseInstructions.includes('desktop_screenshot'),
     `the run's config is ${JSON.stringify(desk && Object.keys(desk.params.config))}`
   )
+  const deskProcs = (await jsonLines(procsFile)).slice(procsAt)
   assert(
-    (await jsonLines(procsFile)).slice(procsAt).every((p) => !p.env.includes('ZUMIBOT_DESKTOP_CAPABILITY')),
-    'a Codex run got the desktop capability'
+    deskProcs.length === 1 && deskProcs[0].env.includes('ZUMIBOT_DESKTOP_CAPABILITY'),
+    `the desktop turn's processes were ${JSON.stringify(deskProcs.map((p) => p.env.filter((n) => n.startsWith('ZUMIBOT_'))))}`
+  )
+  const items20 = await itemsOf(cId)
+  const turn20 = items20.slice(items20.findLastIndex((i) => i.type === 'user'))
+  const cards20 = turn20.filter((i) => i.type === 'approval')
+  const click20 = turn20.find((i) => i.type === 'tool' && i.name.endsWith('desktop_click'))
+  assert(
+    cards20.length === 1 && cards20[0].status === 'denied' && cards20[0].toolName.endsWith('desktop_click') && click20?.isError === true,
+    `the desktop turn stored ${JSON.stringify(turn20)}`
   )
   await openSideMenu(page)
-  assert(
-    (await page.locator(`${tid('side-menu')} ${tid('side-open-desktop')}`).count()) === 0,
-    "the Codex chat's side panel offers side-open-desktop"
-  )
+  await page.locator(`${tid('side-menu')} ${tid('side-open-desktop')}`).waitFor({ timeout: T })
   await page.click(tid('side-panel-toggle'))
   await writeFile(cFile, plain20)
   await waitFor(
@@ -1591,7 +1629,9 @@ async function main() {
     T,
     'C to drop computerUse'
   )
-  ok('20 with computerUse: true the Codex run gets no desktop server, prompt or capability, and the chat no Desktop row')
+  ok(
+    '20 with computerUse: true the Codex run gets the desktop server, prompt and capability, its click waits for a card and is refused once denied, and the chat shows the Desktop row'
+  )
 
   // 17. how every Codex process in the chat folder started: a hook pre-flight (`-c hooks.PreToolUse` with no trust, multi_agent
   // off, no feature, none of the run's keys), a main turn (subagents on, the question feature, and the vault and pause hooks
@@ -1643,6 +1683,20 @@ async function main() {
   ok(
     `17 the chat folder's ${runs.length} Codex processes: ${preflights.length} model-free hook pre-flights, ${mains.length} main turns (subagents on, ${mains.filter(guarded).length} with the trusted vault and pause hooks), ${others.length} side answers and compactions`
   )
+
+  // 17b. the lookups kept out of the log above (the `/` menu's and Agent Studio's probes) opened no thread, ran no turn, got no key
+  const lookups = await jsonLines(lookupProcsFile)
+  const lookedUp = [...new Set((await jsonLines(lookupLog)).map((l) => l.method))]
+  const MODEL_FREE = ['initialize', 'mcpServerStatus/list', 'skills/list', 'hooks/list']
+  assert(
+    lookups.length > 0 && lookedUp.includes('skills/list') && lookedUp.every((m) => MODEL_FREE.includes(m)),
+    `${lookups.length} lookup processes asked ${JSON.stringify(lookedUp)}`
+  )
+  assert(
+    lookups.every((p) => !p.env.includes(KEY_ENV)),
+    'a lookup got the key'
+  )
+  ok(`17b the ${lookups.length} lookup processes asked only what is loaded (servers, skills, hooks): no thread, no turn, no API key`)
 
   // 10. the agent switched to Claude in Agent Studio: its chat's next turn starts fresh (expired notice), no --resume
   await openChat(page, cId)
