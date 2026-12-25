@@ -109,7 +109,7 @@ import { mergeSharedDraft } from './state/shareTarget'
 import { useTalkShown, useVoiceStatus } from './useDictation'
 import { VoiceTalkView } from './components/VoiceTalkView'
 import { askableAgents } from './state/agentAsk'
-import { chatToOpen, islandAgents, islandMarks, popupAgentOf, type IslandTarget } from './state/island'
+import { chatToOpen, islandAgents, islandMarks, pendingApproval, popupAgentOf, type IslandTarget } from './state/island'
 import { islandOpenAsk, islandTargetOf, recentRows } from './state/islandView'
 import { useSidebarLayout } from './useSidebarLayout'
 import {
@@ -161,6 +161,9 @@ import { AppLinkContext } from './components/Markdown'
 import { islandLinkTarget, pathToOpen } from './state/appLink'
 import { forkDraftKey, parseForkDraft, staysInPopout } from './state/popout'
 import { IslandNewChat, IslandView, type IslandIcon, type IslandPopup } from './components/IslandView'
+import type { IslandBarMode, IslandSize } from '@zumibot/shared/islandLayout'
+import type { IslandAsk } from './components/DynamicIsland'
+import type { ApprovalDecision } from '@zumibot/shared/types'
 import { connectionBarLabel } from './state/connectionBar'
 import { FolderPickerHost } from './components/FolderPickerHost'
 import { MemberStack } from './components/MemberStack'
@@ -2610,9 +2613,37 @@ export default function App() {
   // One more slot for the Live Voice orb beside the agents.
   const iconCount = iconAgents.length + (iconAgents.length > 0 ? 1 : 0)
   const popupOpen = popupAgent !== null || islandVoice || islandLiveVoiceOpen
+  // The island hid to its dot bar over a maximized app (IslandView decides): the shell then takes clicks only there.
+  const [islandBar, setIslandBar] = useState<IslandBarMode | IslandSize | null>(null)
+  // The Dynamic Island's ask: the waiting card in the first island agent's oldest waiting chat, reloaded when its count moves.
+  const askAgent = islandBridge ? iconAgents.find((a) => islandMarks(chats, a.name, approvals).waiting > 0)?.name ?? null : null
+  const askTarget = askAgent === null ? null : chatToOpen(chats, askAgent, approvals, undefined)
+  const askChatId = askTarget?.kind === 'chat' ? askTarget.chatId : null
+  const askCount = askChatId === null ? 0 : (approvals[askChatId] ?? 0)
+  const [islandAsk, setIslandAsk] = useState<IslandAsk | null>(null)
   useEffect(() => {
-    if (islandBridge && islandLoaded) islandBridge.setShape(iconCount, popupOpen)
-  }, [islandLoaded, iconCount, popupOpen])
+    if (askAgent === null || askChatId === null || askCount === 0) return setIslandAsk(null)
+    let live = true
+    api.chats
+      .items(askChatId)
+      .then((page) => {
+        if (live) setIslandAsk({ agent: askAgent, chatId: askChatId, approval: pendingApproval(page.items) })
+      })
+      .catch(() => {
+        if (live) setIslandAsk({ agent: askAgent, chatId: askChatId, approval: null })
+      })
+    return () => {
+      live = false
+    }
+  }, [askAgent, askChatId, askCount])
+  const answerIslandAsk = useCallback((ask: IslandAsk, decision: ApprovalDecision) => {
+    if (!ask.approval) return
+    setIslandAsk(null) // gone at once; the approvals push brings the next card, if any
+    api.chats.answer(ask.chatId, ask.approval.id, decision).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+  }, [])
+  useEffect(() => {
+    if (islandBridge && islandLoaded) islandBridge.setShape(iconCount, popupOpen, islandBar)
+  }, [islandLoaded, iconCount, popupOpen, islandBar])
   // Shown only once there is something true to draw: the picks, the agents and the chats (for the marks).
   const islandReadySent = useRef(false)
   useEffect(() => {
@@ -3120,6 +3151,10 @@ export default function App() {
                 icons={icons}
                 openName={popupAgent}
                 onIcon={clickIslandIcon}
+                onBarMode={setIslandBar}
+                ask={islandAsk}
+                onAnswer={answerIslandAsk}
+                shapeIcons={iconCount}
                 popup={popup}
                 error={error}
                 onDismissError={() => setError(null)}

@@ -1,5 +1,6 @@
 // The dynamic island: the contract between the desktop shell's strip/popup windows and the pages they load.
 
+import type { IslandBarMode, IslandSize } from './islandLayout'
 import { VOICE_MAX_BYTES } from './voice'
 
 export const ISLAND_PATH = '/island'
@@ -40,6 +41,11 @@ export interface IslandLayout {
   popup: IslandRect | null
   track?: IslandRect
   dock?: IslandDock
+  /**
+   * A maximized or fullscreen window is active under a top-docked island: the page hides the strip to its dot bar until
+   * the pointer comes to it. Absent from shells that predate it, and from shells that cannot tell (then never hidden).
+   */
+  covered?: boolean
 }
 
 /** A live view the main window should open beside the chat. */
@@ -71,6 +77,10 @@ export interface IslandSettings {
   wakeThreshold?: number
   /** Where the island strip docks on screen ('right' edge or 'top' center). */
   dock?: IslandDock
+  /** Only in what the shell reports back: the top-docked strip sits at the centre (no saved `left`). */
+  centred?: boolean
+  /** Only in a `set` patch: put the top-docked strip back at the centre. */
+  centre?: true
   /** Only in what the shell reports back: what the wake word is doing now. */
   wakeStatus?: WakeStatus
   /** Only in the result of `set`: false when the shortcut could not be registered (another app holds it), and the old one stays. */
@@ -111,7 +121,11 @@ export interface IslandBridge {
   ready(): void
   agents(): Promise<string[]>
   onAgents(cb: (a: string[]) => void): () => void
-  setShape(icons: number, open: boolean): void
+  /**
+   * `bar`: the island is hidden to its dot bar (or the bar's peek), so only that takes clicks. A size: the top dock's
+   * Dynamic Island pill (`islandPillRect`) is that big, and only it (and an open popup) takes clicks. Older shells ignore it.
+   */
+  setShape(icons: number, open: boolean, bar?: IslandBarMode | IslandSize | null): void
   onLayout(cb: (l: IslandLayout) => void): () => void
   /**
    * A drag of the strip. With a `track` in the layout the page slides the strip itself, sends no moves and gives the

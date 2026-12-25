@@ -5,9 +5,15 @@ import {
   POPUP_HEIGHT,
   POPUP_WIDTH,
   STRIP_WIDTH,
+  BAR_HEIGHT,
+  PEEK_HEIGHT,
+  PEEK_WIDTH,
+  SNAP_PX,
   clampTop,
+  islandBarRect,
   islandBounds,
   slideLayout,
+  stripCentred,
   stripHeight
 } from '@zumibot/shared/islandLayout'
 
@@ -110,5 +116,74 @@ describe('slideLayout', () => {
     const up = slideLayout(start, -5000)
     expect(up.strip.y).toBe(0)
     expect(up.popup!.y).toBe(0)
+  })
+})
+
+describe('top dock: centre snap and the hidden bar', () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1032 }
+  const top = (left: number | null) => islandBounds({ area, top: null, left, icons: 4, open: false, dock: 'top' })
+
+  it('a null left centres the strip, and stripCentred says so', () => {
+    const p = top(null)
+    expect(p.layout.strip.x).toBe(Math.round((1920 - p.layout.strip.width) / 2))
+    expect(stripCentred(p.layout)).toBe(true)
+  })
+
+  it('a strip dragged within SNAP_PX of the centre lands on it; one further out does not', () => {
+    const base = top(null).layout
+    const centre = base.strip.x
+    expect(slideLayout(base, centre + SNAP_PX).strip.x).toBe(centre)
+    expect(slideLayout(base, centre - SNAP_PX).strip.x).toBe(centre)
+    expect(slideLayout(base, centre + SNAP_PX + 6).strip.x).toBe(centre + SNAP_PX + 6)
+    expect(stripCentred(slideLayout(base, centre + SNAP_PX + 6))).toBe(false)
+  })
+
+  it('a saved left near the centre is placed centred too', () => {
+    const p = top(null)
+    expect(top(p.left! + 10).layout.strip.x).toBe(p.layout.strip.x)
+  })
+
+  it('the bar is centred on the strip at the top of the track, a dot per agent; a peek is wider and taller', () => {
+    const l = top(1465).layout
+    const bar = islandBarRect(l, 4, 'bar')
+    expect(bar.y).toBe(0)
+    expect(bar.height).toBe(BAR_HEIGHT)
+    expect(bar.x + bar.width / 2).toBeCloseTo(l.strip.x + l.strip.width / 2, 0)
+    const peek = islandBarRect(l, 4, 'peek')
+    expect(peek).toMatchObject({ width: PEEK_WIDTH, height: PEEK_HEIGHT })
+    expect(peek.width).toBeGreaterThan(bar.width)
+  })
+
+  it('a peek at the edge of the screen is pulled inside the track', () => {
+    const l = top(1_000_000).layout
+    const peek = islandBarRect(l, 4, 'peek')
+    expect(peek.x + peek.width).toBeLessThanOrEqual(1920)
+  })
+})
+
+describe('dynamic island pill', () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1032 }
+  it('floats FLOAT_GAP below the edge, centred on the strip, whatever its size', async () => {
+    const { islandPillRect, pillSize, FLOAT_GAP } = await import('@zumibot/shared/islandLayout')
+    const l = islandBounds({ area, top: null, left: null, icons: 5, open: false, dock: 'top' }).layout
+    for (const k of ['rest', 'working', 'listening', 'ask', 'all'] as const) {
+      const r = islandPillRect(l, pillSize(k, 5))
+      expect(r.y).toBe(FLOAT_GAP)
+      expect(Math.abs(r.x + r.width / 2 - 960)).toBeLessThanOrEqual(1)
+    }
+  })
+  it('rest is the smallest and grows with agents; all fits the icons', async () => {
+    const { pillSize, PILL_ICON } = await import('@zumibot/shared/islandLayout')
+    expect(pillSize('rest', 4).width).toBeLessThan(pillSize('working', 4).width)
+    expect(pillSize('rest', 8).width).toBeGreaterThan(pillSize('rest', 4).width)
+    expect(pillSize('all', 5).width).toBeGreaterThanOrEqual(5 * PILL_ICON)
+  })
+  it('cleanIslandSize rounds and caps page input and refuses junk', async () => {
+    const { cleanIslandSize, PILL_MAX } = await import('@zumibot/shared/islandLayout')
+    expect(cleanIslandSize({ width: 100.4, height: 30 })).toEqual({ width: 100, height: 30 })
+    expect(cleanIslandSize({ width: 9999, height: 9999 })).toEqual(PILL_MAX)
+    expect(cleanIslandSize({ width: 'x', height: 1 })).toBeNull()
+    expect(cleanIslandSize(null)).toBeNull()
+    expect(cleanIslandSize({ width: 0, height: 10 })).toBeNull()
   })
 })
