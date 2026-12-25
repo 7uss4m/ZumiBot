@@ -26,6 +26,24 @@ describe('createAgyJudge', () => {
     expect(check).toHaveBeenCalledTimes(2)
   })
 
+  it('checks the same call again when the chat folder changes', async () => {
+    const check = vi.fn(async () => ({ verdict: 'allow' as const, reason: 'runs the tests' }))
+    const j = createAgyJudge({ home: '/home/u', check })
+    const at = (f: string) => ({ toolName: 'Bash', input: { command: 'npm test', cwd: folder }, folder: f })
+    await j.judge('c', at(folder), sig())
+    await j.judge('c', at('/home/u/other'), sig())
+    expect(check).toHaveBeenCalledTimes(2)
+  })
+
+  it('a cache hit gives the reason shown the first time', async () => {
+    for (const verdict of ['allow', 'ask'] as const) {
+      const j = createAgyJudge({ home: '/home/u', check: async () => ({ verdict, reason: '' }) })
+      const first = await j.judge('c', bash('npm test'), sig())
+      expect(first.reason).toBe(verdict === 'allow' ? 'judged safe' : 'judged risky')
+      expect(await j.judge('c', bash('npm test'), sig())).toEqual(first)
+    }
+  })
+
   it('a failed check asks, with a fixed reason, and is not cached', async () => {
     const check = vi.fn(async () => null)
     const j = createAgyJudge({ home: '/home/u', check })

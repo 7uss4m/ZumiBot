@@ -43,7 +43,7 @@ export function createAgyJudge(d: {
       const call: AutoCheckCall = { toolName: req.toolName, input: req.input, cwd, folder: req.folder }
       // The check refuses a cut call too; asking here says why.
       if (!autoCheckFits(call)) return { verdict: 'ask', by: 'check', reason: TOO_LONG_REASON }
-      const key = JSON.stringify([call.toolName, call.input, call.cwd])
+      const key = JSON.stringify([call.toolName, call.input, call.cwd, call.folder])
       const hit = cache.get(chatId)?.get(key)
       if (hit) return { ...hit, by: 'check' }
       let v: AutoCheckVerdict | null
@@ -53,8 +53,9 @@ export function createAgyJudge(d: {
         v = null
       }
       if (!v || signal.aborted) return failed
-      remember(chatId, key, v)
-      return { verdict: v.verdict, by: 'check', reason: v.reason || (v.verdict === 'allow' ? 'judged safe' : 'judged risky') }
+      const shown = { verdict: v.verdict, reason: v.reason || (v.verdict === 'allow' ? 'judged safe' : 'judged risky') }
+      remember(chatId, key, shown)
+      return { ...shown, by: 'check' }
     }
   }
 }
