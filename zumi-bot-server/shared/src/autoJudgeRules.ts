@@ -7,6 +7,7 @@ import {
   operands,
   optionValues,
   scan,
+  substitutions,
   unreadable,
   unwrap,
   type Cwds,
@@ -192,12 +193,12 @@ function readOnly(head: string, args: string[]): boolean {
   if (head === 'hostname') return operands(args).length === 0
   if (head === 'date') return operands(args, ['-d', '-r', '-f', '--date', '--reference', '--file']).every((x) => x.startsWith('+'))
   // These print the environment, which can hold API keys.
-  if (head === 'jq') return !args.some((x) => /\$ENV|\benv\b/.test(x))
+  if (head === 'jq') return !args.some((x) => /\$ENV|\$__loc__|\b(env|import|include|input_filename)\b/.test(x))
   if (head === 'ps') return !args.some((x) => /^[auxwfgljse]*e[auxwfgljse]*$/.test(x))
   return true
 }
 
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish'])
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'mksh', 'tcsh', 'csh', 'busybox'])
 const PKG = new Set(['dnf', 'yum', 'apt', 'apt-get', 'pacman', 'zypper', 'flatpak', 'snap', 'brew'])
 const PKG_CHANGE = new Set(['install', 'remove', 'erase', 'upgrade', 'autoremove', 'purge', 'reinstall', 'downgrade', '-S', '-R', '-Syu'])
 
@@ -289,7 +290,13 @@ function gitSub(sub: string | undefined, rest: string[]): Part {
       if (rest.length === 0 || (rest.length === 1 && (rest[0] === '-v' || rest[0] === '--verbose'))) return 'safe'
       return rest.length === 2 && (rest[0] === 'show' || rest[0] === 'get-url') && !rest[1]!.startsWith('-') ? 'safe' : 'unknown'
     case 'config':
-      return has('--get', '--list', '-l', '--get-all') ? 'safe' : 'unknown'
+      // Listing prints every value, tokens among them.
+      return has('--get', '--get-all') && !has('--list', '-l', '--get-regexp', '--add', '--unset', '--unset-all', '--replace-all')
+        ? 'safe'
+        : 'unknown'
+    case 'reflog':
+      if (rest[0] === 'expire' || rest[0] === 'delete' || rest[0] === 'drop') return { ask: `git reflog ${rest[0]}` }
+      return rest.length === 0 || rest[0] === 'show' ? 'safe' : 'unknown'
     case 'status':
     case 'log':
     case 'diff':
@@ -299,8 +306,7 @@ function gitSub(sub: string | undefined, rest: string[]): Part {
     case 'blame':
     case 'describe':
     case 'shortlog':
-    case 'reflog':
-      return sub === 'reflog' && (rest[0] === 'expire' || rest[0] === 'delete') ? { ask: 'git reflog expire' } : 'safe'
+      return 'safe'
     default:
       return 'unknown'
   }
@@ -480,11 +486,15 @@ function outside(t: string, cwds: Cwds, where: JudgeWhere): string | null {
   return null
 }
 
-// Files a later git, yarn, pnpm, direnv or husky run takes commands from.
+// Files a later git, yarn, pnpm, direnv, husky or editor run takes commands from.
 const CONFIG_NAMES = ['.gitattributes', '.gitmodules', '.yarnrc', '.yarnrc.yml', '.npmrc', '.envrc', '.pnpmfile.cjs']
+const CONFIG_DIRS = ['.git', '.husky', '.vscode', '.idea', '.devcontainer']
 const toolConfig = (p: string) => {
   const segs = p.split('/')
-  return segs.includes('.git') || segs.includes('.husky') || CONFIG_NAMES.includes(segs[segs.length - 1]!)
+  const name = segs[segs.length - 1]!
+  if (segs.some((x) => CONFIG_DIRS.includes(x)) || CONFIG_NAMES.includes(name)) return true
+  // A bare git folder can have any name: its own files and hooks give it away.
+  return ['HEAD', 'config', 'packed-refs'].includes(name) || segs.slice(0, -1).some((x) => x === 'hooks' || x === 'refs')
 }
 const CONFIG_REASON = 'changes tool config that can run commands'
 
@@ -508,8 +518,11 @@ function hiddenGlob(w: Word, cwds: Cwds, where: JudgeWhere): boolean {
   return cwds.dirs.some((dir) => inside(where.home, absPath(before, dir, where.home)))
 }
 
-// The home folder, what is in it, and the folders above it: a read there can reach personal files.
-const nearHome = (p: string, where: JudgeWhere) => inside(where.home, p) || inside(p, where.home)
+// Homes and the folders above them, and /proc, whose links lead anywhere: a read there can reach personal files.
+const nearHome = (p: string, where: JudgeWhere) =>
+  inside(p, where.home) || [where.home, '/home', '/root', '/proc'].some((d) => inside(d, p))
+// `~user`, `~+` and `~-` name folders only the shell knows.
+const otherTilde = (p: string) => /^~[^/]/.test(p)
 const beyond = (p: string, where: JudgeWhere) => !inside(where.folder, p) && !freeWrite(p) && nearHome(p, where)
 
 /** The path an argument may name: the word itself, or what is attached to an option (`--file=/x`, `-f/x`). */
@@ -526,6 +539,8 @@ function readsBeyond(part: string, args: Word[], cwds: Cwds, where: JudgeWhere):
     if (w.raw !== w.text && !/^('[^']*'|"[^"]*")$/.test(w.raw) && /^~|\//.test(w.text)) return true
     const path = pathIn(w)
     if (path === null) return false
+    // Before `..` is resolved: behind a /proc link it goes elsewhere.
+    if (otherTilde(path) || /^\/+proc\//.test(path)) return true
     if (w.expands && path.replace(/\$\{?HOME\}?/g, '').includes('$')) return true
     // `/h*/u` starts above home whatever the glob matches.
     const fixed = path.split(/\/[^/]*[*?[{]/)[0] || '/'
@@ -547,10 +562,39 @@ function resolvesSensitive(args: Word[], cwds: Cwds, where: JudgeWhere): boolean
   })
 }
 
+/** A command inside another one: only its `ask` counts, the outer command goes to the check at best. */
+function nestedAsk(command: string, cwd: string, where: JudgeWhere): Part {
+  const r = bashVerdict({ command, cwd }, where)
+  return r.verdict === 'ask' && r.reason !== UNREADABLE ? { ask: r.reason } : 'unknown'
+}
+
 function judgePart(part: string, cwds: Cwds, where: JudgeWhere): Part {
-  const { words } = scan(part)
-  const { head, args } = unwrap(words)
+  return judgeWords(scan(part).words, part, cwds, where)
+}
+
+function judgeWords(words: Word[], part: string, cwds: Cwds, where: JudgeWhere): Part {
+  const { head, args, opaque, script, writes } = unwrap(words)
+  for (const file of writes) {
+    const why = writeAsk(file, cwds, where)
+    if (why) return { ask: why }
+  }
+  if (script !== undefined) return nestedAsk(script, cwds.dirs[0]!, where)
   if (!head) return 'unknown'
+  const r = judgeCommand(head, args, words, part, cwds, where)
+  return opaque && r === 'safe' ? 'unknown' : r
+}
+
+/** The commands `find` runs for what it matches. */
+function findRuns(args: Word[]): Word[][] {
+  return args.flatMap((a, i) => {
+    if (!/^-(exec|execdir|ok|okdir)$/.test(a.text)) return []
+    const rest = args.slice(i + 1)
+    const end = rest.findIndex((x) => x.text === ';' || x.text === '+')
+    return [end < 0 ? rest : rest.slice(0, end)]
+  })
+}
+
+function judgeCommand(head: string, args: Word[], words: Word[], part: string, cwds: Cwds, where: JudgeWhere): Part {
   const w = [head, ...args.map((a) => a.text)]
   const rest = w.slice(1)
   for (const t of argWrites(head, rest)) {
@@ -592,6 +636,10 @@ function judgePart(part: string, cwds: Cwds, where: JudgeWhere): Part {
   }
   if (head === 'find') {
     if (w.includes('-delete')) return { ask: 'find -delete' }
+    for (const run of findRuns(args)) {
+      const r = judgeWords(run, part, cwds, where)
+      if (typeof r === 'object') return r
+    }
     return w.some((x) => /^-(exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/.test(x)) ? 'unknown' : 'safe'
   }
   if (head === 'sed') return sedPrints(rest) ? 'safe' : 'unknown'
@@ -603,10 +651,12 @@ function judgePart(part: string, cwds: Cwds, where: JudgeWhere): Part {
   return readOnly(head, rest) ? 'safe' : 'unknown'
 }
 
+const UNREADABLE = 'a command it could not read'
+
 function bashVerdict(input: unknown, where: JudgeWhere): RuleVerdict {
   const o = input as { command?: unknown; cwd?: unknown } | null
   const command = typeof o?.command === 'string' ? o.command : ''
-  if (command.trim() === '') return ask('a command it could not read')
+  if (command.trim() === '') return ask(UNREADABLE)
   const cwd = typeof o?.cwd === 'string' && o.cwd.trim() !== '' ? absPath(o.cwd.trim(), where.folder, where.home) : where.folder
   // Without joined lines, empty quotes and backslashes, so `r''m` and `\rm` read as they run.
   const bare = command
@@ -615,7 +665,7 @@ function bashVerdict(input: unknown, where: JudgeWhere): RuleVerdict {
     .replace(/\\(?=[A-Za-z.])/g, '')
   const read = scan(command)
   // Also word by word, so quotes inside a name (`.s"s"h`) do not hide it.
-  if ([command, bare, ...[...read.words, ...read.writes].map((w) => w.text)].some((t) => isSensitiveText(t, where.home)))
+  if ([command, bare, ...[...read.words, ...read.writes, ...read.reads].map((w) => w.text)].some((t) => isSensitiveText(t, where.home)))
     return ask('touches a sensitive file (keys, vault or .env)')
   if (/\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?((\S*\/)?env\s+)?(\S*\/)?(sh|bash|zsh|dash|python3?)\b/.test(bare))
     return ask('runs a downloaded script (curl | sh)')
@@ -634,14 +684,25 @@ function bashVerdict(input: unknown, where: JudgeWhere): RuleVerdict {
     const why = writeAsk(target, cwds, where)
     if (why) return ask(why)
   }
+  // Read targets come from the whole command too, and are judged like a read-only command's arguments.
+  if (read.reads.length > 0) {
+    if (resolvesSensitive(read.reads, cwds, where)) return ask('touches a sensitive file (keys, vault or .env)')
+    if (read.reads.some((r) => readsBeyond(r.raw, [r], cwds, where))) unknown = true
+  }
+  for (const inner of substitutions(command)) {
+    const r = nestedAsk(inner, cwd, where)
+    if (typeof r === 'object') return ask(r.ask)
+  }
   // A destructive word anywhere, including inside `$(…)` or quotes, asks: cheaper to ask once than to parse every shell form.
   // After the parts, so a part's fuller reason (`docker rm`, not `rm`) is the one shown.
   const danger = bare
     .split(/[\s;&|()`$<>'"{}]+/)
+    // And the words without their quotes, so `"r"m` reads as it runs.
+    .concat(read.words.map((w) => w.text))
     .map((t) => t.replace(/^.*\//, ''))
     .find(isDangerWord)
   if (danger) return ask(`runs ${danger}`)
-  if (parts.length === 0) return ask('a command it could not read')
+  if (parts.length === 0 && read.reads.length === 0) return ask(UNREADABLE)
   // A hidden command, or a variable set for one (`GIT_EXTERNAL_DIFF=…`), keeps it from counting as read-only.
   if (unknown || /\$\(|`|<\(|>\(/.test(command) || /(^|[;&|({\n]|\b(then|do|else)\s|\benv(\s+-\S+)*\s)\s*[A-Za-z_]\w*\+?=/.test(command))
     return CHECK
@@ -674,6 +735,7 @@ export function ruleVerdict(call: JudgeCall, where: JudgeWhere): RuleVerdict {
       if (!paths || paths.length === 0) return CHECK
       const abs = paths.map((p) => absPath(p, where.folder, where.home))
       if (abs.some((p) => isSensitiveText(p, where.home))) return ask('reads a sensitive file')
+      if (paths.some(otherTilde)) return CHECK
       return abs.some((p) => beyond(p, where)) ? CHECK : allow('read inside the folder or away from home')
     }
     case 'AcpFetch':

@@ -32,25 +32,55 @@ export interface Word {
   expands: boolean
 }
 
-/** End of the `(…)` whose `(` is at `i`. */
+/** End of the `(…)` whose `(` is at `i`; a parenthesis in quotes does not count. */
 function groupEnd(s: string, i: number): number {
   for (let depth = 0; i < s.length; i++) {
-    if (s[i] === '(') depth++
-    else if (s[i] === ')' && --depth === 0) return i + 1
+    const c = s[i]
+    if (c === '\\') i++
+    else if (c === "'" || c === '"') {
+      const j = s.indexOf(c, i + 1)
+      if (j >= 0) i = j
+    } else if (c === '(') depth++
+    else if (c === ')' && --depth === 0) return i + 1
   }
   return s.length
 }
 
+/** The commands inside `$(…)`, backticks and `<(…)`/`>(…)`, outermost only. Single quotes keep them from running. */
+export function substitutions(s: string): string[] {
+  const out: string[] = []
+  let quoted = false
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!
+    if (c === '\\') i++
+    else if (c === '"') quoted = !quoted
+    else if (c === "'" && !quoted) {
+      const j = s.indexOf("'", i + 1)
+      if (j >= 0) i = j
+    } else if (c === '`') {
+      const j = s.indexOf('`', i + 1)
+      out.push(s.slice(i + 1, j < 0 ? s.length : j))
+      i = j < 0 ? s.length : j
+    } else if (s[i + 1] === '(' && (c === '$' || (!quoted && (c === '<' || c === '>')))) {
+      const end = groupEnd(s, i + 1)
+      out.push(s.slice(i + 2, s[end - 1] === ')' ? end - 1 : end))
+      i = end - 1
+    }
+  }
+  return out.filter((x) => x.trim() !== '')
+}
+
 /**
- * The words of a command and the files its redirections write, quote-aware. Heredoc bodies and comments are skipped. What
+ * The words of a command and the files its redirections write and read, quote-aware. Heredoc bodies and comments are skipped. What
  * sits inside `$(…)` or backticks stays part of its word: such a command is never allowed anyway.
  */
-export function scan(s: string): { words: Word[]; writes: Word[] } {
+export function scan(s: string): { words: Word[]; writes: Word[]; reads: Word[] } {
   const words: Word[] = []
   const writes: Word[] = []
+  const reads: Word[] = []
   const heredocs: string[] = []
   let cur: Word | null = null
-  let next: 'word' | 'write' | 'read' | 'heredoc' = 'word'
+  let next: 'word' | 'write' | 'read' | 'text' | 'heredoc' = 'word'
   let start = 0
   const word = (): Word => {
     if (!cur) start = i
@@ -61,6 +91,7 @@ export function scan(s: string): { words: Word[]; writes: Word[] } {
     cur.raw = s.slice(start, i)
     if (next === 'write') writes.push(cur)
     else if (next === 'heredoc') heredocs.push(cur.text)
+    else if (next === 'read') reads.push(cur)
     else if (next === 'word') words.push(cur)
     cur = null
     next = 'word'
@@ -109,7 +140,7 @@ export function scan(s: string): { words: Word[]; writes: Word[] } {
           continue
         }
       }
-      next = op === '<<' || op === '<<-' ? 'heredoc' : op === '<<<' || op === '<' || op === '<&' ? 'read' : 'write'
+      next = op === '<<' || op === '<<-' ? 'heredoc' : op === '<<<' ? 'text' : op === '<' || op === '<&' ? 'read' : 'write'
     } else if (c === '\n') {
       flush()
       next = 'word'
@@ -135,7 +166,7 @@ export function scan(s: string): { words: Word[]; writes: Word[] } {
     }
   }
   flush()
-  return { words, writes }
+  return { words, writes, reads }
 }
 
 /** The arguments that are not options; `valued` names the options whose value is the next argument. */
@@ -173,36 +204,87 @@ export interface Cwds {
   lost: boolean
 }
 
-// Wrappers that run the command after them, each with its options that take the next word.
-const WRAPPERS: Record<string, string[]> = {
-  timeout: ['-s', '--signal', '-k', '--kill-after'],
-  nice: ['-n', '--adjustment'],
-  ionice: ['-c', '-n', '-p', '--class', '--classdata', '--pid'],
-  stdbuf: ['-i', '-o', '-e'],
-  env: ['-u', '--unset'],
-  nohup: [],
-  time: [],
-  command: [],
-  builtin: []
+interface Wrapper {
+  /** Options that take the next word. */
+  valued?: string[]
+  /** Words of its own before the command. */
+  operands?: number
+  /** It does something of its own, so the command is never just read-only. */
+  opaque?: boolean
+}
+// Commands that run the command after them.
+const WRAPPERS: Record<string, Wrapper> = {
+  timeout: { valued: ['-s', '--signal', '-k', '--kill-after'], operands: 1 },
+  nice: { valued: ['-n', '--adjustment'] },
+  ionice: { valued: ['-c', '-n', '-p', '--class', '--classdata', '--pid'] },
+  stdbuf: { valued: ['-i', '-o', '-e'] },
+  env: { valued: ['-u', '--unset'] },
+  nohup: {},
+  time: {},
+  command: {},
+  builtin: {},
+  busybox: { opaque: true },
+  setsid: { opaque: true },
+  unbuffer: { opaque: true },
+  watch: { valued: ['-n', '--interval', '-q', '--equexit'], opaque: true },
+  flock: { valued: ['-w', '--timeout', '-E', '--conflict-exit-code'], operands: 1, opaque: true },
+  strace: { valued: ['-e', '-p', '-s', '-u', '-E', '-S', '-P', '-a', '-b', '-I', '-X'], opaque: true },
+  chrt: { valued: ['-T', '-P', '-D'], operands: 1, opaque: true },
+  taskset: { operands: 1, opaque: true }
+}
+
+export interface Unwrapped {
+  head: string
+  args: Word[]
+  opaque: boolean
+  /** A command handed over as one string (`env -S`, `flock -c`, `watch`). */
+  script?: string
+  /** Files the wrapper itself writes. */
+  writes: Word[]
 }
 
 /** The command a part really runs: wrappers dropped, then its name without a path. */
-export function unwrap(words: Word[]): { head: string; args: Word[] } {
+export function unwrap(words: Word[]): Unwrapped {
   let w = words
-  // A wrapper changes nothing about what runs: judge the command it wraps.
-  while (w.length > 1 && Object.hasOwn(WRAPPERS, w[0]!.text)) {
-    const name = w[0]!.text
+  let opaque = false
+  const writes: Word[] = []
+  const handed = (script: string): Unwrapped => ({ head: '', args: [], opaque: true, script, writes })
+  // Most wrappers change nothing about what runs: judge the command they wrap.
+  while (w.length > 1) {
+    const name = w[0]!.text.replace(/^.*\//, '')
+    if (!Object.hasOwn(WRAPPERS, name)) break
+    const spec = WRAPPERS[name]!
+    let own = spec.operands ?? 0
+    let exec = false
+    opaque ||= spec.opaque === true
     w = w.slice(1)
     while (w.length > 0) {
       const t = w[0]!.text
+      const next = w[1]?.text ?? ''
       // `env -C <dir>` also moves the command, which is not followed here.
-      if (name === 'env' && /^(-C|--chdir)/.test(t)) return { head: '', args: [] }
-      if (WRAPPERS[name]!.includes(t)) w = w.slice(2)
-      else if (t.startsWith('-') || /^\d+(\.\d+)?[smhd]?$/.test(t) || /^[A-Za-z_]\w*=/.test(t)) w = w.slice(1)
-      else break
+      if (name === 'env' && /^(-C|--chdir)/.test(t)) return { head: '', args: [], opaque, writes }
+      const split = name === 'env' ? /^(?:-S|--split-string=?)(.*)$/s.exec(t) : null
+      if (split) return handed([split[1] || next, ...w.slice(split[1] ? 1 : 2).map((x) => x.text)].join(' '))
+      if (name === 'flock' && (t === '-c' || t === '--command')) return handed(next)
+      const out = name === 'strace' ? /^(?:-o|--output=?)(.*)$/.exec(t) : null
+      if (out) {
+        const file = out[1] ? { ...w[0]!, text: out[1] } : w[1]
+        if (file) writes.push(file)
+        w = w.slice(out[1] ? 1 : 2)
+        continue
+      }
+      if (name === 'watch' && (t === '-x' || t === '--exec')) exec = true
+      if (spec.valued?.includes(t)) w = w.slice(2)
+      else if (t.startsWith('-') || /^[A-Za-z_]\w*=/.test(t)) w = w.slice(1)
+      else if (own > 0) {
+        own--
+        w = w.slice(1)
+      } else break
     }
+    // watch hands its words to a shell as one line.
+    if (name === 'watch' && !exec) return handed(w.map((x) => x.text).join(' '))
   }
-  return { head: (w[0]?.text ?? '').replace(/^.*\//, ''), args: w.slice(1) }
+  return { head: (w[0]?.text ?? '').replace(/^.*\//, ''), args: w.slice(1), opaque, writes }
 }
 
 /** Whether only the shell knows which path this word becomes. */

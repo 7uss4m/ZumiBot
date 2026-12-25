@@ -50,7 +50,12 @@ describe('ruleVerdict: commands', () => {
     'date +%F',
     'ps aux',
     'journalctl --user -u x -o cat -n 20',
-    'cat /home/u/repo/a.ts'
+    'cat /home/u/repo/a.ts',
+    'git reflog',
+    'git reflog show',
+    'git config --get user.name',
+    'cat < a.txt',
+    'grep x <<< "~u"'
   ])('allows %s', (cmd) => expect(v(cmd)).toBe('allow'))
 
   it.each([
@@ -181,7 +186,44 @@ describe('ruleVerdict: commands', () => {
     ['cat ~/x/key4.db', 'sensitive'],
     ['cat ~/x/cookies.sqlite', 'sensitive'],
     ['cat ~/.config/zumibot/x', 'sensitive'],
-    ['cat ~/.local/share/zumibot/chats.json', 'sensitive']
+    ['cat ~/.local/share/zumibot/chats.json', 'sensitive'],
+    ['cat < ~/.ssh/id_rsa', 'sensitive'],
+    ['cat /proc/1/environ', 'sensitive'],
+    ['echo $("r"m -rf ~)', 'rm'],
+    ['ls `"r"m x`', 'rm'],
+    ['cat <(git push)', 'git push'],
+    ['echo $(git push --force)', 'git push'],
+    ['cat x > >(git push)', 'git push'],
+    ['echo "$(echo $(git push))"', 'git push'],
+    ['find . -exec git push \\;', 'git push'],
+    ['find . -execdir git push {} +', 'git push'],
+    ["env -S 'git push --force'", 'git push'],
+    ["env --split-string='git push'", 'git push'],
+    ['setsid git push', 'git push'],
+    ['watch git push', 'git push'],
+    ['watch -n 5 -d "git push"', 'git push'],
+    ['flock /tmp/l git push', 'git push'],
+    ["flock /tmp/l -c 'git push'", 'git push'],
+    ['taskset 0x1 git push', 'git push'],
+    ['chrt -r 10 git push', 'git push'],
+    ['strace -e trace=file -o t.log git push', 'git push'],
+    ['unbuffer git push', 'git push'],
+    ['strace -o /etc/x ls', '/etc/x'],
+    ["ksh -c 'git push'", 'ksh -c'],
+    ['tcsh -c ls', 'tcsh -c'],
+    ["busybox sh -c 'git push'", 'sh -c'],
+    ['busybox rm x', 'rm'],
+    ['echo x > .vscode/tasks.json', 'tool config'],
+    ['echo x > .idea/workspace.xml', 'tool config'],
+    ['cp a .devcontainer/devcontainer.json', 'tool config'],
+    ['printf x > sub/HEAD', 'tool config'],
+    ['echo x > sub/config', 'tool config'],
+    ['echo x > sub/packed-refs', 'tool config'],
+    ['cp a sub/hooks/pre-commit', 'tool config'],
+    ['echo x > sub/refs/heads/a', 'tool config'],
+    ['git reflog drop', 'git reflog drop'],
+    ['git reflog expire --all', 'git reflog expire'],
+    ['git reflog delete HEAD@{1}', 'git reflog delete']
   ])('asks for %s', (cmd, word) => {
     const r = bash(cmd)
     expect(r.verdict).toBe('ask')
@@ -261,7 +303,35 @@ describe('ruleVerdict: commands', () => {
     'printf -v PATH /tmp',
     'docker compose config',
     'bash --version',
-    'ip -batch f link'
+    'ip -batch f link',
+    'cat < ~/.bash_history',
+    'grep token < ~/.claude.json',
+    '<~/.bash_history cat',
+    'cat < $F',
+    'cat ~u/.bash_history',
+    'cat ~+/../.bash_history',
+    'cat ~-/x',
+    'cat /proc/self/root/home/u/.bash_history',
+    'cat /proc/self/cwd/../.bash_history',
+    'ls /proc/self/root/home/u',
+    'cat /proc/self/cwd/../../../x',
+    'cat /home/other/.bash_history',
+    'cat /root/.bash_history',
+    'find . -exec ls {} \\;',
+    'watch ls',
+    'setsid ls',
+    'git reflog exists x',
+    'git config --list',
+    'git config -l',
+    'git config --get-regexp url',
+    'jq -n \'import "a" as $a; $a\'',
+    'jq -n \'include "a"; .\'',
+    'jq input_filename a.json',
+    "jq -n '$__loc__'",
+    'jq -L . -n 1',
+    'jq --library-path . -n 1',
+    'echo $(< a.txt)',
+    'echo $((1<<2))'
   ])('leaves %s to the check', (cmd) => expect(v(cmd)).toBe('check'))
 
   it('judges a relative redirect against the call cwd', () => {
@@ -280,6 +350,7 @@ describe('ruleVerdict: other tools', () => {
     expect(t('AcpEdit', { paths: ['/home/u/repo/.git/config'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/.git/hooks/pre-commit'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/.husky/pre-push'] })).toBe('ask')
+    expect(t('AcpEdit', { paths: ['/home/u/repo/.vscode/tasks.json'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/.env'] })).toBe('ask')
   })
   it('reads: inside allowed, sensitive asked, outside checked', () => {
@@ -290,6 +361,8 @@ describe('ruleVerdict: other tools', () => {
     expect(t('AcpRead', { paths: ['/home/u'] })).toBe('check')
     expect(t('AcpRead', { paths: ['/home'] })).toBe('check')
     expect(t('AcpRead', { paths: ['/proc/self/environ'] })).toBe('ask')
+    expect(t('AcpRead', { paths: ['~u/.bash_history'] })).toBe('check')
+    expect(t('AcpRead', { paths: ['/proc/self/root/home/u/.bash_history'] })).toBe('check')
     expect(t('AcpRead', { title: 'Read' })).toBe('check')
   })
   it('fetch is checked, an unknown call asked', () => {
