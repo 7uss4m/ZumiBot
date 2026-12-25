@@ -58,7 +58,8 @@ describe('ruleVerdict: commands', () => {
     'grep x <<< "~u"',
     'echo x > src/refs/a.ts',
     'echo x > sub/config',
-    'echo x > src/core/hooks/x.ts'
+    'echo x > src/core/hooks/x.ts',
+    'git config --get-all user.email'
   ])('allows %s', (cmd) => expect(v(cmd)).toBe('allow'))
 
   it.each([
@@ -224,7 +225,42 @@ describe('ruleVerdict: commands', () => {
     ['echo x > sub/packed-refs', 'tool config'],
     ['git reflog drop', 'git reflog drop'],
     ['git reflog expire --all', 'git reflog expire'],
-    ['git reflog delete HEAD@{1}', 'git reflog delete']
+    ['git reflog delete HEAD@{1}', 'git reflog delete'],
+    ['echo \'{"hooks":{}}\' > .claude/settings.json', 'tool config'],
+    ['echo x > .gemini/settings.json', 'tool config'],
+    ['echo x > .agents/a.md', 'tool config'],
+    ['echo x > .antigravity/s.json', 'tool config'],
+    ['cp a .mcp.json', 'tool config'],
+    ["cat <<EOF\nit's\n$(git push)\nit's\nEOF", 'git push'],
+    ["ls # it's\necho $(git push) # it's", 'git push'],
+    ["echo $'it\\'s' $(git push) \"'\"", 'git push'],
+    ["echo $'it\\'s'; git push; echo \"'\"", 'git push'],
+    ['echo `echo \\`git push\\``', 'git push'],
+    ['env -C /tmp git push', 'git push'],
+    ["env -vS 'git push'", 'git push'],
+    ['env --chdir=/etc tee hosts', 'cannot follow'],
+    ['cd /etc; echo $(echo x > hosts)', '/etc/hosts'],
+    ["cd /etc && watch -n1 'echo x > hosts'", '/etc/hosts'],
+    ['cd /etc && find . -exec tee hosts \\;', '/etc/hosts'],
+    ["cd /etc && env -S 'tee hosts'", '/etc/hosts'],
+    ["parallel ::: 'git push'", 'git push'],
+    ['parallel git ::: push', 'git push'],
+    ['echo x | parallel', 'parallel'],
+    ["script -qc 'git push' /dev/null", 'git push'],
+    ["script --command='git push'", 'git push'],
+    ['script log.txt', 'script'],
+    ['script -qc ls /etc/x', '/etc/x'],
+    ['systemd-run --user git push', 'git push'],
+    ['flatpak-spawn --host git push', 'git push'],
+    ['toolbox run git push', 'git push'],
+    ['nsenter -t 1 -m git push', 'git push'],
+    ['unshare -r git push', 'git push'],
+    ['bwrap --ro-bind / / git push', 'git push'],
+    ['firejail --quiet git push', 'git push'],
+    ['distrobox enter box -- git push', 'git push'],
+    ['nsenter -t 1 -a', 'nsenter'],
+    ['toolbox enter', 'toolbox'],
+    ["systemd-run --user sh -c 'git push'", 'sh -c']
   ])('asks for %s', (cmd, word) => {
     const r = bash(cmd)
     expect(r.verdict).toBe('ask')
@@ -332,7 +368,19 @@ describe('ruleVerdict: commands', () => {
     'jq -L . -n 1',
     'jq --library-path . -n 1',
     'echo $(< a.txt)',
-    'echo $((1<<2))'
+    'echo $((1<<2))',
+    'cat /var/home/u/.bash_history',
+    'ls /var/home',
+    'grep -r x /var',
+    'git config --get remote.origin.url',
+    'git config --get-all http.extraheader',
+    'git config --get credential.helper',
+    'git config --get url.x.insteadOf',
+    'git config --get github.token',
+    'systemd-run --user ls',
+    'flatpak-spawn --host ls',
+    'parallel echo ::: a b',
+    'toolbox list'
   ])('leaves %s to the check', (cmd) => expect(v(cmd)).toBe('check'))
 
   it('judges a relative redirect against the call cwd', () => {
@@ -351,6 +399,14 @@ describe('ruleVerdict: other tools', () => {
     expect(t('AcpEdit', { paths: ['/home/u/repo/.git/config'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/.git/hooks/pre-commit'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/.husky/pre-push'] })).toBe('ask')
+    expect(t('AcpEdit', { paths: ['/home/u/repo/.claude/settings.json'] })).toBe('ask')
+    expect(t('AcpEdit', { paths: ['/home/u/repo/.mcp.json'] })).toBe('ask')
+    expect(t('AcpEdit', { paths: ['/home/u/repo/CLAUDE.md'] })).toBe('allow')
+    // A chat whose folder is a Claude worktree edits project files, not Claude's settings.
+    const tree = { folder: '/home/u/repo/.claude/worktrees/x', home: '/home/u' }
+    const inTree = (p: string) => ruleVerdict({ toolName: 'AcpEdit', input: { paths: [`${tree.folder}/${p}`] } }, tree).verdict
+    expect(inTree('src/a.ts')).toBe('allow')
+    expect(inTree('.claude/settings.json')).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/x.git/config'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/backend/src/core/hooks/x.ts'] })).toBe('allow')
     expect(t('AcpEdit', { paths: ['/home/u/repo/config'] })).toBe('allow')

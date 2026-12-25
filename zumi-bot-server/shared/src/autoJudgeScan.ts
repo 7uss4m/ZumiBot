@@ -32,11 +32,33 @@ export interface Word {
   expands: boolean
 }
 
+/** End of the `$'…'` starting at `i`: a backslash escapes, the quote included. */
+function ansiEnd(s: string, i: number): number {
+  for (let j = i + 2; j < s.length; j++) {
+    if (s[j] === '\\') j++
+    else if (s[j] === "'") return j + 1
+  }
+  return s.length
+}
+
+/** The next backtick from `i` that no backslash escapes. */
+function tickEnd(s: string, i: number): number {
+  for (let j = i; j < s.length; j++) {
+    if (s[j] === '\\') j++
+    else if (s[j] === '`') return j
+  }
+  return s.length
+}
+
+// Inside backticks `\``, `\$` and `\\` stand for the character itself, which is how they nest.
+const unescapeTicks = (s: string) => s.replace(/\\([`$\\])/g, '$1')
+
 /** End of the `(…)` whose `(` is at `i`; a parenthesis in quotes does not count. */
 function groupEnd(s: string, i: number): number {
   for (let depth = 0; i < s.length; i++) {
     const c = s[i]
     if (c === '\\') i++
+    else if (c === '$' && s[i + 1] === "'") i = ansiEnd(s, i) - 1
     else if (c === "'" || c === '"') {
       const j = s.indexOf(c, i + 1)
       if (j >= 0) i = j
@@ -54,13 +76,14 @@ export function substitutions(s: string): string[] {
     const c = s[i]!
     if (c === '\\') i++
     else if (c === '"') quoted = !quoted
+    else if (c === '$' && s[i + 1] === "'" && !quoted) i = ansiEnd(s, i) - 1
     else if (c === "'" && !quoted) {
       const j = s.indexOf("'", i + 1)
       if (j >= 0) i = j
     } else if (c === '`') {
-      const j = s.indexOf('`', i + 1)
-      out.push(s.slice(i + 1, j < 0 ? s.length : j))
-      i = j < 0 ? s.length : j
+      const j = tickEnd(s, i + 1)
+      out.push(unescapeTicks(s.slice(i + 1, j)))
+      i = j
     } else if (s[i + 1] === '(' && (c === '$' || (!quoted && (c === '<' || c === '>')))) {
       const end = groupEnd(s, i + 1)
       out.push(s.slice(i + 2, s[end - 1] === ')' ? end - 1 : end))
@@ -68,6 +91,21 @@ export function substitutions(s: string): string[] {
     }
   }
   return out.filter((x) => x.trim() !== '')
+}
+
+/**
+ * Every `$(…)` and backtick span in the text, quotes ignored: for a command whose heredoc, comment or `$'…'` may hide one
+ * from `substitutions`. Each backtick is paired with the next, as which one opens cannot be told.
+ */
+export function rawSubstitutions(s: string): string[] {
+  const out: string[] = []
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '$' && s[i + 1] === '(') {
+      const end = groupEnd(s, i + 1)
+      out.push(s.slice(i + 2, s[end - 1] === ')' ? end - 1 : end))
+    } else if (s[i] === '`' && s[i - 1] !== '\\') out.push(unescapeTicks(s.slice(i + 1, tickEnd(s, i + 1))))
+  }
+  return [...new Set(out)].filter((x) => x.trim() !== '')
 }
 
 /**
@@ -121,8 +159,9 @@ export function scan(s: string): { words: Word[]; writes: Word[]; reads: Word[] 
       }
       i++
     } else if (c === '`') {
-      const j = s.indexOf('`', i + 1)
-      take(j < 0 ? s.length : j + 1)
+      take(Math.min(tickEnd(s, i + 1) + 1, s.length))
+    } else if (c === '$' && n === "'") {
+      take(ansiEnd(s, i))
     } else if ((c === '$' || c === '<' || c === '>') && n === '(') {
       take(groupEnd(s, i + 1))
     } else if (c === '$') {
@@ -237,6 +276,8 @@ export interface Unwrapped {
   head: string
   args: Word[]
   opaque: boolean
+  /** The folder `env -C` moves the command to. */
+  chdir?: string
   /** A command handed over as one string (`env -S`, `flock -c`, `watch`). */
   script?: string
   /** Files the wrapper itself writes. */
@@ -248,7 +289,8 @@ export function unwrap(words: Word[]): Unwrapped {
   let w = words
   let opaque = false
   const writes: Word[] = []
-  const handed = (script: string): Unwrapped => ({ head: '', args: [], opaque: true, script, writes })
+  let chdir: string | undefined
+  const handed = (script: string): Unwrapped => ({ head: '', args: [], opaque: true, script, chdir, writes })
   // Most wrappers change nothing about what runs: judge the command they wrap.
   while (w.length > 1) {
     const name = w[0]!.text.replace(/^.*\//, '')
@@ -261,9 +303,14 @@ export function unwrap(words: Word[]): Unwrapped {
     while (w.length > 0) {
       const t = w[0]!.text
       const next = w[1]?.text ?? ''
-      // `env -C <dir>` also moves the command, which is not followed here.
-      if (name === 'env' && /^(-C|--chdir)/.test(t)) return { head: '', args: [], opaque, writes }
-      const split = name === 'env' ? /^(?:-S|--split-string=?)(.*)$/s.exec(t) : null
+      const moved = name === 'env' ? /^(?:-[iv0]*C|--chdir=?)(.*)$/.exec(t) : null
+      if (moved) {
+        chdir = moved[1] || next
+        opaque = true
+        w = w.slice(moved[1] ? 1 : 2)
+        continue
+      }
+      const split = name === 'env' ? /^(?:-[iv0]*S|--split-string=?)(.*)$/s.exec(t) : null
       if (split) return handed([split[1] || next, ...w.slice(split[1] ? 1 : 2).map((x) => x.text)].join(' '))
       if (name === 'flock' && (t === '-c' || t === '--command')) return handed(next)
       const out = name === 'strace' ? /^(?:-o|--output=?)(.*)$/.exec(t) : null
@@ -284,15 +331,15 @@ export function unwrap(words: Word[]): Unwrapped {
     // watch hands its words to a shell as one line.
     if (name === 'watch' && !exec) return handed(w.map((x) => x.text).join(' '))
   }
-  return { head: (w[0]?.text ?? '').replace(/^.*\//, ''), args: w.slice(1), opaque, writes }
+  return { head: (w[0]?.text ?? '').replace(/^.*\//, ''), args: w.slice(1), opaque, chdir, writes }
 }
 
 /** Whether only the shell knows which path this word becomes. */
 export const unreadable = (w: Word) => w.glob || w.expands || /[$`*?[{]/.test(w.text) || /^~[^/]/.test(w.text)
 
 /** Collects the folders the parts `cd` into. All parts are judged against all of them: parts lose their order and repeats. */
-export function cwdsOf(parts: string[], start: string, where: JudgeWhere): Cwds {
-  const cwds: Cwds = { dirs: [start], lost: false }
+export function cwdsOf(parts: string[], start: Cwds, where: JudgeWhere): Cwds {
+  const cwds: Cwds = { ...start }
   for (const part of parts) {
     const { head, args } = unwrap(scan(part).words)
     if (head === 'popd') cwds.lost = true

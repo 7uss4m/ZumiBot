@@ -6,6 +6,7 @@ import {
   inside,
   operands,
   optionValues,
+  rawSubstitutions,
   scan,
   substitutions,
   unreadable,
@@ -291,7 +292,10 @@ function gitSub(sub: string | undefined, rest: string[]): Part {
       return rest.length === 2 && (rest[0] === 'show' || rest[0] === 'get-url') && !rest[1]!.startsWith('-') ? 'safe' : 'unknown'
     case 'config':
       // Listing prints every value, tokens among them.
-      return has('--get', '--get-all') && !has('--list', '-l', '--get-regexp', '--add', '--unset', '--unset-all', '--replace-all')
+      // These keys can carry a token in their value.
+      return has('--get', '--get-all') &&
+        !rest.some((x) => /url|extraheader|credential|token|password|insteadof/i.test(x)) &&
+        !has('--list', '-l', '--get-regexp', '--add', '--unset', '--unset-all', '--replace-all')
         ? 'safe'
         : 'unknown'
     case 'reflog':
@@ -487,10 +491,11 @@ function outside(t: string, cwds: Cwds, where: JudgeWhere): string | null {
 }
 
 // Files a later git, yarn, pnpm, direnv, husky or editor run takes commands from.
-const CONFIG_NAMES = ['.gitattributes', '.gitmodules', '.yarnrc', '.yarnrc.yml', '.npmrc', '.envrc', '.pnpmfile.cjs']
-const CONFIG_DIRS = ['.git', '.husky', '.vscode', '.idea', '.devcontainer']
+const CONFIG_NAMES = ['.gitattributes', '.gitmodules', '.yarnrc', '.yarnrc.yml', '.npmrc', '.envrc', '.pnpmfile.cjs', '.mcp.json']
+const CONFIG_DIRS = ['.git', '.husky', '.vscode', '.idea', '.devcontainer', '.claude', '.gemini', '.agents', '.antigravity']
 const toolConfig = (p: string) => {
-  const segs = p.split('/')
+  // A Claude worktree lives under `.claude/`, but its files are the project's.
+  const segs = p.replace(/\/\.claude\/worktrees\/[^/]+(?=\/)/g, '').split('/')
   const name = segs[segs.length - 1]!
   // A folder ending in `.git` is a bare repository; `HEAD` and `packed-refs` give one away whatever its name.
   return segs.some((x) => CONFIG_DIRS.includes(x) || x.endsWith('.git')) || [...CONFIG_NAMES, 'HEAD', 'packed-refs'].includes(name)
@@ -519,7 +524,8 @@ function hiddenGlob(w: Word, cwds: Cwds, where: JudgeWhere): boolean {
 
 // Homes and the folders above them, and /proc, whose links lead anywhere: a read there can reach personal files.
 const nearHome = (p: string, where: JudgeWhere) =>
-  inside(p, where.home) || [where.home, '/home', '/root', '/proc'].some((d) => inside(d, p))
+  // `/var/home` is where Fedora Atomic keeps the homes.
+  inside(p, where.home) || inside(p, '/var/home') || [where.home, '/home', '/var/home', '/root', '/proc'].some((d) => inside(d, p))
 // `~user`, `~+` and `~-` name folders only the shell knows.
 const otherTilde = (p: string) => /^~[^/]/.test(p)
 const beyond = (p: string, where: JudgeWhere) => !inside(where.folder, p) && !freeWrite(p) && nearHome(p, where)
@@ -562,8 +568,8 @@ function resolvesSensitive(args: Word[], cwds: Cwds, where: JudgeWhere): boolean
 }
 
 /** A command inside another one: only its `ask` counts, the outer command goes to the check at best. */
-function nestedAsk(command: string, cwd: string, where: JudgeWhere): Part {
-  const r = bashVerdict({ command, cwd }, where)
+function nestedAsk(command: string, cwds: Cwds, where: JudgeWhere): Part {
+  const r = bashVerdict({ command }, where, cwds)
   return r.verdict === 'ask' && r.reason !== UNREADABLE ? { ask: r.reason } : 'unknown'
 }
 
@@ -572,15 +578,76 @@ function judgePart(part: string, cwds: Cwds, where: JudgeWhere): Part {
 }
 
 function judgeWords(words: Word[], part: string, cwds: Cwds, where: JudgeWhere): Part {
-  const { head, args, opaque, script, writes } = unwrap(words)
+  const { head, args, opaque, script, chdir, writes } = unwrap(words)
+  // Where `env -C` goes is not followed: a relative write after it asks.
+  const at = chdir === undefined ? cwds : { dirs: [...cwds.dirs, absPath(chdir, cwds.dirs[0]!, where.home)], lost: true }
   for (const file of writes) {
     const why = writeAsk(file, cwds, where)
     if (why) return { ask: why }
   }
-  if (script !== undefined) return nestedAsk(script, cwds.dirs[0]!, where)
+  if (script !== undefined) return nestedAsk(script, at, where)
   if (!head) return 'unknown'
-  const r = judgeCommand(head, args, words, part, cwds, where)
+  const r = judgeCommand(head, args, words, part, at, where)
   return opaque && r === 'safe' ? 'unknown' : r
+}
+
+// Commands that run the command among their arguments, after options of their own too many to follow.
+const RUNNERS = new Set([
+  'parallel',
+  'script',
+  'systemd-run',
+  'flatpak-spawn',
+  'nsenter',
+  'unshare',
+  'bwrap',
+  'firejail',
+  'toolbox',
+  'distrobox'
+])
+
+/**
+ * Never read-only. Rather than parse each one's options, every tail of its arguments is judged as the command it may run,
+ * and every argument holding a space as a command line. No command to be found (a shell, or stdin's lines) is asked.
+ */
+function runnerPart(head: string, args: Word[], part: string, cwds: Cwds, where: JudgeWhere): Part {
+  const texts = args.map((a) => a.text)
+  const unfound: Part = { ask: `${head} running a command it cannot see` }
+  if (head === 'toolbox' || head === 'distrobox') {
+    if (texts[0] !== 'run' && texts[0] !== 'enter') return 'unknown'
+    // `enter` opens a shell unless a command follows `--`.
+    if (texts[0] === 'enter' && !texts.includes('--')) return unfound
+  }
+  const found: Part[] = []
+  const line = (script: string) => found.push(nestedAsk(script, cwds, where))
+  let rest = head === 'toolbox' || head === 'distrobox' ? args.slice(1) : args
+  if (head === 'script') {
+    const command = texts.flatMap((a, i) => {
+      const m = /^(?:-[A-Za-z]*c|--command=?)(.*)$/.exec(a)
+      return m ? [{ text: m[1] || (texts[i + 1] ?? ''), used: m[1] ? [i] : [i, i + 1] }] : []
+    })[0]
+    if (!command) return unfound
+    for (const file of args.filter((a, i) => !command.used.includes(i) && !a.text.startsWith('-'))) {
+      const why = writeAsk(file, cwds, where)
+      if (why) return { ask: why }
+    }
+    line(command.text)
+    rest = []
+  } else if (head === 'parallel') {
+    const at = texts.indexOf(':::')
+    if (at < 0) return unfound
+    const template = args.slice(0, at)
+    for (const value of args.slice(at + 1).filter((a) => a.text !== ':::')) {
+      line(value.text)
+      if (template.length > 0) found.push(judgeWords([...template, value], part, cwds, where))
+    }
+    rest = template
+  } else if (!rest.some((a) => !/^(-.*|\d+)$/.test(a.text))) return unfound
+  rest.forEach((a, i) => {
+    if (a.text.startsWith('-') || a.text === '.') return
+    if (/\s/.test(a.text)) line(a.text)
+    else found.push(judgeWords(rest.slice(i), part, cwds, where))
+  })
+  return found.find((r) => typeof r === 'object') ?? 'unknown'
 }
 
 /** The commands `find` runs for what it matches. */
@@ -610,6 +677,7 @@ function judgeCommand(head: string, args: Word[], words: Word[], part: string, c
     }
   }
   if (isDangerWord(head)) return { ask: `runs ${head}` }
+  if (RUNNERS.has(head)) return runnerPart(head, args, part, cwds, where)
   if (words.some((x) => hiddenGlob(x, cwds, where))) return { ask: 'may read a secret through a glob' }
   if (['eval', 'xargs', 'exec', 'source', '.'].includes(head)) return { ask: head }
   if (SHELLS.has(head)) return shellPart(head, rest)
@@ -652,7 +720,8 @@ function judgeCommand(head: string, args: Word[], words: Word[], part: string, c
 
 const UNREADABLE = 'a command it could not read'
 
-function bashVerdict(input: unknown, where: JudgeWhere): RuleVerdict {
+/** `outer` is where the surrounding command may be, when this one is inside it. */
+function bashVerdict(input: unknown, where: JudgeWhere, outer?: Cwds): RuleVerdict {
   const o = input as { command?: unknown; cwd?: unknown } | null
   const command = typeof o?.command === 'string' ? o.command : ''
   if (command.trim() === '') return ask(UNREADABLE)
@@ -669,7 +738,7 @@ function bashVerdict(input: unknown, where: JudgeWhere): RuleVerdict {
   if (/\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?((\S*\/)?env\s+)?(\S*\/)?(sh|bash|zsh|dash|python3?)\b/.test(bare))
     return ask('runs a downloaded script (curl | sh)')
   const parts = commandParts(command)
-  const cwds = cwdsOf(parts, cwd, where)
+  const cwds = cwdsOf(parts, outer ?? { dirs: [cwd], lost: false }, where)
   let unknown = false
   for (const part of parts) {
     const r = judgePart(part, cwds, where)
@@ -688,8 +757,11 @@ function bashVerdict(input: unknown, where: JudgeWhere): RuleVerdict {
     if (resolvesSensitive(read.reads, cwds, where)) return ask('touches a sensitive file (keys, vault or .env)')
     if (read.reads.some((r) => readsBeyond(r.raw, [r], cwds, where))) unknown = true
   }
-  for (const inner of substitutions(command)) {
-    const r = nestedAsk(inner, cwd, where)
+  const inners = substitutions(command)
+  // A heredoc, a comment or `$'…'` can throw the quoting off: then every span counts, quoted or not. Once, at the top.
+  if (!outer && /<<|(^|[\s;&|()])#|\$'/.test(command)) inners.push(...rawSubstitutions(command))
+  for (const inner of new Set(inners)) {
+    const r = nestedAsk(inner, cwds, where)
     if (typeof r === 'object') return ask(r.ask)
   }
   // A destructive word anywhere, including inside `$(…)` or quotes, asks: cheaper to ask once than to parse every shell form.
