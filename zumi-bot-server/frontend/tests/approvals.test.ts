@@ -280,4 +280,9 @@ describe("Antigravity Auto's rows", () => {
     expect(autoAskLine({ status: 'auto-allowed-mode', autoReason: 'x' })).toBeNull()
     expect(autoAskLine({ status: 'pending' })).toBeNull()
   })
+  it('shows hidden characters in the reason as escapes', () => {
+    const autoReason = 'runs \u202erm\u200b'
+    expect(approvalLineOf({ status: 'auto-allowed-mode', autoReason })).toBe('Auto-allowed: runs \\u{202e}rm\\u{200b}')
+    expect(autoAskLine({ status: 'pending', autoReason })).toBe('Auto mode asks: runs \\u{202e}rm\\u{200b}')
+  })
 })

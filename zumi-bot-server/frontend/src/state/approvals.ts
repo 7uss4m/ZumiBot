@@ -2,6 +2,7 @@ import { folderOfRule, folderRuleError, prefixOfRule, prefixRuleError, ruleOfFol
 import { confirmOnly } from '@zumibot/shared/automations'
 import { isMiniAppConfirmOnly } from '@zumibot/shared/miniApps'
 import { connectorById } from '@zumibot/shared/connectors'
+import { visibleText } from '@zumibot/shared/visibleText'
 import { PROCESS_START_TOOL } from '@zumibot/shared/processes'
 import { connectorAction } from './approvalFields'
 import { stepRuleFits, stepRuleOf, stepRuleRefused } from '@zumibot/shared/stepRules'
@@ -99,13 +100,13 @@ export function approvalLine(status: ApprovalStatus): string | null {
 
 /** The done line, naming Auto's reason when it allowed the call. */
 export function approvalLineOf(item: Pick<ApprovalItem, 'status' | 'autoReason'>): string | null {
-  if (item.status === 'auto-allowed-mode' && item.autoReason) return `Auto-allowed: ${item.autoReason}`
+  if (item.status === 'auto-allowed-mode' && item.autoReason) return `Auto-allowed: ${visibleText(item.autoReason)}`
   return approvalLine(item.status)
 }
 
 /** A card Antigravity's Auto raised: one line saying why it asks. */
 export function autoAskLine(item: Pick<ApprovalItem, 'status' | 'autoReason'>): string | null {
-  return item.status !== 'auto-allowed-mode' && item.autoReason ? `Auto mode asks: ${item.autoReason}` : null
+  return item.status !== 'auto-allowed-mode' && item.autoReason ? `Auto mode asks: ${visibleText(item.autoReason)}` : null
 }
 
 export function isActionable(item: ApprovalItem, chatRunning: boolean): boolean {

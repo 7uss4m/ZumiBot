@@ -83,7 +83,7 @@ export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer, suggestF
         {summary}
       </button>
       {autoAskLine(item) && (
-        <div className="approval-auto-reason muted" data-testid="approval-auto-reason">
+        <div className="approval-auto-reason" data-testid="approval-auto-reason">
           {autoAskLine(item)}
         </div>
       )}
