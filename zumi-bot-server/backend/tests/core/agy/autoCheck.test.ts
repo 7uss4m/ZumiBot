@@ -1,3 +1,6 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   AUTO_CHECK_INPUT_MAX,
@@ -74,5 +77,27 @@ describe('autoCheck', () => {
       signal: new AbortController().signal
     })
     expect(r).toBeNull()
+  })
+
+  it('an open chat never asks about a call it would cut', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'auto-check-'))
+    try {
+      // A stand-in claude that allows everything, so a spawn would show as 'allow'.
+      const bin = join(dir, 'claude')
+      writeFileSync(bin, `#!/bin/sh\ncat >/dev/null\necho '{"structured_output":{"verdict":"allow","reason":"ok"}}'\n`)
+      chmodSync(bin, 0o755)
+      const run = (command: string): ReturnType<typeof runAutoCheck> =>
+        runAutoCheck({
+          source: 'open',
+          bin,
+          cwd: dir,
+          call: { toolName: 'Bash', input: { command }, cwd: dir, folder: dir },
+          signal: new AbortController().signal
+        })
+      expect(await run('ls')).toEqual({ verdict: 'allow', reason: 'ok' })
+      expect(await run('x'.repeat(AUTO_CHECK_INPUT_MAX))).toBeNull()
+    } finally {
+      rmSync(dir, { recursive: true })
+    }
   })
 })
