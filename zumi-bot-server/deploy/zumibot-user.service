@@ -13,6 +13,9 @@ ExecStart=<ZUMIBOT_DIR>/bin/zumibot-server
 Restart=on-failure
 KillSignal=SIGTERM
 TimeoutStopSec=15
+# An agent's background process (an ng serve, say) runs in this unit's cgroup. The default, stop, takes the whole
+# server down when the kernel OOM-kills that one process; continue lets it die alone.
+OOMPolicy=continue
 NoNewPrivileges=true
 # No PrivateTmp here, unlike the system unit: mount namespacing is not reliably available to user units, and a
 # service that will not start is worse than a shared /tmp. What protects the per-chat IPC folders is their own

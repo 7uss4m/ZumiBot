@@ -282,3 +282,86 @@ describe('the base scope', () => {
     )
   })
 })
+
+describe('GitChangesService.snapshot and fingerprint', () => {
+  const busy = async (): Promise<string> => {
+    const repo = await makeRepo({
+      'a.ts': 'a\n',
+      'gone.ts': 'x\n',
+      'old.ts': 'one\ntwo\nthree\n',
+      'logo.png': Buffer.from([1, 0, 2]),
+      '.env': 'K=1\n'
+    })
+    await write(repo, { 'a.ts': 'b\n', 'new.ts': 'n\n', 'logo.png': Buffer.from([1, 0, 3]), '.env': 'K=2\n' })
+    await fs.rm(join(repo, 'gone.ts'))
+    sh(repo, 'mv', 'old.ts', 'moved.ts')
+    return repo
+  }
+
+  it('reads both sides of every changed file at once, and none of a file it is told to skip', async () => {
+    const repo = await busy()
+    const got = (await service().snapshot(meta({ cwd: repo }), 'uncommitted', undefined, (p) => p === '.env'))!
+    expect(got.files).toEqual([
+      { path: '.env', kind: 'modified', before: null, after: null },
+      { path: 'a.ts', kind: 'modified', before: { text: 'a\n' }, after: { text: 'b\n' } },
+      { path: 'gone.ts', kind: 'deleted', before: { text: 'x\n' }, after: { miss: 'absent' } },
+      { path: 'logo.png', kind: 'modified', before: { miss: 'binary' }, after: { miss: 'binary' } },
+      { path: 'moved.ts', from: 'old.ts', kind: 'renamed', before: { text: 'one\ntwo\nthree\n' }, after: { text: 'one\ntwo\nthree\n' } },
+      { path: 'new.ts', kind: 'untracked', before: { miss: 'absent' }, after: { text: 'n\n' } }
+    ])
+    expect(got.fingerprint).toBe(await service().fingerprint(meta({ cwd: repo }), 'uncommitted'))
+  })
+
+  it('is null outside a repo, and for the base scope with no base', async () => {
+    expect(await service().snapshot(meta({ cwd: await tmpDir() }), 'uncommitted')).toBeNull()
+    expect(await service().fingerprint(meta({ cwd: await tmpDir() }), 'uncommitted')).toBeNull()
+    const repo = await busy()
+    expect(await service().snapshot(meta({ cwd: repo }), 'base')).toBeNull()
+  })
+
+  it('has no files in a clean repo', async () => {
+    const repo = await makeRepo({ 'a.ts': 'a\n' })
+    expect((await service().snapshot(meta({ cwd: repo }), 'uncommitted'))!.files).toEqual([])
+  })
+
+  it('changes with any edit, new file or deletion, binary and skipped files too, and comes back with the old text', async () => {
+    const repo = await busy()
+    const now = (): Promise<string | null> => service().fingerprint(meta({ cwd: repo }), 'uncommitted')
+    const first = await now()
+    expect(await now()).toBe(first)
+    const seen = new Set([first])
+    const edits: Record<string, string | Buffer>[] = [
+      { 'a.ts': 'c\n' },
+      { 'new.ts': 'm\n' },
+      { 'more.ts': '' },
+      { 'logo.png': Buffer.from([1, 0, 4]) },
+      { '.env': 'K=3\n' }
+    ]
+    for (const files of edits) {
+      await write(repo, files)
+      const f = await now()
+      expect(seen.has(f)).toBe(false)
+      seen.add(f)
+    }
+    await write(repo, { 'a.ts': 'b\n', 'new.ts': 'n\n', 'logo.png': Buffer.from([1, 0, 3]), '.env': 'K=2\n' })
+    await fs.rm(join(repo, 'more.ts'))
+    expect(await now()).toBe(first)
+  })
+
+  it('stays the same when the work is only committed, since the diff from the start did not change', async () => {
+    const repo = await makeRepo({ 'a.ts': 'a\n' })
+    const m = meta({ cwd: repo, worktree: { base: sh(repo, 'rev-parse', 'HEAD').trim(), links: [] } })
+    await write(repo, { 'a.ts': 'b\n', 'new.ts': 'n\n' })
+    const before = await service().fingerprint(m, 'base')
+    sh(repo, 'add', '-A')
+    sh(repo, 'commit', '-q', '-m', 'work')
+    expect(await service().fingerprint(m, 'base')).toBe(before)
+    expect((await service().snapshot(m, 'base'))!.files.map((f) => f.path)).toEqual(['a.ts', 'new.ts'])
+  })
+
+  it('works in a repo with no commit yet', async () => {
+    const repo = await makeRepo({ 'a.ts': 'a\n' }, false)
+    const got = (await service().snapshot(meta({ cwd: repo }), 'uncommitted'))!
+    expect(got.files).toEqual([{ path: 'a.ts', kind: 'untracked', before: { miss: 'absent' }, after: { text: 'a\n' } }])
+  })
+})

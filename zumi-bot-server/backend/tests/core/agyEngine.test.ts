@@ -128,7 +128,6 @@ describe('agyTurnMode', () => {
   test('Auto is Turbo only for an attended native chat', () => {
     expect(agyTurnMode('auto', chat)).toBe('auto')
     for (const meta of [
-      { engine: 'agy' as const },
       { group: {} as never },
       { workflow: {} as never },
       { workflowTest: 'w' },
@@ -141,6 +140,11 @@ describe('agyTurnMode', () => {
     ]) {
       expect(agyTurnMode('auto', meta), JSON.stringify(meta)).toBe('manual')
     }
+  })
+  test("a moved Claude chat's Auto is Antigravity's reviewed auto, never Turbo, and Ask when no one watches", () => {
+    expect(agyTurnMode('auto', { engine: 'agy' })).toBe('reviewed')
+    expect(agyTurnMode('auto', { engine: 'agy', autopilot: {} as never })).toBe('manual')
+    expect(agyTurnMode('auto', { engine: 'agy', task: {} as never })).toBe('manual')
   })
   test('other modes pass through', () => {
     for (const m of ['manual', 'acceptEdits', 'plan'] as const) {
@@ -170,6 +174,7 @@ describe('agyEngine', () => {
     expect(agyArgs()).toEqual(['acp'])
     expect(agyArgs(['/tmp/a', '', '/tmp/b'])).toEqual(['acp', '--add-dir', '/tmp/a', '--add-dir', '/tmp/b'])
     expect(agyArgs(['/tmp/a'], 'auto')).toEqual(['acp', '--dangerously-skip-permissions', '--add-dir', '/tmp/a'])
+    expect(agyArgs(['/tmp/a'], 'reviewed')).toEqual(['acp', '--add-dir', '/tmp/a'])
     expect(agyArgs(['/tmp/a'], 'manual')).toEqual(['acp', '--add-dir', '/tmp/a'])
     expect(agyArgs(undefined, 'acceptEdits')).toEqual(['acp'])
     expect(agyArgs(undefined, 'plan')).toEqual(['acp'])
@@ -179,6 +184,7 @@ describe('agyEngine', () => {
     expect(agyAcpMode('acceptEdits')).toBe('accept-edits')
     expect(agyAcpMode('plan')).toBe('plan')
     expect(agyAcpMode('auto')).toBe('default')
+    expect(agyAcpMode('reviewed')).toBe('auto')
     expect(agyAcpMode('manual')).toBe('default')
     expect(agyAcpMode(undefined)).toBe('default')
   })
@@ -921,13 +927,13 @@ describe('agy in ChatService', () => {
     expect(agyCalls[1]).toMatchObject({ effort: 'medium' })
   })
 
-  test('a Claude agent chat moved to Antigravity runs there, reseeded, in Ask permissions even when the server runs auto', async () => {
+  test('a Claude agent chat moved to Antigravity runs there, reseeded, in its reviewed auto mode and never Turbo when the server runs auto', async () => {
     const { dir, store, svc, agyCalls } = setupChatService('auto')
     const chat = await store.create('claude-agent', dir)
     await store.update(chat.id, { engine: 'agy', engineReturn: { at: 999_999, once: true }, sessionId: null, next: { seed: true } })
     await svc.send(chat.id, 'carry on')
     expect(agyCalls).toHaveLength(1)
-    expect(agyCalls[0]).toMatchObject({ args: ['acp'], mode: 'default' })
+    expect(agyCalls[0]).toMatchObject({ args: ['acp'], mode: 'auto' })
     expect(agyCalls[0].args).not.toContain('--dangerously-skip-permissions')
     const meta = await store.get(chat.id)
     // The button's hold drops once the turn started; the return time stays, and the Antigravity session is kept.

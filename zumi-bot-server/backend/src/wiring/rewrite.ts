@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import { runRewrite } from '../core/chat/rewrite'
 import { Rewrites } from '../core/chat/rewriteService'
 import type { AgentStore } from '../core/agents/agentStore'
@@ -26,6 +27,7 @@ export function wireRewrite(ctx: Pick<WiringContext, 'home'>, needs: RewriteNeed
       await runEnv.ready()
       // No tools and no session: the home folder is only where the call starts.
       return runRewrite({
+        source: chatSource(await needs.chats.get(chatId)),
         bin,
         cwd: ctx.home,
         env: runEnv.env(),

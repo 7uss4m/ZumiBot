@@ -23,6 +23,7 @@ export interface InboundMessage {
   from: ChannelUser
   direct: boolean // a one-to-one chat between the sender and the bot
   mentioned: boolean // the message names the bot (Slack: `<@bot>` in a channel); always false on Telegram
+  othersMentioned?: boolean // Slack, in a channel: names someone else (`<@user>`, a user group, `@here`): talk between people
   text: string
   replyTo: string | null // the bot message this one replies to
   files: InboundFile[]

@@ -1,10 +1,11 @@
+import { PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { describe, expect, it, vi } from 'vitest'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { ASK_REPLY_MAX } from '@zumibot/shared/agentAsk'
 import { SIDE_LIMIT_TEXT, SIDE_TIMEOUT_TEXT, type SideQuestion } from '@zumibot/shared/btw'
 import type { AgentSummary, ChatMeta, ChatPush } from '@zumibot/shared/types'
 import { AgentAsks, AskRefusal, type AgentAsksDeps, type AskedOutcome } from '../../src/core/asks/askService'
-import { CODEX_REFUSALS, engineCaps, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import { LOCAL_REFUSALS, CODEX_REFUSALS, engineCaps, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import { REFUSAL } from '../../src/core/asks/askPrompt'
 import type { AskOwner } from '../../src/core/asks/askIpc'
 import type { InboundPeer } from '../../src/core/peers/peerStore'
@@ -211,9 +212,9 @@ describe('AgentAsks.ask: the A to B chat', () => {
     await t.asks.ask(owner(), { agent: 'b', message: 'x' }, sig())
     expect([...t.store.values()].filter((c) => c.asked)).toHaveLength(1)
   })
-  it('refuses with stopped when the source chat is gone', async () => {
+  it('refuses as private when the source chat is gone', async () => {
     const t = setup({ noSource: true })
-    expect(await reason(t.asks.ask(owner(), { agent: 'b', message: 'x' }, sig()))).toBe(REFUSAL.stopped('b'))
+    expect(await reason(t.asks.ask(owner(), { agent: 'b', message: 'x' }, sig()))).toBe(PRIVATE_REFUSAL)
   })
   it('titles a source chat without a title as New chat', async () => {
     const t = setup({ sourceTitle: '' })
@@ -244,6 +245,18 @@ describe('AgentAsks.ask: refusals', () => {
     expect(t.runs).toHaveLength(0)
     expect(t.sides).toHaveLength(0)
     expect([...t.store.values()].filter((c) => c.asked)).toHaveLength(0)
+  })
+  it('refuses a Local agent for ask, side_question and a paired server, and leaves it out of the list', async () => {
+    const local: AgentSummary = { ...agent('loc'), provider: 'local' }
+    const t = setup({ peerOwner: owner0(), agents: [agent('a'), agent('b'), local] })
+    expect(await reason(t.asks.ask(owner(), { agent: 'loc', message: 'x' }, sig()))).toBe(LOCAL_REFUSALS.userOnly('loc'))
+    expect(await reason(t.asks.sideAsk(owner(), { agent: 'loc', question: 'x' }, sig()))).toBe(LOCAL_REFUSALS.userOnly('loc'))
+    expect(await reason(t.asks.ask(owner(), { agent: 'zz', message: 'x' }, sig()))).toBe(REFUSAL.unknown(['b']))
+    expect(await t.asks.runForPeer(peerOf({ agents: ['loc'] }), bodyOf({ agent: 'loc' }), sig(), () => {})).toEqual({
+      refusal: 'notExposed'
+    })
+    expect(t.runs).toHaveLength(0)
+    expect(t.sides).toHaveLength(0)
   })
   it('refuses Zumi Bot, itself, an agent in the chain and a chain too long', async () => {
     const t = setup()
@@ -517,6 +530,7 @@ const peerOf = (over: Partial<InboundPeer> = {}): InboundPeer => ({
   id: 'p1',
   label: 'bob',
   mine: false,
+  teleport: false,
   agents: ['b'],
   auto: true,
   // Most tests are not about the hold: the held ones say `sendWithoutOk: false`.
@@ -848,6 +862,7 @@ const outPeer = (over: Partial<OutboundPeer> = {}): OutboundPeer => ({
   label: 'mac',
   url: 'https://mac.example.com',
   mine: true,
+  teleport: false,
   agents: [
     { name: 'reviewer', description: 'Reviews code', color: null, icon: null },
     { name: 'tester', description: '', color: null, icon: null }
@@ -1287,4 +1302,22 @@ describe('AgentAsks: held replies', () => {
     expect(await t.asks.sideForPeer(peerOf({ mine: true }), sideBodyOf(), sig())).toEqual({ state: 'done', reply: 'side answer' })
     expect(h.calls).toHaveLength(0)
   })
+})
+
+it('private local asks omit private text and retain ordinary asks', async () => {
+  const t = setup()
+  t.addAsked()
+  t.store.get('src')!.private = true
+  await expect(t.asks.ask(owner(), { agent: 'b', message: 'private-local-ask-secret' }, sig())).rejects.toThrow('This chat is private')
+  await expect(t.asks.sideAsk(owner(), { agent: 'b', question: 'private-local-side-secret' }, sig())).rejects.toThrow(
+    'This chat is private'
+  )
+  t.store.get('src')!.private = undefined
+  await t.asks.ask(owner(), { agent: 'b', message: 'ordinary-local-ask-text' }, sig())
+  await t.asks.sideAsk(owner(), { agent: 'b', question: 'ordinary-local-side-text' }, sig())
+  const sent = JSON.stringify([t.runs, t.sides])
+  expect(sent).not.toContain('private-local-ask-secret')
+  expect(sent).not.toContain('private-local-side-secret')
+  expect(sent).toContain('ordinary-local-ask-text')
+  expect(sent).toContain('ordinary-local-side-text')
 })

@@ -67,6 +67,7 @@ export async function forkChat(d: ForkDeps, chatId: string, itemId: string): Pro
   try {
     const updatedAt = d.now()
     const patch: Partial<Omit<ChatMeta, 'id'>> = {
+      ...(src.private ? { private: true } : {}),
       title,
       updatedAt,
       // The branch map hangs the fork under the source's branch holding this message.

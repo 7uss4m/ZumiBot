@@ -4,7 +4,7 @@ import { PeerReplies, REPLY_GONE } from '../../../src/core/peers/peerReplies'
 
 type Reply = Extract<ChatItem, { type: 'peerReply' }>
 
-function setup(opts: { busy?: Promise<void> } = {}) {
+function setup(opts: { busy?: Promise<void>; private?: true } = {}) {
   let items: ChatItem[] = [{ type: 'user', id: 'u1', text: 'hi', ts: 1 }]
   const pushes: ChatPush[] = []
   const counts: { chatId: string; key: string; n: number; agent: string }[] = []
@@ -14,6 +14,7 @@ function setup(opts: { busy?: Promise<void> } = {}) {
   let n = 0
   const replies = new PeerReplies({
     store: {
+      get: async () => ({ id: 'c1', private: opts.private }) as any,
       loadItems: async () => [...items],
       saveItems: async (_id: string, next: ChatItem[]) => {
         items = [...next]
@@ -116,7 +117,11 @@ describe('PeerReplies.hold', () => {
   })
   it('a store failure rejects, never sends', async () => {
     const replies = new PeerReplies({
-      store: { loadItems: async () => [], saveItems: async () => Promise.reject(new Error('/disk/path full')) },
+      store: {
+        get: async () => ({ id: 'c1' }) as any,
+        loadItems: async () => [],
+        saveItems: async () => Promise.reject(new Error('/disk/path full'))
+      },
       push: () => {},
       claim: async () => () => {},
       pending: () => {},
@@ -133,6 +138,7 @@ describe('PeerReplies: a failed final write', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const replies = new PeerReplies({
       store: {
+        get: async () => ({ id: 'c1' }) as any,
         loadItems: async () => [],
         saveItems: async () => {
           if (++saves > 1) throw Object.assign(new Error('/secret/path disk full'), { code: 'ENOSPC' })
@@ -169,4 +175,14 @@ describe('PeerReplies.answer', () => {
   it('REPLY_GONE is the fixed sentence', () => {
     expect(REPLY_GONE).toBe('Already answered or gone')
   })
+})
+
+it('private peer replies omit private text and retain ordinary replies', async () => {
+  const privateReply = await setup({ private: true }).replies.hold('c1', { ...held, text: 'private-peer-secret', signal: sig() })
+  const t = setup()
+  const pending = t.replies.hold('c1', { ...held, text: 'ordinary-peer-text', signal: sig() })
+  await vi.waitFor(() => expect(t.counts).toHaveLength(1))
+  t.replies.answer('c1', 'r1', { send: true })
+  expect(JSON.stringify(privateReply)).not.toContain('private-peer-secret')
+  expect(JSON.stringify(await pending)).toContain('ordinary-peer-text')
 })

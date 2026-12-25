@@ -6,6 +6,7 @@ import type { GuestApi } from '../net/guestApi'
 import type { ApprovalReply } from '../state/approvals'
 import { createGate, isNotConnected } from '../state/resync'
 import { emptyGuest, expiresLabel, guestReducer } from '../state/guest'
+import { SnowLayer } from '../components/SnowLayer'
 import { GuestComposer } from './GuestComposer'
 import { GuestMessages } from './GuestMessages'
 
@@ -158,6 +159,7 @@ export function GuestApp({ api }: { api: GuestApi }) {
 
   return (
     <div className="guest-app">
+      <SnowLayer />
       <header className="guest-head">
         <div className="guest-title" dir="auto">
           {me?.title ?? ''}

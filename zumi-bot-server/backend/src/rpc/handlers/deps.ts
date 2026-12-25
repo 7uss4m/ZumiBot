@@ -17,6 +17,7 @@ import type { AgentStore } from '../../core/agents/agentStore'
 import type { AttachmentStore } from '../../core/attachments/attachmentStore'
 import type { SideQuestions } from '../../core/btw/sideQuestions'
 import type { GitChangesService } from '../../core/git/changes'
+import type { DiffTours } from '../../core/tour/tourService'
 import type { ConflictRadar } from '../../core/git/conflictRadar'
 import type { WorktreeService } from '../../core/git/worktrees'
 import type { ChatService } from '../../core/chat/chatService'
@@ -25,7 +26,9 @@ import type { GroupService } from '../../core/chat/groupService'
 import type { CouncilService } from '../../core/chat/councilService'
 import type { ReadMarks } from '../../core/chat/readMarks'
 import type { CatchUps } from '../../core/chat/catchUpService'
+import type { WelcomeBack } from '../../core/welcome/welcomeBack'
 import type { Rewrites } from '../../core/chat/rewriteService'
+import type { TurnTimes } from '../../core/usage/turnTimes'
 import type { TurnCosts } from '../../core/usage/turnCosts'
 import type { LimitResumes } from '../../core/chat/limitResumes'
 import type { LaterSends } from '../../core/chat/laterSends'
@@ -42,6 +45,7 @@ import type { ChatStore } from '../../core/store/chatStore'
 import type { SettingsStore } from '../../core/store/settingsStore'
 import type { MemoryStore } from '../../core/memory/memoryStore'
 import type { MemoryTurns } from '../../core/memory/memoryTurns'
+import type { ProofService } from '../../core/proof/proofService'
 import type { TodoService } from '../../core/todos/todoService'
 import type { TaskCards } from '../../core/todos/taskCards'
 import type { Routed } from '../../core/todos/commentAsks'
@@ -50,6 +54,7 @@ import type { AttemptSets } from '../../core/attempts/attemptSets'
 import type { PullRequests } from '../../core/github/pullRequests'
 import type { PrWatcher } from '../../core/github/prWatcher'
 import type { DispatchService } from '../../core/dispatch/dispatchService'
+import type { LineageService } from '../../core/lineage/lineageService'
 import type { XrayService } from '../../core/xray/xrayService'
 import type { ProcessService } from '../../core/processes/processService'
 import type { CheckLoop } from '../../core/checks/checkLoop'
@@ -61,6 +66,7 @@ import type { LaunchTrust } from '../../core/acp/launchTrust'
 import type { AguiLookup } from '../../core/agui/aguiEndpoint'
 import type { AguiTestResult } from '@zumibot/shared/agui'
 import type { AcpTestResult } from '@zumibot/shared/acp'
+import type { ListSections } from '../../core/store/listSections'
 import type { SidebarStore } from '../../core/store/sidebarStore'
 import type { RoutineRunner } from '../../core/routines/routineRunner'
 import type { RoutineEditing } from '../../core/routines/routineEditing'
@@ -74,7 +80,10 @@ import type { WorkflowMessages } from '../../core/workflows/workflowMessages'
 import type { RecordingStore } from '../../core/browser/recordingStore'
 import type { ItemsFeed } from '../itemsFeed'
 import type { JevStore } from '../../core/jev/jevStore'
+import type { LocalServer } from '../../core/local/localServer'
+import type { LocalStore } from '../../core/local/localStore'
 import type { UsageService } from '../../core/usage/usageService'
+import type { WrappedService } from '../../core/wrapped/wrappedService'
 import type { createBrowserApplication } from '../../core/browser/browserApplication'
 import type { DesktopApplication } from '../../core/desktop/desktopApplication'
 import type { PickService } from '../../core/picks/pickService'
@@ -98,8 +107,10 @@ import type { Diagnostics } from '../../core/diagnostics/diagnostics'
 import type { SpendCaps } from '../../core/caps/spendCaps'
 import type { NightShift } from '../../core/nightShift/nightShift'
 import type { IsolationService } from '../../core/isolation/isolationService'
+import type { WebPickStore } from '../../core/webpick/webPickStore'
 import type { PeerStore } from '../../core/peers/peerStore'
 import type { PeerClient } from '../../core/peers/peerClient'
+import type { TeleportService } from '../../core/teleport/teleportService'
 import type { PeersView } from '@zumibot/shared/peers'
 import type { PeerReplies } from '../../core/peers/peerReplies'
 import type { MiniAppBridge } from '../../core/miniapps/miniAppBridge'
@@ -128,6 +139,8 @@ export interface HandlerDeps {
   chats: ChatStore
   settings: SettingsStore
   sidebar: SidebarStore
+  /** The Routines and Workflows columns' sections; tells every tab itself. */
+  listSections: Pick<ListSections, 'get' | 'save' | 'copied'>
   approvals: ApprovalStore
   /**
    * The ACP launches confirmed on this machine (`protocol-launch.json`): Agent Studio's Save is the only place a launch is
@@ -191,6 +204,8 @@ export interface HandlerDeps {
   coachChanged(): void
   /** Reply ratings (docs/architecture/ratings.md); `renameAgent` moves an agent's ratings with it. */
   ratings: Pick<RatingService, 'list' | 'set'> & { renameAgent(from: string, to: string): Promise<void> }
+  /** The user's twin (docs/architecture/twin.md): Settings › Twin. */
+  twin: Pick<import('../../core/twin/twinService').TwinService, 'status' | 'setSettings' | 'entries' | 'review' | 'learnFromHistory'>
   /** Whiteboard mode (docs/architecture/whiteboard.md): per-chat boards stored under `<dataDir>/whiteboards/`. */
   whiteboard: Pick<WhiteboardService, 'get' | 'save' | 'apply'>
   /** Website embeds (docs/architecture/website-embed.md): Settings › Website. */
@@ -220,6 +235,8 @@ export interface HandlerDeps {
   peerAgent?(assignee: string): Promise<{ label: string } | { error: string } | null>
   /** Agents of other servers a card here may go to (docs/architecture/hub.md); absent: none. */
   hubAssignees?(): Promise<HubAssignee[]>
+  /** Clips of finished cards (proof-reel.md). Absent (tests that do not look at it): the methods refuse. */
+  proof?: Pick<ProofService, 'setRecord' | 'record' | 'canRecord' | 'sendBack' | 'host'>
   /** The to-do list; the service itself tells every tab (`todos:changed`) after each change. */
   todos: Pick<
     TodoService,
@@ -241,7 +258,9 @@ export interface HandlerDeps {
     | 'userReopen'
     | 'userMarkShift'
     | 'userSetNightAttempts'
+    | 'userSetFolder'
     | 'userSetPriority'
+    | 'userSetParent'
     | 'userDropTask'
     | 'userStartAttempts'
     | 'userKeepAttempt'
@@ -256,10 +275,14 @@ export interface HandlerDeps {
     Partial<Pick<TodoService, 'setAgentCards'>>
   /** The chats' dispatched agents; the service tells every tab (`dispatch:changed`) about once a second while a turn runs. */
   dispatch: Pick<DispatchService, 'list' | 'get'>
+  /** Recorded-edit attribution, resolved on request. */
+  lineage?: Pick<LineageService, 'files' | 'file'>
   /** Turn X-ray: a reply's timeline, read from the items, dispatch file, audit log, usage records and session logs. */
   xray?: Pick<XrayService, 'get'>
   /** Mission Control's cost of each chat+agent's current or last turn; the service tells every tab (`chats:turnCost`) itself. */
   turnCosts: Pick<TurnCosts, 'list'>
+  /** The time-left hint of each running turn; the service tells every tab (`chats:turnEta`) itself. */
+  turnTimes: Pick<TurnTimes, 'list' | 'renameAgent'>
   /** Background processes; the service tells every tab (`processes:changed`, `processes:output`) itself. */
   processes?: Pick<ProcessService, 'list' | 'read' | 'stop' | 'restart' | 'forget' | 'counts' | 'endChat' | 'removeChat' | 'run'>
   /** A single chat's check command, run after each turn (chat-check.md). */
@@ -286,6 +309,8 @@ export interface HandlerDeps {
   /** Sends a chat push to every tab (the same path ChatService pushes through). */
   push(p: ChatPush): void
   reads: Pick<ReadMarks, 'markUnread'>
+  /** The Welcome back card (`core/welcome/welcomeBack.ts`). */
+  welcome: Pick<WelcomeBack, 'get' | 'active' | 'dismiss'>
   /** The one-line summary at a long unread part's New line (`catchUpService.ts`). */
   catchUps: Pick<CatchUps, 'get'>
   /** The composer's Rewrite: Haiku's clearer version of a draft (`rewriteService.ts`). */
@@ -345,6 +370,8 @@ export interface HandlerDeps {
   claudeProfiles?(): Promise<ClaudeProfile[]>
   switchClaudeProfile?(id: string): Promise<{ restarted: boolean }>
   usage: Pick<UsageService, 'query'>
+  /** ZumiBot Wrapped's recap (wrapped.md); absent in tests that do not look at it (wrapped:get refuses). */
+  wrapped?: Pick<WrappedService, 'get'>
   /** Git worktrees for chats and rooms (`core/git/worktrees.ts`); absent in tests that do not look at them (no chat isolates, no git chip). */
   worktrees?: Pick<WorktreeService, 'topOf' | 'create' | 'status' | 'release' | 'headOf'>
   /** The gh CLI and the pull requests opened from a chat's worktree branch (see review-loop.md); absent without git. */
@@ -355,6 +382,8 @@ export interface HandlerDeps {
   }
   /** The Changes panel's list and diffs (`core/git/changes.ts`); absent in tests that do not look at them. */
   gitChanges?: Pick<GitChangesService, 'list' | 'diff'>
+  /** Guided tours of a chat's diff (`core/tour/tourService.ts`). */
+  tours: Pick<DiffTours, 'get' | 'start' | 'cancel' | 'forget'>
   /** Cross-worktree conflict radar (`core/git/conflictRadar.ts`); absent in tests that do not look at it. */
   conflictRadar?: Pick<ConflictRadar, 'get' | 'chatChanged'>
   // A fixed folder for built-in agents (their chats never ask for one), or null.
@@ -363,6 +392,7 @@ export interface HandlerDeps {
   mode: ServerMode
   // ZUMIBOT_TEST_PICK_FOLDER (read through devEnv): the folder browser is skipped and this one is used.
   testPickFolder: string | null
+  local: { store: Pick<LocalStore, 'status' | 'save'>; check: LocalServer['check'] }
   jev: {
     store: Pick<JevStore, 'status' | 'setKey' | 'setSwitches'>
     check(): Promise<JevCheck>
@@ -410,6 +440,10 @@ export interface HandlerDeps {
     /** An inbound peer's label changed: its agents' names on the board move with it. */
     inboundRenamed?(from: string, to: string): Promise<void>
   }
+  /** Settings › Chrome extension (`webpick:*`). `origin`: the address a pair code carries. Absent: the methods refuse. */
+  webPick?: { store: Pick<WebPickStore, 'view' | 'code' | 'remove'>; origin(): string }
+  /** Moving a chat to a paired server and back. Absent: the methods refuse with a fixed sentence. */
+  teleport?: Pick<TeleportService, 'options' | 'check' | 'move' | 'bringBack' | 'cancel' | 'unlock'>
   /** A card's first-use approval, answered from its chat card. */
   vaultApprovals: Pick<VaultApprovals, 'answer'>
   /** A screen look's Deny or Stop, answered from its chat card (the frame itself goes up over HTTP). Absent in tests that build handlers without it. */

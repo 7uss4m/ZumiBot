@@ -1,3 +1,4 @@
+import type { ProofManifest, ProofSkip } from '@zumibot/shared/proof'
 import type {
   BrowserCommand,
   BrowserConfig,
@@ -47,7 +48,19 @@ export type RawRecEvent = { tabId: string } & (
   | { kind: 'grab'; target: RecTarget; text: string }
   | { kind: 'fileChooser' }
 )
+export type ProofEvent = { kind: 'check'; id: number; text: string[] } | { kind: 'limit' } | { kind: 'failed' }
+export interface ProofClip {
+  kind: 'clip' | 'pictures' | null
+  manifest: ProofManifest
+  steps: { atMs: number | null; skip?: ProofSkip }[]
+}
 export interface BrowserInstance {
+  startProof(o: { dir: string; origin: string; ffmpeg: string | null }, on: (e: ProofEvent) => void): Promise<void>
+  markProof(m: { step: number; state: 'start' | 'done' | 'failed' }): Promise<void>
+  pauseProof(why: 'signIn' | 'control' | 'help' | null): Promise<void>
+  releaseProof(checkId: number, clean: boolean): Promise<void>
+  finishProof(): Promise<ProofClip>
+  readonly scale: number
   readonly generation: string
   isClosed(): boolean
   status(): {
@@ -105,7 +118,21 @@ export interface BrowserViewer {
 export interface BrowserSubscription {
   close(): Promise<void>
 }
+/** Server callbacks for one proof turn; no uploaded media enters this interface. */
+export interface ProofHooks {
+  /** null when the address is allowed, else the sentence the agent gets. */
+  allow(url: string): Promise<string | null>
+  dir: string
+  ffmpeg: string | null
+  step(n: number, state: 'start' | 'done' | 'failed', note?: string): void
+  started(steps: string[]): void
+  finished(clip: ProofClip): Promise<void>
+  none(reason: string): void
+  /** proofStart was refused with this code; the card can name the cause better than the agent. */
+  refused?(code: string): void
+}
 export interface BrowserManager {
+  beginProof(turnId: string, hooks: ProofHooks): () => Promise<void>
   registerTurn(turnId: string, callback: (handoff: BrowserHandoff) => Promise<void>): () => void
   status(agent: string): Promise<BrowserStatus>
   run(owner: BrowserOwner, command: BrowserCommand, signal: AbortSignal): Promise<BrowserResult>

@@ -23,13 +23,13 @@ import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { errorMessage } from '../errors'
 import { HubRetry } from './HubRetry'
+import type { CardEdits } from '../useCardEdits'
 import { agentInk } from '../state/bot'
 import {
   COLLAPSED_KEY,
   COLUMN_LABEL,
   DRAWER_EXPANDED_KEY,
   NO_FILTER,
-  applyOptimisticMoves,
   assigneeLabel,
   avatarInitials,
   boardAssignees,
@@ -37,31 +37,30 @@ import {
   boardCreators,
   cardNeighbors,
   cardStepKey,
-  clearSettledMoves,
   columnOf,
   creatorLabel,
   dropAction,
   familyLines,
+  subtaskCounts,
   filterActive,
   filterCount,
   kanbanOrder,
   parseCollapsed,
-  pendingStatusMap,
   toggleCollapsed,
   type BoardFilter,
-  type CardNeighbors,
-  type PendingMove
+  type CardNeighbors
 } from '../state/todoBoard'
 import { COLUMN_PAGE_SIZE, ESTIMATED_CARD_HEIGHT, nextPageLimit, shouldLoadMore, virtualWindow } from '../state/todoVirtual'
 import { STATE_LABEL, cardStateFromMap, quickFolder, statusTone } from '../state/todoCard'
 import { isRemoteAssignee } from '../state/boardAgents'
 import { ageLabel, isOld } from '../state/todosPage'
-import { GRID_SORT, SHOW_DONE_KEY, gridRows, type GridSort, type TodoView } from '../state/todoGrid'
+import { GRID_SORT, SHOW_DONE_KEY, SHOW_SUBTASKS_KEY, gridRows, type GridSort, type TodoView } from '../state/todoGrid'
 import { Markdown } from './Markdown'
 import { todosPath } from '../state/route'
 import { AssigneeMenu } from './TodoAssignee'
 import { PRIORITY_OPTIONS, PriorityIcon, PriorityTag, priorityName } from './TodoPriority'
 import { TodoCard, TodoCardEnvContext, TodoHints, TodoListContext } from './TodoCard'
+import { MakeSubtaskDialog } from './TodoParent'
 import { TodoFilters } from './TodoFilters'
 import { TodoGrid } from './TodoGrid'
 import { NightShiftPanel } from './NightShiftPanel'
@@ -113,7 +112,20 @@ function saveShowDone(on: boolean): void {
   }
 }
 
-const MOVE_TOAST_MS = 5000
+function loadShowSubtasks(): boolean {
+  try {
+    return localStorage.getItem(SHOW_SUBTASKS_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+function saveShowSubtasks(on: boolean): void {
+  try {
+    localStorage.setItem(SHOW_SUBTASKS_KEY, on ? '1' : '0')
+  } catch {
+    /* not remembered */
+  }
+}
 
 const VIEWS: { view: TodoView; label: string; icon: string }[] = [
   { view: 'kanban', label: 'Kanban', icon: 'M2.5 3h3v10h-3zM6.5 3h3v7h-3zM10.5 3h3v5h-3z' },
@@ -134,8 +146,9 @@ const CollapseIcon = ({ open }: { open: boolean }) => (
 )
 
 interface Props {
-  /** null until the first answer. */
+  /** null until the first answer. Card edits still on their way are already in it (`useCardEdits`). */
   board: Board | null
+  edits: CardEdits
   agents: AgentSummary[]
   chats: ChatMeta[]
   approvals: Record<string, number>
@@ -167,6 +180,7 @@ interface Props {
  */
 export function TodoBoard({
   board,
+  edits,
   agents,
   chats,
   approvals,
@@ -189,26 +203,11 @@ export function TodoBoard({
     setShowDone(on)
     saveShowDone(on)
   }
-  const [error, setError] = useState<string | null>(null)
-  const [moveToast, setMoveToast] = useState<string | null>(null)
-  const moveToastTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => clearTimeout(moveToastTimer.current), [])
-  const showMoveToast = useCallback((msg: string): void => {
-    setMoveToast(msg)
-    clearTimeout(moveToastTimer.current)
-    moveToastTimer.current = setTimeout(() => setMoveToast(null), MOVE_TOAST_MS)
-  }, [])
-  const dismissMoveToast = useCallback((): void => {
-    clearTimeout(moveToastTimer.current)
-    setMoveToast(null)
-  }, [])
-  // Optimistic status moves: cards move immediately on drop/change, and roll back with a toast if the API fails.
-  const [pendingMoves, setPendingMoves] = useState<Record<string, PendingMove>>({})
-  const moveToken = useRef(0)
-  const latestMoveTokenRef = useRef(new Map<string, number>())
-  useEffect(() => {
-    setPendingMoves((cur) => clearSettledMoves(cur))
-  }, [board])
+  const [showSubtasks, setShowSubtasks] = useState(loadShowSubtasks)
+  const toggleSubtasks = (on: boolean): void => {
+    setShowSubtasks(on)
+    saveShowSubtasks(on)
+  }
   // A card nobody has, dropped on To do or In progress: its drawer opens with the assignee picker up, then it moves.
   const [assigning, setAssigning] = useState<{ id: string; then: TodoStatus } | null>(null)
   const [drag, setDrag] = useState<{ id: string; from: TodoStatus } | null>(null)
@@ -223,54 +222,41 @@ export function TodoBoard({
       return next
     })
   }, [])
-  const overrides = useMemo(() => pendingStatusMap(pendingMoves), [pendingMoves])
-  const effectiveBoard = useMemo(() => (board ? applyOptimisticMoves(board, pendingMoves) : null), [board, pendingMoves])
-  const allItems = useMemo(() => (effectiveBoard ? [...effectiveBoard.open, ...effectiveBoard.done] : []), [effectiveBoard])
+  const { overrides } = edits
+  const allItems = useMemo(() => (board ? [...board.open, ...board.done] : []), [board])
   const allItemsRef = useRef(allItems)
   allItemsRef.current = allItems
   const families = useMemo(() => familyLines(allItems), [allItems])
+  const counts = useMemo(() => subtaskCounts(allItems), [allItems])
   const agentByName = useMemo(() => new Map(agents.map((a) => [a.name, a])), [agents])
   const chatById = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats])
   const cols = useMemo(
-    () => (effectiveBoard ? boardColumns(effectiveBoard, chats, approvals, filter, overrides) : null),
-    [effectiveBoard, chats, approvals, filter, overrides]
+    () => (board ? boardColumns(board, chats, approvals, filter, overrides, showSubtasks) : null),
+    [board, chats, approvals, filter, overrides, showSubtasks]
   )
-  const creators = useMemo(() => boardCreators(effectiveBoard), [effectiveBoard])
-  const assignees = useMemo(() => boardAssignees(effectiveBoard), [effectiveBoard])
+  const creators = useMemo(() => boardCreators(board), [board])
+  const assignees = useMemo(() => boardAssignees(board), [board])
   const filtering = filterActive(filter)
   const filterKey = `${filter.text}\0${filter.creator}\0${filter.assignee}\0${filter.priority}`
   // A phone folds the filters behind the head's Filters button, so the board keeps the screen; they start open while
   // one is set (filters outlive the page), so a filtered board never hides why.
   const [toolsOpen, setToolsOpen] = useState(filtering)
   const filtersSet = filterCount(filter)
-  const listEnv = useMemo(() => ({ chatId: null, onRefresh }), [onRefresh])
   const openItem = useMemo(
-    () => (openId === null || !effectiveBoard ? null : (allItems.find((i) => i.id === openId) ?? null)),
-    [openId, effectiveBoard, allItems]
+    () => (openId === null || !board ? null : (allItems.find((i) => i.id === openId) ?? null)),
+    [openId, board, allItems]
   )
   // The grid's sort lives here, so the drawer steps through the rows in the order the table shows them.
   const [sort, setSort] = useState<GridSort>(GRID_SORT)
   const order = useMemo(() => {
-    if (!effectiveBoard || !cols) return []
+    if (!board || !cols) return []
     return view === 'grid'
-      ? gridRows(effectiveBoard, chats, approvals, filter, sort, showDone, overrides).map((r) => r.item.id)
+      ? gridRows(board, chats, approvals, filter, sort, showDone, overrides, showSubtasks).map((r) => r.item.id)
       : kanbanOrder(cols)
-  }, [effectiveBoard, cols, view, chats, approvals, filter, sort, showDone, overrides])
+  }, [board, cols, view, chats, approvals, filter, sort, showDone, overrides, showSubtasks])
   const neighbors = useMemo(() => cardNeighbors(order, openId), [order, openId])
 
-  const run = useCallback(
-    async (what: () => Promise<unknown>): Promise<void> => {
-      setError(null)
-      try {
-        await what()
-      } catch (e) {
-        setError(errorMessage(e))
-      }
-      onRefresh()
-    },
-    [onRefresh]
-  )
-  /** A card going to `to`: an optimistic move (rolls back with a toast on failure), or the assignee picker when nobody has it. */
+  /** A card going to `to`: a move, or the assignee picker when nobody has it. */
   const moveCard = useCallback(
     (item: TodoItem, from: TodoStatus, to: TodoStatus): void => {
       const act = dropAction(item, from, to)
@@ -280,36 +266,9 @@ export function TodoBoard({
         onOpen(item.id)
         return
       }
-      const token = ++moveToken.current
-      const at = Date.now()
-      latestMoveTokenRef.current.set(item.id, token)
-      setError(null)
-      setPendingMoves((cur) => ({ ...cur, [item.id]: { to: act.to, token, at, settled: false } }))
-      void api.todos.move(item.id, act.to).then(
-        () => {
-          if (latestMoveTokenRef.current.get(item.id) !== token) return
-          setPendingMoves((cur) => {
-            const entry = cur[item.id]
-            if (!entry || entry.token !== token) return cur
-            return { ...cur, [item.id]: { ...entry, settled: true } }
-          })
-          onRefresh()
-        },
-        (e) => {
-          if (latestMoveTokenRef.current.get(item.id) !== token) return
-          setPendingMoves((cur) => {
-            const entry = cur[item.id]
-            if (!entry || entry.token !== token) return cur
-            const next = { ...cur }
-            delete next[item.id]
-            return next
-          })
-          showMoveToast(`Failed to update task: ${errorMessage(e)}`)
-          onRefresh()
-        }
-      )
+      edits.move(item, act.to)
     },
-    [onOpen, onRefresh, showMoveToast]
+    [onOpen, edits]
   )
 
   const chatsRef = useRef(chats)
@@ -317,28 +276,24 @@ export function TodoBoard({
   /** The assignee menu's pick: an agent gets the folder the drawer's picker would start at, without asking. */
   const assignCard = useCallback(
     (item: TodoItem, who: string | null): void => {
-      void run(async () => {
-        let folder: string | null = null
-        if (who !== null && who !== 'user') {
-          // An agent on another server (hub.md) never gets a folder of this one: its own card's, else that server's suggestion.
-          const near = isRemoteAssignee(who)
-            ? item.assignee === who
-              ? (item.folder ?? null)
-              : null
-            : quickFolder(item, who, chatsRef.current.find((c) => c.id === item.from.chatId) ?? null)
-          folder = near ?? (await api.app.newChatFolder(who))
-        }
-        await api.todos.assign(item.id, who, folder)
-      })
+      const agent = who !== null && who !== 'user'
+      const chat = chatsRef.current.find((c) => c.id === item.from.chatId) ?? null
+      // An agent on another server (hub.md) never gets a folder of this one: its own card's, else that server's suggestion.
+      const folder = !agent ? null : isRemoteAssignee(who) ? (item.assignee === who ? (item.folder ?? null) : null) : quickFolder(item, chat)
+      edits.assign(item, who, folder)
     },
-    [run]
+    [edits]
   )
 
-  const priorityCard = useCallback(
-    (item: TodoItem, p: TodoPriority | null): void => {
-      void run(() => api.todos.setPriority(item.id, p))
+  // The card whose main task is being picked.
+  const [linking, setLinking] = useState<TodoItem | null>(null)
+  const closeLinking = useCallback(() => setLinking(null), [])
+  const parentCard = useCallback(
+    (item: TodoItem): void => {
+      if (item.parentId === undefined) setLinking(item)
+      else edits.setParent(item, null)
     },
-    [run]
+    [edits]
   )
 
   const openIdRef = useRef(openId)
@@ -353,10 +308,12 @@ export function TodoBoard({
     },
     [onOpen]
   )
+  // onOpen lets the drawer's Subtasks list open one subtask's card in place of the main task's.
+  const listEnv = useMemo(() => ({ chatId: null, onRefresh, onOpen: openCard }), [onRefresh, openCard])
   const removeCard = useCallback(
     (item: TodoItem): void => {
       if (openIdRef.current === item.id) onOpen(null)
-      void removeActionRef.current(item)
+      removeActionRef.current(item)
     },
     [onOpen]
   )
@@ -410,14 +367,14 @@ export function TodoBoard({
             <h2>To-dos</h2>
             <span className="todos-page-who">Every task, wherever it was made</span>
           </div>
-          {effectiveBoard && (
+          {board && (
             <span className="count-badge todos-page-count" data-testid="board-open-count">
-              {effectiveBoard.open.length} open
+              {board.open.length} open
             </span>
           )}
           <span className="grow" />
           <NightShiftPanel
-            board={effectiveBoard}
+            board={board}
             agents={agents}
             nightAgents={nightAgents}
             chats={chats}
@@ -471,25 +428,28 @@ export function TodoBoard({
             assignees={assignees}
             creators={creators}
             folded={!toolsOpen}
+            showSubtasks={showSubtasks}
+            onShowSubtasks={toggleSubtasks}
             {...(view === 'grid' ? { showDone, onShowDone: showCompleted } : {})}
           />
         </div>
-        {(error || actions.error) && (
+        {actions.error && (
           <div className="side-error todo-error" role="alert" data-testid="board-error">
-            {error ?? actions.error}
+            {actions.error}
           </div>
         )}
-        {cols === null || effectiveBoard === null ? (
+        {cols === null || board === null ? (
           <div className="file-note" data-testid="board-loading">
             Loading…
           </div>
         ) : view === 'grid' ? (
           <TodoGrid
-            board={effectiveBoard}
+            board={board}
             chats={chats}
             approvals={approvals}
             filter={filter}
             showDone={showDone}
+            showSubtasks={showSubtasks}
             onShowDone={showCompleted}
             sort={sort}
             onSort={setSort}
@@ -500,11 +460,11 @@ export function TodoBoard({
             onMove={moveCard}
             agents={agents}
             onAssign={assignCard}
-            onPriority={priorityCard}
+            onPriority={edits.setPriority}
             overrides={overrides}
             onRemove={(ids) => {
               if (openId !== null && ids.includes(openId)) onOpen(null)
-              void actions.removeIds(ids)
+              actions.removeIds(ids)
             }}
           />
         ) : (
@@ -514,11 +474,9 @@ export function TodoBoard({
               const canDrop = drag !== null && drag.from !== col
               const folded = collapsed.includes(col)
               // Done counts every done card, also the older ones not loaded, unless a filter picks among them.
-              const count = col === 'done' && !filtering ? effectiveBoard.doneTotal : items.length
+              const count = col === 'done' && !filtering ? board.doneTotal : items.length
               const olderDone =
-                col === 'done' && !filtering && effectiveBoard.doneTotal > effectiveBoard.done.length
-                  ? effectiveBoard.doneTotal - effectiveBoard.done.length
-                  : 0
+                col === 'done' && !filtering && board.doneTotal > board.done.length ? board.doneTotal - board.done.length : 0
               return (
                 <BoardColumn
                   key={col}
@@ -534,6 +492,7 @@ export function TodoBoard({
                   draggingId={drag?.from === col ? drag.id : null}
                   openId={openId}
                   families={families}
+                  counts={counts}
                   agents={agents}
                   agentByName={agentByName}
                   chatById={chatById}
@@ -543,7 +502,8 @@ export function TodoBoard({
                   onOpen={openCard}
                   onRemove={removeCard}
                   onAssign={assignCard}
-                  onPriority={priorityCard}
+                  onPriority={edits.setPriority}
+                  onParent={parentCard}
                   onDragStart={onDragStart}
                   onDragEnd={end}
                   onDragOverCol={onDragOverCol}
@@ -571,9 +531,7 @@ export function TodoBoard({
             item={openItem}
             loaded={board !== null}
             assignThen={assigning?.id === openId ? assigning.then : null}
-            colOverride={overrides?.[openId] ?? null}
             neighbors={neighbors}
-            onMove={moveCard}
             onStep={(id) => {
               setAssigning(null)
               onOpen(id)
@@ -583,31 +541,62 @@ export function TodoBoard({
               onOpen(null)
             }}
             onRemove={(item) => {
-              void actions.remove(item)
+              actions.remove(item)
               onOpen(null)
             }}
           />
         )}
+        {linking !== null && <MakeSubtaskDialog item={linking} items={allItems} edits={edits} onClose={closeLinking} />}
         <TodoUndoToast actions={actions} />
-        {moveToast !== null && (
-          <div
-            className={actions.undo ? 'todo-toast board-move-toast above-undo' : 'todo-toast board-move-toast'}
-            role="alert"
-            data-testid="board-move-toast"
-          >
-            <span>{moveToast}</span>
-            <button
-              type="button"
-              className="icon-btn board-move-toast-close"
-              aria-label="Dismiss"
-              data-testid="board-move-toast-close"
-              onClick={dismissMoveToast}
-            >
-              ✕
-            </button>
-          </div>
-        )}
       </section>
+    </TodoListContext.Provider>
+  )
+}
+
+const NO_NEIGHBORS: CardNeighbors = { prev: null, next: null, index: -1, total: 0 }
+
+/**
+ * One card's drawer over another page (a chat, the Inbox): what a card's link opens there, so the page stays put. The
+ * same drawer as the board's, with no stepping (there is no view order). Kept mounted with no card (`taskId` null) so a removal's Undo outlives the drawer it closed.
+ */
+export function CardDialog({
+  taskId,
+  board,
+  onRefresh,
+  onClose
+}: {
+  taskId: string | null
+  board: Board | null
+  onRefresh: () => void
+  onClose: () => void
+}) {
+  const actions = useTodoActions(null, onRefresh)
+  const item = useMemo(() => (board ? ([...board.open, ...board.done].find((i) => i.id === taskId) ?? null) : null), [board, taskId])
+  const listEnv = useMemo(() => ({ chatId: null, onRefresh }), [onRefresh])
+  return (
+    <TodoListContext.Provider value={listEnv}>
+      {taskId !== null && (
+        <div className="card-dialog" data-testid="card-dialog">
+          <div className="board-scrim" data-testid="card-dialog-scrim" aria-hidden="true" onClick={onClose} />
+          <CardDrawer
+            item={item}
+            loaded={board !== null}
+            assignThen={null}
+            neighbors={NO_NEIGHBORS}
+            onStep={() => undefined}
+            onClose={onClose}
+            onRemove={(it) => {
+              actions.remove(it)
+              onClose()
+            }}
+          />
+        </div>
+      )}
+      {actions.undo && (
+        <div className="card-dialog-undo">
+          <TodoUndoToast actions={actions} />
+        </div>
+      )}
     </TodoListContext.Provider>
   )
 }
@@ -664,6 +653,7 @@ interface BoardColumnProps {
   draggingId: string | null
   openId: string | null
   families: ReadonlyMap<string, string>
+  counts: ReadonlyMap<string, { done: number; total: number }>
   agents: AgentSummary[]
   agentByName: ReadonlyMap<string, AgentSummary>
   chatById: ReadonlyMap<string, ChatMeta>
@@ -674,6 +664,7 @@ interface BoardColumnProps {
   onRemove: (item: TodoItem) => void
   onAssign: (item: TodoItem, who: string | null) => void
   onPriority: (item: TodoItem, p: TodoPriority | null) => void
+  onParent: (item: TodoItem) => void // picks a main task, or takes a subtask out of its own
   onDragStart: (e: DragEvent, item: TodoItem, from: TodoStatus) => void
   onDragEnd: () => void
   onDragOverCol: (col: TodoStatus) => void
@@ -694,6 +685,7 @@ const BoardColumn = memo(function BoardColumn({
   draggingId,
   openId,
   families,
+  counts,
   agents,
   agentByName,
   chatById,
@@ -704,6 +696,7 @@ const BoardColumn = memo(function BoardColumn({
   onRemove,
   onAssign,
   onPriority,
+  onParent,
   onDragStart,
   onDragEnd,
   onDragOverCol,
@@ -915,6 +908,7 @@ const BoardColumn = memo(function BoardColumn({
                     key={item.id}
                     item={item}
                     family={families.get(item.id) ?? null}
+                    progress={counts.get(item.id) ?? null}
                     col={col}
                     agents={agents}
                     assignedAgent={item.assignee && item.assignee !== 'user' ? agentByName.get(item.assignee) : undefined}
@@ -926,6 +920,7 @@ const BoardColumn = memo(function BoardColumn({
                     onRemove={onRemove}
                     onAssign={onAssign}
                     onPriority={onPriority}
+                    onParent={onParent}
                     onDragStart={onDragStart}
                     onDragEnd={onDragEnd}
                     onMeasure={onMeasure}
@@ -938,6 +933,7 @@ const BoardColumn = memo(function BoardColumn({
                 <BoardCard
                   item={pinnedDragItem}
                   family={families.get(pinnedDragItem.id) ?? null}
+                  progress={counts.get(pinnedDragItem.id) ?? null}
                   col={col}
                   agents={agents}
                   assignedAgent={
@@ -951,6 +947,7 @@ const BoardColumn = memo(function BoardColumn({
                   onRemove={onRemove}
                   onAssign={onAssign}
                   onPriority={onPriority}
+                  onParent={onParent}
                   onDragStart={onDragStart}
                   onDragEnd={onDragEnd}
                   onMeasure={onMeasure}
@@ -978,6 +975,7 @@ const BoardColumn = memo(function BoardColumn({
 const BoardCard = memo(function BoardCard({
   item,
   family,
+  progress,
   col,
   agents,
   assignedAgent,
@@ -989,12 +987,14 @@ const BoardCard = memo(function BoardCard({
   onRemove,
   onAssign,
   onPriority,
+  onParent,
   onDragStart,
   onDragEnd,
   onMeasure
 }: {
   item: TodoItem
   family: string | null // Subtask of X, or n/m subtasks done
+  progress: { done: number; total: number } | null // a main task's subtasks, drawn as a bar
   col: TodoStatus
   agents: AgentSummary[]
   assignedAgent: AgentSummary | undefined
@@ -1006,6 +1006,7 @@ const BoardCard = memo(function BoardCard({
   onRemove: (item: TodoItem) => void
   onAssign: (item: TodoItem, who: string | null) => void
   onPriority: (item: TodoItem, p: TodoPriority | null) => void
+  onParent: (item: TodoItem) => void // picks a main task, or takes a subtask out of its own
   onDragStart: (e: DragEvent, item: TodoItem, from: TodoStatus) => void
   onDragEnd: () => void
   onMeasure: (id: string, el: HTMLElement | null) => void
@@ -1072,9 +1073,26 @@ const BoardCard = memo(function BoardCard({
         >
           <Markdown text={item.text} inline />
           <TodoHints item={item} />
-          {family !== null && (
+          {item.parentId !== undefined && family !== null && (
             <div className="board-card-family" data-testid="board-card-family">
               {family}
+            </div>
+          )}
+          {progress !== null && (
+            <div className="board-card-progress" data-testid="board-card-progress">
+              <span className="board-card-progress-label">
+                {progress.done}/{progress.total}
+              </span>
+              <span
+                className="board-card-progress-bar"
+                role="progressbar"
+                aria-label="Subtasks done"
+                aria-valuemin={0}
+                aria-valuemax={progress.total}
+                aria-valuenow={progress.done}
+              >
+                <span style={{ width: `${Math.round((progress.done / progress.total) * 100)}%` }} />
+              </span>
             </div>
           )}
         </div>
@@ -1139,6 +1157,19 @@ const BoardCard = memo(function BoardCard({
                     {p === (item.priority ?? null) && <span aria-hidden="true">{' ✓'}</span>}
                   </button>
                 ))}
+              {progress === null && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="board-menu-parent"
+                  onClick={() => {
+                    setMenu(false)
+                    onParent(item)
+                  }}
+                >
+                  {item.parentId === undefined ? 'Make a subtask of…' : 'Make a task of its own'}
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -1219,9 +1250,7 @@ function CardDrawer({
   item,
   loaded,
   assignThen,
-  colOverride,
   neighbors,
-  onMove,
   onStep,
   onClose,
   onRemove
@@ -1229,9 +1258,7 @@ function CardDrawer({
   item: TodoItem | null
   loaded: boolean
   assignThen: TodoStatus | null
-  colOverride: TodoStatus | null
   neighbors: CardNeighbors
-  onMove: (item: TodoItem, from: TodoStatus, to: TodoStatus) => void
   onStep: (id: string) => void
   onClose: () => void
   onRemove: (item: TodoItem) => void
@@ -1276,7 +1303,7 @@ function CardDrawer({
     ref.current?.focus()
   }, [item?.id])
   const env = useContext(TodoCardEnvContext)
-  const col = colOverride ?? (item && env ? columnOf(item, env.chats, env.approvals) : null)
+  const col = item && env ? (env.edits.overrides?.[item.id] ?? columnOf(item, env.chats, env.approvals)) : null
   // Two columns only where the CSS lays them out: expanded, on a window wide enough.
   const wideWindow = useWideWindow()
   const wide = expanded && wideWindow
@@ -1382,14 +1409,7 @@ function CardDrawer({
       </header>
       {item ? (
         // Keyed by card and the drop that asks who, so a new drop opens the picker again.
-        <TodoCard
-          key={`${item.id}:${assignThen ?? ''}`}
-          item={item}
-          assignThen={assignThen}
-          drawer={{ wide }}
-          colOverride={colOverride}
-          onMove={onMove}
-        />
+        <TodoCard key={`${item.id}:${assignThen ?? ''}`} item={item} assignThen={assignThen} drawer={{ wide }} />
       ) : (
         loaded && <p className="file-note">This card was removed, or is an older done one the board does not load.</p>
       )}

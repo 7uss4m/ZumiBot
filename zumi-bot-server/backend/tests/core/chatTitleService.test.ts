@@ -76,7 +76,7 @@ test('the Settings switch off stops the automatic title but not Rename with AI',
   await s.idle('c1')
   expect(name).not.toHaveBeenCalled()
   expect(meta.titlePending).toBe(true)
-  expect((await s.rename('c1')).title).toBe('Login redirect loop')
+  expect((await s.rename('c1'))!.title).toBe('Login redirect loop')
 })
 
 test('skips chats answered away from the composer', async () => {
@@ -130,8 +130,8 @@ test('Rename with AI names any chat, even one renamed by hand, and aborts an aut
   name.mockResolvedValueOnce('Stale cookie redirect')
   const saved = await s.rename('c1')
   expect(autoSignal.aborted).toBe(true)
-  expect(saved.title).toBe('Stale cookie redirect')
-  expect(saved.titlePending).toBeUndefined()
+  expect(saved!.title).toBe('Stale cookie redirect')
+  expect(saved!.titlePending).toBeUndefined()
   expect(pushes.at(-1)).toEqual({ chatId: 'c1', kind: 'meta', meta: saved })
 })
 
@@ -161,4 +161,20 @@ test('close aborts a call out and stores nothing', async () => {
   expect(signal.aborted).toBe(true)
   expect(meta.titlePending).toBe(true)
   expect(pushes).toEqual([])
+})
+
+test('private titles never send text while ordinary titles still do', async () => {
+  meta.private = true
+  items[0] = { type: 'user', id: 'u', text: 'private-unique-title', ts: 0 }
+  const s = service()
+  await s.idle('c1')
+  expect(meta.title).toBe('private-unique-title')
+  expect(meta.titlePending).toBeUndefined()
+  expect(await s.rename('c1')).toBeNull()
+  expect(JSON.stringify(name.mock.calls)).not.toContain('private-unique-title')
+  meta.private = undefined
+  meta.titlePending = true
+  items[0] = { type: 'user', id: 'u', text: 'ordinary-unique-title', ts: 0 }
+  await s.idle('c1')
+  expect(JSON.stringify(name.mock.calls)).toContain('ordinary-unique-title')
 })

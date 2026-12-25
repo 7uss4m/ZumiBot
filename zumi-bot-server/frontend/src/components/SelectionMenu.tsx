@@ -173,6 +173,8 @@ interface Props {
   onQuote?: () => void
   /** Absent while nothing can be sent (offline, no claude) or on user bubbles. */
   onExplain?: () => void
+  /** Opens attribution for selected lines on the new side. */
+  onLineage?: () => void
   /** Absent outside a diff with line numbers: a review comment needs a line range to pin itself to. */
   onComment?: () => void
   /** Sends the highlighted text to the task board / Night Shift popover. */
@@ -180,7 +182,7 @@ interface Props {
 }
 
 /** The menu over selected text: quote it into the draft, ask the agent to explain it, send to board, or comment on a diff's lines. */
-export function SelectionMenu({ selection, onQuote, onExplain, onComment, onSendToBoard }: Props) {
+export function SelectionMenu({ selection, onQuote, onExplain, onComment, onSendToBoard, onLineage }: Props) {
   const { rect } = selection
   const ref = useRef<HTMLDivElement>(null)
   useFitInViewport(ref, selection)
@@ -213,6 +215,11 @@ export function SelectionMenu({ selection, onQuote, onExplain, onComment, onSend
         <button type="button" data-testid="selection-send-to-board" onClick={onSendToBoard}>
           <BoardIcon />
           Send to board
+        </button>
+      )}
+      {onLineage && (
+        <button type="button" onClick={onLineage}>
+          Why this line?
         </button>
       )}
       {onComment && (

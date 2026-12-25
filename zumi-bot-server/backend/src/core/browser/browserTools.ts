@@ -114,13 +114,58 @@ const definitions: [string, BrowserCommand['op'], string, Record<string, unknown
   ],
   ['release', 'release', 'Release this turn’s browser lease after use.', {}, []]
 ]
+const proofDefinitions: typeof definitions = [
+  [
+    'proof_start',
+    'proofStart',
+    'Call after starting the app to begin proof filming. ZumiBot records; nothing can be uploaded. Give steps numbered from 1. Starting closes open browser tabs.',
+    {
+      url: str(8192),
+      steps: { type: 'array', minItems: 1, maxItems: 8, items: str(80) },
+      width: { type: 'integer', minimum: VMIN.width, maximum: VMAX.width },
+      height: { type: 'integer', minimum: VMIN.height, maximum: VMAX.height }
+    },
+    ['url', 'steps']
+  ],
+  [
+    'proof_step',
+    'proofStep',
+    'Call start before performing a step, then done or failed when its result is visible. Steps are numbered from 1. ZumiBot records; nothing can be uploaded.',
+    {
+      step: { type: 'integer', minimum: 1, maximum: 8 },
+      state: { type: 'string', enum: ['start', 'done', 'failed'] },
+      note: { type: 'string', maxLength: 300 }
+    },
+    ['step', 'state']
+  ],
+  [
+    'proof_finish',
+    'proofFinish',
+    'Call after the last step to finish the proof. ZumiBot records and saves the clip; nothing can be uploaded. Steps are numbered from 1.',
+    {},
+    []
+  ],
+  [
+    'proof_none',
+    'proofNone',
+    'Call when no UI can be demonstrated, with a short reason. ZumiBot records; nothing can be uploaded. Steps are numbered from 1.',
+    { reason: str(300) },
+    ['reason']
+  ]
+]
+const toolDefinitions = [...definitions, ...proofDefinitions]
+export const proofTools = proofDefinitions.map(([name, , description, properties, required]) => ({
+  name: `browser_${name}`,
+  description,
+  inputSchema: { type: 'object' as const, properties, required, additionalProperties: false }
+}))
 export const browserTools = definitions.map(([name, , description, properties, required]) => ({
   name: `browser_${name}`,
   description,
   inputSchema: { type: 'object' as const, properties, required, additionalProperties: false }
 }))
 export function browserToolCommand(name: string, args: unknown): BrowserCommand {
-  const definition = definitions.find((d) => `browser_${d[0]}` === name)
+  const definition = toolDefinitions.find((d) => `browser_${d[0]}` === name)
   if (!definition || !args || typeof args !== 'object' || Array.isArray(args) || 'op' in args) throw new Error('Invalid browser tool')
   const command = parseBrowserCommand({ ...args, op: definition[1] })
   // The replay ops are the server's own: no tool maps to one, and this stays so if a definition ever pointed at one.

@@ -11,7 +11,7 @@
   min-height: 34px;
   overflow-y: auto;
   margin: 0 auto 6px;
-  padding: 6px 24px 6px 42px;
+  padding: 6px 24px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -43,11 +43,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-@media (max-width: 640px) {
-  .cold-notice {
-    width: calc(100% - 32px);
-  }
 }
 /* The thread shrinks first (its basis is 0) but keeps about two lines in view above the tray: 72px less its padding. */
 .chat > .messages {
@@ -81,7 +76,7 @@
   gap: 6px;
   width: 100%;
   min-height: 22px;
-  padding: 2px 8px;
+  padding: 2px 8px 2px 0;
   border: none;
   border-radius: 6px;
   background: none;
@@ -120,12 +115,12 @@
   width: 100%;
   max-width: 1008px;
   margin: 0 auto 6px;
-  padding: 4px 24px 4px 42px;
+  padding: 4px 24px;
   color: var(--fg-muted);
   font-size: 12.5px;
 }
 .pausing-line .spinner {
-  margin: 0 2.5px;
+  margin: 0 2.5px 0 0;
 }
 /* A queued message: a hollow circle where a member row's icon goes, its text on one line, then its reply and file marks. */
 .task-row {
@@ -133,7 +128,7 @@
   align-items: center;
   gap: 8px;
   min-height: 28px;
-  padding: 2px 4px 2px 8px;
+  padding: 2px 4px 2px 0;
   border-radius: 9px;
   font-size: 12.5px;
 }
@@ -144,7 +139,7 @@
   flex: none;
   width: 10px;
   height: 10px;
-  margin: 0 3px;
+  margin: 0 3px 0 0;
   border: 1.5px solid var(--fg-muted);
   border-radius: 50%;
 }
@@ -153,7 +148,7 @@
   flex: none;
   width: 10px;
   height: 10px;
-  margin: 0 3px;
+  margin: 0 3px 0 0;
   border-radius: 50%;
   background: var(--accent);
 }

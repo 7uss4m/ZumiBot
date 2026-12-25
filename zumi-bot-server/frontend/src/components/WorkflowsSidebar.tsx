@@ -5,6 +5,9 @@ import { runLabel } from '../state/promptFields'
 import { recentRuns, runStatusLabel, workflowRows } from '../state/workflowEditor'
 import { costText, progressText } from '../state/workflowRun'
 import { runTag } from '../state/workflowTriggers'
+import { listOrder } from '../state/listSections'
+import type { StoredLayout } from '../useSidebarLayout'
+import { NewSectionButton, SectionedList, useSections } from './SectionedList'
 import { Glyph } from './Sidebar'
 import { TriggerKindIcon } from './WorkflowIcons'
 import { WatchFilterBar, useWatchFilter } from './WatchFilterBar'
@@ -13,6 +16,8 @@ interface Props {
   open: boolean
   onClose: () => void
   snapshot: WorkflowsSnapshot
+  /** The user's sections and order. */
+  layout: StoredLayout
   /** Epoch ms from the caller; the run times follow it. */
   now: number
   selectedId: string | null
@@ -26,6 +31,8 @@ interface Props {
 /** The Workflows column, in the sidebar's place: each workflow with its switch and last run's dot, and the selected one's runs. */
 export function WorkflowsSidebar(p: Props) {
   const [filter, setFilter] = useWatchFilter('workflows')
+  const sections = useSections(p.layout)
+  const ids = useMemo(() => listOrder(p.snapshot.workflows), [p.snapshot.workflows])
   const rows = useMemo(() => workflowRows(p.snapshot, filter), [p.snapshot, filter])
   const [switching, setSwitching] = useState<ReadonlySet<string>>(new Set())
   const runs = p.selectedId === null ? [] : recentRuns(p.snapshot, p.selectedId)
@@ -64,6 +71,7 @@ export function WorkflowsSidebar(p: Props) {
         >
           <Glyph name="plus" />
         </button>
+        <NewSectionButton sections={sections} />
         <button
           type="button"
           className="head-btn nav-close"
@@ -77,78 +85,88 @@ export function WorkflowsSidebar(p: Props) {
       </div>
       <WatchFilterBar value={filter} onChange={setFilter} label="Show workflows" />
       <nav className="agent-list routine-list" aria-label="Workflows">
-        {rows.map((r) => {
-          const selected = r.id === p.selectedId
-          return (
-            <div key={r.id} className="wf-row-group">
-              <div
-                className={selected ? 'wf-row selected' : 'wf-row'}
-                data-testid="workflow-row"
-                data-workflow-id={r.id}
-                data-dot={r.dot ?? ''}
-                data-enabled={r.enabled ? 'true' : 'false'}
-              >
-                <button
-                  type="button"
-                  className="routine-row"
-                  aria-current={selected && p.selectedRunId === null ? 'page' : undefined}
-                  onClick={() => p.onOpen(r.id)}
+        <SectionedList
+          sections={sections}
+          ids={ids}
+          rows={rows}
+          searching={false}
+          noun="workflows"
+          waiting={(id) => (p.snapshot.runs[id] ?? []).some((run) => run.status === 'waiting')}
+        >
+          {(r, more) => {
+            const selected = r.id === p.selectedId
+            return (
+              <>
+                <div
+                  className={selected ? 'wf-row selected' : 'wf-row'}
+                  data-testid="workflow-row"
+                  data-workflow-id={r.id}
+                  data-dot={r.dot ?? ''}
+                  data-enabled={r.enabled ? 'true' : 'false'}
                 >
-                  <span className="routine-ic">
-                    <TriggerKindIcon kind={r.trigger} />
-                  </span>
-                  <span className="routine-text">
-                    <span className="routine-name">
-                      <span className="routine-name-text">{r.name}</span>
-                      {r.watch && (
-                        <span className="rt-watch-badge" data-testid="workflow-watch-badge">
-                          Watch
-                        </span>
-                      )}
-                      {r.dot && (
-                        <span
-                          className={`routine-dot ${r.dot}`}
-                          role="img"
-                          aria-label={`Last run: ${runStatusLabel(r.dot)}`}
-                          data-tip={`Last run: ${runStatusLabel(r.dot)}`}
-                        />
-                      )}
+                  <button
+                    type="button"
+                    className="routine-row"
+                    aria-current={selected && p.selectedRunId === null ? 'page' : undefined}
+                    onClick={() => p.onOpen(r.id)}
+                  >
+                    <span className="routine-ic">
+                      <TriggerKindIcon kind={r.trigger} />
                     </span>
-                    <span className="routine-sub">{r.summary}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="switch"
-                  className="wf-row-switch"
-                  data-testid="workflow-row-enabled"
-                  aria-checked={r.enabled}
-                  aria-label={`${r.name}: ${r.enabled ? 'on' : 'off'}`}
-                  data-tip={r.enabled ? 'On' : 'Off'}
-                  disabled={switching.has(r.id)}
-                  onClick={() => toggle(r.id, !r.enabled)}
-                >
-                  <span className="wf-row-knob" />
-                </button>
-              </div>
-              {selected && runs.length > 0 && (
-                <ul className="wf-runs" data-testid="workflow-runs" aria-label="Recent runs">
-                  {runs.map((run) => (
-                    <li key={run.id}>
-                      <WorkflowRunRow
-                        run={run}
-                        now={p.now}
-                        timeZone={timeZone}
-                        selected={run.id === p.selectedRunId}
-                        onOpen={() => p.onOpenRun(r.id, run.id)}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )
-        })}
+                    <span className="routine-text">
+                      <span className="routine-name">
+                        <span className="routine-name-text">{r.name}</span>
+                        {r.watch && (
+                          <span className="rt-watch-badge" data-testid="workflow-watch-badge">
+                            Watch
+                          </span>
+                        )}
+                        {r.dot && (
+                          <span
+                            className={`routine-dot ${r.dot}`}
+                            role="img"
+                            aria-label={`Last run: ${runStatusLabel(r.dot)}`}
+                            data-tip={`Last run: ${runStatusLabel(r.dot)}`}
+                          />
+                        )}
+                      </span>
+                      <span className="routine-sub">{r.summary}</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    className="wf-row-switch"
+                    data-testid="workflow-row-enabled"
+                    aria-checked={r.enabled}
+                    aria-label={`${r.name}: ${r.enabled ? 'on' : 'off'}`}
+                    data-tip={r.enabled ? 'On' : 'Off'}
+                    disabled={switching.has(r.id)}
+                    onClick={() => toggle(r.id, !r.enabled)}
+                  >
+                    <span className="wf-row-knob" />
+                  </button>
+                  {more}
+                </div>
+                {selected && runs.length > 0 && (
+                  <ul className="wf-runs" data-testid="workflow-runs" aria-label="Recent runs">
+                    {runs.map((run) => (
+                      <li key={run.id}>
+                        <WorkflowRunRow
+                          run={run}
+                          now={p.now}
+                          timeZone={timeZone}
+                          selected={run.id === p.selectedRunId}
+                          onOpen={() => p.onOpenRun(r.id, run.id)}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )
+          }}
+        </SectionedList>
         {rows.length === 0 && (
           <p className="routine-empty">
             {filter !== 'all' && p.snapshot.workflows.length > 0 ? 'No workflows match.' : 'No workflows yet. Press + to add one.'}

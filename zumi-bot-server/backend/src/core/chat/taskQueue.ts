@@ -1,3 +1,4 @@
+import { isLocked, TELEPORT_TEXT } from '@zumibot/shared/teleport'
 import type { SentCommand } from '@zumibot/shared/commands'
 import { RESUME_TEXT } from '@zumibot/shared/pause'
 import type { CapPause } from '@zumibot/shared/spendCaps'
@@ -247,6 +248,19 @@ export class TaskQueue {
 
   constructor(private d: TaskQueueDeps) {}
 
+  exclusive<T>(chatId: string, fn: (meta: ChatMeta) => Promise<T>): Promise<T> {
+    return this.serial(
+      chatId,
+      async () => {
+        const meta = await this.d.store.get(chatId)
+        if (!meta) throw new Error(`Chat not found: ${chatId}`)
+        if (this.busy(chatId) || meta.inFlight || meta.compacting) throw new Error('Chat is busy')
+        return fn(meta)
+      },
+      false
+    )
+  }
+
   /**
    * Queues while the chat runs or older tasks wait (a paused group's held tasks don't count), else sends as today.
    * A paused (or pausing) chat starts nothing by itself: a routine's message waits there, held, for Resume, while the
@@ -347,6 +361,7 @@ export class TaskQueue {
         !paused &&
         !isGroup(meta) &&
         !meta.compacting &&
+        !meta.proofTurn &&
         meta.resume === undefined &&
         !command &&
         !todo &&
@@ -489,35 +504,39 @@ export class TaskQueue {
    */
   pause(chatId: string, cap?: CapPause): Promise<void> {
     const { store, chats, groups } = this.d
-    return this.serial(chatId, async () => {
-      if (!(await chats.canPause(chatId))) throw new Error(PAUSE_UNAVAILABLE)
-      if (!this.busy(chatId)) throw new Error('Chat is not running')
-      const meta = await store.get(chatId)
-      if (!meta) throw new Error(`Chat not found: ${chatId}`)
-      // A compaction has no pause hook and lands no pause.
-      if (this.compacts.has(chatId) || meta.compacting || meta.group?.active.some((a) => a.compacting))
-        throw new Error('Chat is compacting')
-      if (meta.pause !== undefined) throw new Error('Chat is already paused')
-      // Stored before the flag: before a spawn ChatService drops a flag the stored state does not back. Held at once,
-      // even with an empty tray, so a restart mid-pause keeps the tray held and what is sent meanwhile waits too.
-      // A spend cap's pause keeps why, for the notice it lands with and for the limit Resume raises.
-      const set = await store.patchInPlace(chatId, (cur) =>
-        cur.pause === undefined ? { pause: 'pausing', held: true, ...(cap ? { pauseCap: cap } : {}) } : null
-      )
-      if (!set) throw new Error(`Chat not found: ${chatId}`)
-      // Snapshot active members before cancellation can finish their turns.
-      if (isGroup(meta)) groups.requestPause(chatId)
-      try {
-        // A cap's flag holds its word for the hook; the user's own Pause calls it as it always did.
-        await (cap ? chats.setPauseFlag(chatId, true, true) : chats.setPauseFlag(chatId, true))
-      } catch (e) {
-        // The stored state still lands the pause when the reply ends; only the wrap-up isn't hurried.
-        logCode('writing the pause flag failed:', e)
-      }
-      // Read again: the run may have ended and pushed `paused` meanwhile, which a stale `pausing` must not cover up.
-      const fresh = await store.get(chatId)
-      if (fresh) this.pushMeta(fresh)
-    })
+    return this.serial(
+      chatId,
+      async () => {
+        if (!(await chats.canPause(chatId))) throw new Error(PAUSE_UNAVAILABLE)
+        if (!this.busy(chatId)) throw new Error('Chat is not running')
+        const meta = await store.get(chatId)
+        if (!meta) throw new Error(`Chat not found: ${chatId}`)
+        // A compaction has no pause hook and lands no pause.
+        if (this.compacts.has(chatId) || meta.compacting || meta.group?.active.some((a) => a.compacting))
+          throw new Error('Chat is compacting')
+        if (meta.pause !== undefined) throw new Error('Chat is already paused')
+        // Stored before the flag: before a spawn ChatService drops a flag the stored state does not back. Held at once,
+        // even with an empty tray, so a restart mid-pause keeps the tray held and what is sent meanwhile waits too.
+        // A spend cap's pause keeps why, for the notice it lands with and for the limit Resume raises.
+        const set = await store.patchInPlace(chatId, (cur) =>
+          cur.pause === undefined ? { pause: 'pausing', held: true, ...(cap ? { pauseCap: cap } : {}) } : null
+        )
+        if (!set) throw new Error(`Chat not found: ${chatId}`)
+        // Snapshot active members before cancellation can finish their turns.
+        if (isGroup(meta)) groups.requestPause(chatId)
+        try {
+          // A cap's flag holds its word for the hook; the user's own Pause calls it as it always did.
+          await (cap ? chats.setPauseFlag(chatId, true, true) : chats.setPauseFlag(chatId, true))
+        } catch (e) {
+          // The stored state still lands the pause when the reply ends; only the wrap-up isn't hurried.
+          logCode('writing the pause flag failed:', e)
+        }
+        // Read again: the run may have ended and pushed `paused` meanwhile, which a stale `pausing` must not cover up.
+        const fresh = await store.get(chatId)
+        if (fresh) this.pushMeta(fresh)
+      },
+      false
+    )
   }
 
   /**
@@ -737,51 +756,56 @@ export class TaskQueue {
     if (this.down) return
     let again = false
     try {
-      const started = await this.serial(chatId, async (): Promise<Started | null> => {
-        if (this.down) return null // closed while this waited for the lock
-        if (this.busy(chatId)) return null // its run's idle, or the dispatch's own pump, comes later
-        // The idle that woke this pump also started the usage limit check: a wait it stores must stop the next task.
-        await this.d.limitChecked?.(chatId)
-        if (this.down || this.busy(chatId)) return null
-        const meta = await this.d.store.get(chatId)
-        if (!meta) return null
-        // A Pause pressed as the reply ended, after the end looked for one: it lands here, on the idle chat.
-        if (meta.pause === 'pausing') {
-          await this.land(chatId)
-          return null
-        }
-        if (meta.pause) return null // paused: nothing starts by itself, held or not, until Resume or the user's own message
-        if (!meta.tasks?.length) return null
-        // Held: the tasks wait for the user (Send now, or a message of their own; also after a restart). A Run result's
-        // task is never held, since the user cannot see it to let it go: the oldest of those goes on.
-        const oldestRun = () => meta.tasks?.find((t) => t.run !== undefined)?.id
-        let runId = meta.held ? oldestRun() : undefined
-        if (meta.held && runId === undefined) return null
-        // A usage limit wait: its continue goes first, at the reset (or on Continue now), and the tasks follow its turn.
-        if (meta.resume) return null
-        // The hop cap paused the room for the user: its tasks wait for a message, as held ones do. A Run result is let in,
-        // as submit lets one into the idle room.
-        if (runId === undefined && isGroup(meta) && (await this.paused(chatId))) {
-          runId = oldestRun()
-          if (runId === undefined) return null
-        }
-        const { task, meta: rest } = runId !== undefined ? await this.d.store.dropTask(chatId, runId) : await this.d.store.takeTask(chatId)
-        if (!task) return null // dropped meanwhile
-        // A guest's message that waited while the cap ran out, or that Turbo or a cap the engine cannot count now refuses: its turn
-        // never starts. The guest sees why; the rest of the tray goes on.
-        if (task.guest) {
-          const stop = await this.guestStopped(rest)
-          if (stop !== null) {
-            await this.dropGuest(rest, stop)
-            again = true
+      const started = await this.serial(
+        chatId,
+        async (): Promise<Started | null> => {
+          if (this.down) return null // closed while this waited for the lock
+          if (this.busy(chatId)) return null // its run's idle, or the dispatch's own pump, comes later
+          // The idle that woke this pump also started the usage limit check: a wait it stores must stop the next task.
+          await this.d.limitChecked?.(chatId)
+          if (this.down || this.busy(chatId)) return null
+          const meta = await this.d.store.get(chatId)
+          if (!meta || isLocked(meta)) return null
+          // A Pause pressed as the reply ended, after the end looked for one: it lands here, on the idle chat.
+          if (meta.pause === 'pausing') {
+            await this.land(chatId)
             return null
           }
-        }
-        // Launched before the push, so a failed push can't lose the task it already took.
-        const started = this.launchTask(rest, task)
-        this.pushMeta(rest)
-        return started
-      })
+          if (meta.pause) return null // paused: nothing starts by itself, held or not, until Resume or the user's own message
+          if (!meta.tasks?.length) return null
+          // Held: the tasks wait for the user (Send now, or a message of their own; also after a restart). A Run result's
+          // task is never held, since the user cannot see it to let it go: the oldest of those goes on.
+          const oldestRun = () => meta.tasks?.find((t) => t.run !== undefined)?.id
+          let runId = meta.held ? oldestRun() : undefined
+          if (meta.held && runId === undefined) return null
+          // A usage limit wait: its continue goes first, at the reset (or on Continue now), and the tasks follow its turn.
+          if (meta.resume) return null
+          // The hop cap paused the room for the user: its tasks wait for a message, as held ones do. A Run result is let in,
+          // as submit lets one into the idle room.
+          if (runId === undefined && isGroup(meta) && (await this.paused(chatId))) {
+            runId = oldestRun()
+            if (runId === undefined) return null
+          }
+          const { task, meta: rest } =
+            runId !== undefined ? await this.d.store.dropTask(chatId, runId) : await this.d.store.takeTask(chatId)
+          if (!task) return null // dropped meanwhile
+          // A guest's message that waited while the cap ran out, or that Turbo or a cap the engine cannot count now refuses: its turn
+          // never starts. The guest sees why; the rest of the tray goes on.
+          if (task.guest) {
+            const stop = await this.guestStopped(rest)
+            if (stop !== null) {
+              await this.dropGuest(rest, stop)
+              again = true
+              return null
+            }
+          }
+          // Launched before the push, so a failed push can't lose the task it already took.
+          const started = this.launchTask(rest, task)
+          this.pushMeta(rest)
+          return started
+        },
+        false
+      )
       void started?.run.catch(failed)
       if (again) void this.pump(chatId)
     } catch (e) {
@@ -934,8 +958,12 @@ export class TaskQueue {
   }
 
   // Busy checks and run starts of one chat go one at a time, so two sends can't both see it idle.
-  private serial<T>(chatId: string, fn: () => Promise<T>): Promise<T> {
-    const run = (this.locks.get(chatId) ?? Promise.resolve()).then(fn)
+  private serial<T>(chatId: string, fn: () => Promise<T>, gate = true): Promise<T> {
+    const run = (this.locks.get(chatId) ?? Promise.resolve()).then(async () => {
+      const meta = gate ? await this.d.store.get(chatId) : null
+      if (meta && isLocked(meta)) throw new Error(TELEPORT_TEXT.locked)
+      return fn()
+    })
     const tail = run.catch(() => {})
     this.locks.set(chatId, tail)
     void tail.then(() => {

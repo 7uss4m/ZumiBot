@@ -1,3 +1,4 @@
+import { isPrivateChat, PRIVATE_PR_REFUSAL } from '@zumibot/shared/privateChat'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -93,6 +94,7 @@ export class PullRequests {
 
   /** Pushes the branch and opens the pull request. Every refusal is checked again here: the client is never trusted. */
   async createPr(chatId: string, input: { title: string; body: string; draft: boolean; footer?: string; base?: string }): Promise<ChatPr> {
+    if (isPrivateChat(await this.d.store.get(chatId))) throw new Error(PRIVATE_PR_REFUSAL)
     const title = input.title.replace(/\s+/g, ' ').trim().slice(0, PR_TITLE_MAX)
     if (title === '') throw new Error('A pull request needs a title.')
     const wt = await this.pushable(chatId)

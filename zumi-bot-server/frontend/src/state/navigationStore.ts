@@ -122,6 +122,8 @@ export interface NavigationState {
   // A search hit waiting for its chat's view to mount: a request already there when the list mounts reads as handled.
   // No query: the Audit log's Show in chat, which opens the tool runs the call sits in.
   jump: JumpTarget | null
+  // The searchable shortcut reference.
+  shortcutSheet: boolean
   // The Ctrl+K palette.
   palette: boolean
 }
@@ -175,6 +177,7 @@ export function createInitialNavigationState(parsed: ParsedLocation, savedRailMo
     voicePage: parsed.voice,
     missionPage: parsed.mission,
     jump: null,
+    shortcutSheet: false,
     palette: false
   }
 }
@@ -959,6 +962,7 @@ export interface NavigationStore {
   setMissionPage(missionPage: MissionPageState | null): void
   setJump(jump: JumpTarget | null): void
   setPalette(palette: boolean): void
+  setShortcutSheet(open: boolean): void
   togglePalette(): void
   dismissNavAndMission(): void
   openSettings(section: SettingsSection, usageChat?: string | null, navOpen?: boolean): void
@@ -1043,6 +1047,7 @@ export function createNavigationStore(deps: NavigationStoreDeps): NavigationStor
     setMissionPage: (missionPage) => set(applyMissionPage(state, missionPage)),
     setJump: (jump) => set(applyJump(state, jump)),
     setPalette: (palette) => set(applyPalette(state, palette)),
+    setShortcutSheet: (shortcutSheet) => set({ ...state, shortcutSheet }),
     togglePalette: () => set(applyTogglePalette(state)),
     dismissNavAndMission: () => set(applyDismissNavAndMission(state)),
     openSettings: (section, usageChat, navOpen) => set(applyOpenSettings(state, section, usageChat, navOpen)),

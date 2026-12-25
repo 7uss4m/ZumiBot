@@ -5,7 +5,7 @@
 // permission requests itself when asked, but the CLI does not ask for them). No model, quota or personal HOME is used.
 //
 // The user message carries PROCESS_SCENARIO:<base64 JSON> {log, steps}. Steps:
-//   {tool: 'start' | 'list' | 'logs' | 'wait' | 'stop', args, save?}   args may hold {$id: '<saved name>'} for a process id
+//   {tool: 'start' | 'list' | 'logs' | 'wait' | 'stop' | 'offer_preview', args, save?}   args may hold {$id: '<saved name>'} for a process id
 //   {argv: true}                                                         records which servers and ask rules the run got
 // Saved results, denials and errors are appended to `log` as JSON lines. A process id a start returned is saved under
 // `save` in the log, and a later step's {$id} reads it back from there (each turn is its own process).
@@ -151,6 +151,7 @@ if (argv.includes('--json-schema')) {
         assert.deepEqual((await bridge.request('tools/list', {})).tools.map((t) => t.name).sort(), [
           'list',
           'logs',
+          'offer_preview',
           'start',
           'stop',
           'wait'

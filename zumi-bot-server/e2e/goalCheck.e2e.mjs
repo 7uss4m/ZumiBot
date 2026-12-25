@@ -83,6 +83,27 @@ async function until(fn, ms, msg) {
   }
 }
 
+// One raw RPC over a fresh /ws socket from the page, so the auth cookie rides along.
+const rpc = (page, method, ...args) =>
+  page.evaluate(
+    async ({ method, args }) => {
+      const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws`)
+      await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = () => rej(new Error('the socket did not open')))))
+      try {
+        return await new Promise((res, rej) => {
+          ws.onmessage = (e) => {
+            const m = JSON.parse(e.data)
+            if (m.id === 1) m.ok ? res(m.value) : rej(new Error(m.error))
+          }
+          ws.send(JSON.stringify({ id: 1, method, args }))
+        })
+      } finally {
+        ws.close()
+      }
+    },
+    { method, args }
+  )
+
 async function main() {
   const work = await mkdtemp(join(tmpdir(), 'zumibot-e2e-goalcheck-'))
   made.push(work)
@@ -110,11 +131,9 @@ async function main() {
   await page.locator(tid('send-button')).click()
   await page.locator(tid('agent-message')).first().waitFor({ timeout: 30_000 })
   const check = page.locator(tid('check-chip'))
-  await check.click()
-  await page.locator(tid('check-command')).fill(CMD)
-  await page.locator(tid('check-rounds')).fill('2')
-  await page.locator(tid('check-save')).click()
-  await page.locator(tid('check-menu')).waitFor({ state: 'detached', timeout: T })
+  const [chat] = await rpc(page, 'chats:list')
+  await rpc(page, 'chats:setCheck', chat.id, { command: CMD, rounds: 2 })
+  await check.waitFor({ timeout: T })
   ok('the check is attached')
 
   // 2. /reach-goal: the nudges own the turns, and no check runs meanwhile

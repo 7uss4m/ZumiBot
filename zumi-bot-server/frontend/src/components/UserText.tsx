@@ -3,6 +3,7 @@ import type { JSONContent } from '@tiptap/core'
 import type { AgentSummary } from '@zumibot/shared/types'
 import { fromMarkdown } from '../state/composerMarkdown'
 import { mentionSegments } from '../state/groupChat'
+import { splitAtCommand } from '../state/commandBubble'
 import { MentionText } from './Mention'
 
 /** A chat's handles and agents, for mention chips. */
@@ -20,7 +21,12 @@ export interface UserLead {
   node: ReactNode
 }
 
-function inline(nodes: JSONContent[], mentions: UserMentions | null, leads: readonly UserLead[] = []): ReactNode[] {
+/** A chip for a command written mid-text, drawn once, in place of its first `/name` outside code. */
+interface InlineSlot {
+  lead: UserLead | null
+}
+
+function inline(nodes: JSONContent[], mentions: UserMentions | null, leads: readonly UserLead[] = [], slot?: InlineSlot): ReactNode[] {
   return nodes.map((n, i) => {
     let text = n.text ?? ''
     const chips: ReactNode[] = []
@@ -34,16 +40,29 @@ function inline(nodes: JSONContent[], mentions: UserMentions | null, leads: read
       }
     }
     if (n.marks?.some((m) => m.type === 'code')) return <code key={i}>{text}</code>
-    const rest = mentions ? (
-      <MentionText
-        key={i}
-        segments={mentionSegments(text, mentions.members, mentions.everyone)}
-        agents={mentions.agents}
-        members={mentions.memberAgents}
-      />
-    ) : (
-      text
-    )
+    const plain = (t: string, key: number | string): ReactNode =>
+      mentions ? (
+        <MentionText
+          key={key}
+          segments={mentionSegments(t, mentions.members, mentions.everyone)}
+          agents={mentions.agents}
+          members={mentions.memberAgents}
+        />
+      ) : (
+        t
+      )
+    const at = slot?.lead ? splitAtCommand(text, slot.lead.name) : null
+    let rest: ReactNode
+    if (at && slot?.lead) {
+      rest = (
+        <Fragment key={i}>
+          {plain(at[0], 'b')}
+          {slot.lead.node}
+          {plain(at[1], 'a')}
+        </Fragment>
+      )
+      slot.lead = null
+    } else rest = plain(text, i)
     return chips.length > 0 ? (
       <Fragment key={i}>
         {chips.map((c, k) => (
@@ -60,11 +79,11 @@ function inline(nodes: JSONContent[], mentions: UserMentions | null, leads: read
   })
 }
 
-function blocks(nodes: JSONContent[] = [], mentions: UserMentions | null, leads?: readonly UserLead[]): ReactNode[] {
+function blocks(nodes: JSONContent[] = [], mentions: UserMentions | null, leads?: readonly UserLead[], slot?: InlineSlot): ReactNode[] {
   return nodes.map((n, i) => {
     switch (n.type) {
       case 'paragraph':
-        return <p key={i}>{n.content ? inline(n.content, mentions, i === 0 ? leads : undefined) : <br />}</p>
+        return <p key={i}>{n.content ? inline(n.content, mentions, i === 0 ? leads : undefined, slot) : <br />}</p>
       case 'codeBlock':
         return (
           <pre key={i}>
@@ -72,17 +91,17 @@ function blocks(nodes: JSONContent[] = [], mentions: UserMentions | null, leads?
           </pre>
         )
       case 'blockquote':
-        return <blockquote key={i}>{blocks(n.content, mentions)}</blockquote>
+        return <blockquote key={i}>{blocks(n.content, mentions, undefined, slot)}</blockquote>
       case 'bulletList':
-        return <ul key={i}>{blocks(n.content, mentions)}</ul>
+        return <ul key={i}>{blocks(n.content, mentions, undefined, slot)}</ul>
       case 'orderedList':
         return (
           <ol key={i} start={Number(n.attrs?.start ?? 1)}>
-            {blocks(n.content, mentions)}
+            {blocks(n.content, mentions, undefined, slot)}
           </ol>
         )
       case 'listItem':
-        return <li key={i}>{blocks(n.content, mentions)}</li>
+        return <li key={i}>{blocks(n.content, mentions, undefined, slot)}</li>
       default:
         return null
     }
@@ -93,7 +112,18 @@ function blocks(nodes: JSONContent[] = [], mentions: UserMentions | null, leads?
  * A sent message drawn the way the composer showed it, read with the composer's own markdown: lines, `-` and `1.`
  * lists, `code` and code blocks. Other markdown stays as typed. @mentions outside code are chips.
  */
-export function UserText({ text, mentions, leads }: { text: string; mentions: UserMentions | null; leads?: readonly UserLead[] }) {
+export function UserText({
+  text,
+  mentions,
+  leads,
+  inlineLead
+}: {
+  text: string
+  mentions: UserMentions | null
+  leads?: readonly UserLead[]
+  /** A command chip for a `/name` written mid-text (not leading): it stands in for the first one outside code. */
+  inlineLead?: UserLead
+}) {
   const doc = useMemo(() => fromMarkdown(text.replace(/^\n+|\n+$/g, '')), [text])
-  return <div className="sent-text">{blocks(doc.content, mentions, leads)}</div>
+  return <div className="sent-text">{blocks(doc.content, mentions, leads, { lead: inlineLead ?? null })}</div>
 }

@@ -43,7 +43,8 @@ export async function serveBrowserIpc(options: {
   )
   const sockets = new Set<Socket>(),
     turns = new Map<string, BrowserTurn>(),
-    usedTurnIds = new Set<string>()
+    usedTurnIds = new Set<string>(),
+    proofTurns = new Set<string>()
   let closed = false,
     closing: Promise<void> | undefined
   const server = createServer((socket) => {
@@ -122,6 +123,10 @@ export async function serveBrowserIpc(options: {
         send(socket, { type: 'result', id, error: true })
         return
       }
+      if (command.op.startsWith('proof') && !proofTurns.has(owner.turnId)) {
+        send(socket, { type: 'result', id, result: { ok: false, code: 'proof_off', message: 'Proof tools work only during a proof turn' } })
+        return
+      }
       const controller = new AbortController()
       requests.set(id, controller)
       void (async () => {
@@ -152,12 +157,17 @@ export async function serveBrowserIpc(options: {
   }
   return {
     socketPath,
-    async createBrowserTurn(owner: BrowserOwner, onHandoff: (handoff: BrowserHandoff) => Promise<void>): Promise<BrowserTurn> {
+    async createBrowserTurn(
+      owner: BrowserOwner,
+      onHandoff: (handoff: BrowserHandoff) => Promise<void>,
+      turnOptions: { proof?: true } = {}
+    ): Promise<BrowserTurn> {
       owner = { ...owner }
       if (closed || usedTurnIds.has(owner.turnId)) throw unavailable()
       const runtime = options.runtime ?? resolveBrowserRuntime()
       if (!isAbsolute(runtime.bridgeEntry) || !isAbsolute(runtime.node)) throw unavailable()
       usedTurnIds.add(owner.turnId)
+      if (turnOptions.proof) proofTurns.add(owner.turnId)
       const grant = capabilities.issue(owner)
       let unregister: () => void
       try {
@@ -170,7 +180,7 @@ export async function serveBrowserIpc(options: {
         name: 'zumibot_browser',
         command: runtime.node,
         args: [runtime.bridgeEntry],
-        passEnv: ['ZUMIBOT_BROWSER_CAPABILITY', 'ZUMIBOT_BROWSER_IPC'],
+        passEnv: ['ZUMIBOT_BROWSER_CAPABILITY', 'ZUMIBOT_BROWSER_IPC', ...(turnOptions.proof ? ['ZUMIBOT_BROWSER_PROOF'] : [])],
         fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
         timeoutMs: 86400000,
         ...httpSpec(httpUrl, 'ZUMIBOT_BROWSER_CAPABILITY')
@@ -180,6 +190,7 @@ export async function serveBrowserIpc(options: {
         mcp,
         args: ['--mcp-config', JSON.stringify(claudeMcpConfig(mcp)), '--no-chrome'],
         env: {
+          ...(turnOptions.proof ? { ZUMIBOT_BROWSER_PROOF: '1' } : {}),
           ZUMIBOT_BROWSER_CAPABILITY: grant.token,
           ZUMIBOT_BROWSER_IPC: socketPath,
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
@@ -192,6 +203,7 @@ export async function serveBrowserIpc(options: {
             try {
               await manager.endTurn(owner.turnId)
             } finally {
+              proofTurns.delete(owner.turnId)
               unregister()
               if (turns.get(owner.turnId) === turn) turns.delete(owner.turnId)
             }

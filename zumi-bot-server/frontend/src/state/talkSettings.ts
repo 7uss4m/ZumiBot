@@ -1,11 +1,11 @@
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { isRemoteAgent } from '@zumibot/shared/engine'
+import { isUserOnlyAgent } from '@zumibot/shared/engine'
 import { TALK_PHRASES_MAX } from '@zumibot/shared/voice'
 import type { AgentSummary } from '@zumibot/shared/types'
 
 /** What a voice request can go to: a loadable agent that is not Zumi Bot (chats:createVoice refuses it) nor a remote one (speech is never sent off this machine by a name). */
 export function talkAgents(agents: readonly AgentSummary[]): AgentSummary[] {
-  return agents.filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && !isRemoteAgent(a))
+  return agents.filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && !isUserOnlyAgent(a))
 }
 
 /** The agents whose alias lists the page shows: the usable ones, plus any that still hold aliases but are gone (so they can be removed). */

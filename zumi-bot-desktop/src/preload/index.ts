@@ -95,6 +95,7 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     } | null> => ipcRenderer.invoke('pages:getError'),
     setUrl: (url: string): Result => ipcRenderer.invoke('pages:setUrl', String(url)),
     setPort: (port: number): Result => ipcRenderer.invoke('pages:setPort', Number(port)),
+    forceRestart: (): Result => ipcRenderer.invoke('pages:forceRestart'),
     help: (topic: string): void => ipcRenderer.send('pages:help', String(topic)), // a guide page; main maps the topic to a fixed URL
     retry: (): void => ipcRenderer.send('pages:retry'),
     switchServer: (): void => ipcRenderer.send('pages:switch'), // opens the server manager

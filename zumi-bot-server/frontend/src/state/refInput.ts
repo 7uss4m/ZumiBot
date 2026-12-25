@@ -1,4 +1,5 @@
 // Pure helpers for the `#` picker of the composer: a chat or a board card whose snapshot rides along as a .md file.
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import { isArchived } from '@zumibot/shared/archive'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { REF_QUERY_MAX, type RefTarget } from '@zumibot/shared/refs'
@@ -44,8 +45,8 @@ export function refOptions(query: string, src: RefSource): RefOption[] {
   const q = words(query)
   const max = q.length === 0 ? EMPTY_MAX : QUERY_MAX
   const chats = src.chats
-    // Never a website visitor's chat (`embed`): its words are not the owner's to hand to an agent.
-    .filter((c) => c.id !== src.current && !isArchived(c) && !c.embed)
+    // Never a website visitor's chat (`embed`): its words are not the owner's to hand to an agent. Nor a private one: they would leave its local model.
+    .filter((c) => c.id !== src.current && !isArchived(c) && !c.embed && !isPrivateChat(c))
     .filter((c) => matches(q, words(c.agentName === '' ? c.title : `${c.title} ${displayName(c.agentName)}`)))
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, max)

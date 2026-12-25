@@ -416,6 +416,54 @@ own container, where agents run arbitrary `Bash`:
 A check inside the running container, with the local profile up, shows exactly two listeners —
 `0.0.0.0:8443` (Caddy, published to `127.0.0.1` on the host only) and `127.0.0.1:4317` (the server).
 
+### Live preview links
+
+For subdomain previews, create a wildcard DNS A record `*.preview.example.com` pointing to the
+server's public IPv4 address (and AAAA only if IPv6 reaches it). Keep the preview parent domain
+different from the main ZumiBot host. Set `ZUMIBOT_PREVIEW_DOMAIN=preview.example.com` in the
+server environment; for a host install use the systemd drop-in described below. Give Caddy the
+same environment variable in its own service, then uncomment the wildcard site in its Caddyfile.
+The global `on_demand_tls` ask URL must use the backend's loopback port, currently 4317.
+Caddy issues one certificate per live preview label on first access; the loopback
+`/__zumi/tls-ask` endpoint refuses unknown labels. Ports 80 and 443 must reach Caddy.
+Let's Encrypt allows roughly 50 new certificates per week per registered domain, shared with
+other hosts under that domain. Frequent new previews/public links can exhaust that allowance;
+restarting a dev server keeps its label. nginx instead needs a wildcard DNS-01 certificate:
+use the DNS-plugin command and commented server block in `deploy/nginx-zumibot.conf`, substituting
+your provider and the certificate paths certbot actually reports. Arrange renewal and nginx reload.
+
+For Docker's `domain` profile, uncomment `ZUMIBOT_PREVIEW_DOMAIN` in `.env` and create
+`docker-compose.override.yml` beside the signed bundle's compose file:
+
+```yaml
+services:
+  zumibot:
+    environment:
+      ZUMIBOT_PREVIEW_DOMAIN: ${ZUMIBOT_PREVIEW_DOMAIN:?Set the preview parent domain}
+  caddy:
+    environment:
+      ZUMIBOT_PREVIEW_DOMAIN: ${ZUMIBOT_PREVIEW_DOMAIN:?Set the preview parent domain}
+```
+
+Uncomment the wildcard block in `docker/Caddyfile` only after setting that variable, then run
+`docker compose up -d --force-recreate zumibot caddy`. Compose loads this override automatically;
+the signed compose file and pinned Caddy image stay unchanged. Leaving the block commented keeps
+previews disabled even if the variable is absent. To disable previews again, comment the block and
+remove the override's preview entries and `.env` setting before recreating both services.
+Bundle updates replace `docker/Caddyfile`, so reapply the wildcard activation after an update;
+the custom override stays beside the bundle.
+
+Host installs without wildcard DNS can instead set `ZUMIBOT_PREVIEW_PORTS=9100-9109`, leave
+`ZUMIBOT_PREVIEW_DOMAIN` unset, and enable the commented Caddy block enumerating ports 9100–9109. Replace its
+certificate/key placeholders with the main host's certificate paths (readable by Caddy), and keep
+those files renewed. Open only the chosen TCP range in the host and provider firewalls, forwarding
+to Caddy, while the backend remains on loopback. Some networks block these ports. Cookies ignore
+ports, so port previews have weaker cookie isolation than separate hosts. Docker/local-profile
+port publishing and Tailscale per-slot forwarding are a follow-up; `Caddyfile.local` is unchanged.
+
+After upgrading an HTTPS server, everyone signs in again once: the session cookie changes from
+`cb_session` to the host-only `__Host-cb_session` (the guest cookie gains the same prefix).
+
 ### The image
 
 `Dockerfile`, three stages, all on `node:22-bookworm-slim` **pinned by digest** (`scratch` for the middle one).
@@ -751,6 +799,8 @@ copy of the installer saved in `<dir>`). It swaps the build in place:
   `ZUMIBOT_INSTALL_DIR=<dir>`, which is how the server knows it was installed this way.
 
 ### Service environment (drop-ins)
+
+The unit sets `OOMPolicy=continue`: an agent's background process (see [Background processes](processes.md)) runs in the unit's cgroup, and systemd's default `stop` took the whole server down (every open send refused with "Server is shutting down", then a restart) when the kernel OOM-killed one `ng serve`. With `continue` only that process dies.
 
 The unit file is rewritten whenever an update changes it, so a setting put in it can be lost. Put your own environment variables in a systemd drop-in instead: `systemctl --user edit zumibot` creates `~/.config/systemd/user/zumibot.service.d/override.conf`, where `[Service]` and `Environment=NAME=value` lines go, then `systemctl --user restart zumibot`. `install.sh` only rewrites the unit file, so the drop-in survives updates, and the in-app Update leaves it alone too. This is where `ZUMIBOT_CODEX_BIN`, `ZUMIBOT_BROWSER_EXECUTABLE_PATH`, the desktop program overrides, `ZUMIBOT_SIDE_HOSTS` (extra hosts for Antigravity's and Grok's read-only runs, see [Protocol engines](protocol-engines.md)) and `ZUMIBOT_VAULT_KEY_FILE` go. The updater's own unit (`zumibot-updater-<stamp>`, see [Updates](updates.md)) does not read a drop-in; it is passed `ZUMIBOT_DATA_DIR` only.
 

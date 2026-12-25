@@ -47,6 +47,7 @@ it('lists the to-do tools and returns the service answer or its error text', asy
   const ipc = await serveTodoIpc({
     service: service as never,
     watches: {} as never,
+    reminders: {} as never,
     runtime: { node: process.execPath, todoBridgeEntry: join(artifact, 'todoBridge.mjs'), electronNode: false }
   })
   const turn = ipc.createTodoTurn({ chatId: 'c1', agent: () => 'ann', turn: 't1', label: 'l' })
@@ -74,6 +75,7 @@ it('lists the to-do tools and returns the service answer or its error text', asy
       'list',
       'list_watches',
       'ready_for_review',
+      'remind',
       'remove',
       'stop_watch',
       'watch'

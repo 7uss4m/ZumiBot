@@ -16,6 +16,7 @@ import {
   type QuestionPick
 } from '../state/questions'
 import { coarsePointer } from '../media'
+import { twinCardLine } from '../state/twin'
 import { Markdown } from './Markdown'
 
 interface Props {
@@ -25,6 +26,17 @@ interface Props {
 }
 
 const pickLabel = (q: Question, i: number): string => (q.header !== '' ? q.header : `Question ${i + 1}`)
+
+/** The twin's part in this card: thinking, answered for the user, or passed to them (twin.md). */
+function TwinLine({ item }: { item: ApprovalItem }) {
+  const line = twinCardLine(item.twin, item.status)
+  if (line === null) return null
+  return (
+    <div className="question-twin" data-testid="question-twin" data-state={item.twin?.state}>
+      {line}
+    </div>
+  )
+}
 
 const QuestionIcon = () => (
   <span className="question-icon" aria-hidden="true">
@@ -76,6 +88,7 @@ export function QuestionCard({ item, chatRunning, onAnswer }: Props) {
           <QuestionIcon />
           <div className="question-head">{heading}</div>
         </div>
+        <TwinLine item={item} />
         {questions.map((q) => {
           const pick = shownAnswer(q, item.answers?.[q.text])
           return (
@@ -171,6 +184,7 @@ export function QuestionCard({ item, chatRunning, onAnswer }: Props) {
         <QuestionIcon />
         <div className="question-head">{heading}</div>
       </div>
+      <TwinLine item={item} />
       {!singleQuestion && (
         <div className="question-tabs">
           {questions.map((qq, i) => {

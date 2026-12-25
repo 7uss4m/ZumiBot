@@ -1,3 +1,4 @@
+import { PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { spawn } from 'node:child_process'
 import { MATERIAL_RULE } from '@zumibot/shared/workflowTemplate'
 import { BARE_CALLS_MAX, CONDITION_TIMEOUT_MS, LLM_TIMEOUT_MS, OUTPUT_MAX, type Effort, type ModelAlias } from '@zumibot/shared/workflows'
@@ -90,11 +91,16 @@ export class BareCalls {
 
   constructor(private readonly d: BareCallsDeps) {}
 
-  llm(o: { model: ModelAlias; effort?: Effort; system?: string; prompt: string }, signal: AbortSignal): Promise<BareResult> {
+  llm(
+    o: { source: 'private' | 'open'; model: ModelAlias; effort?: Effort; system?: string; prompt: string },
+    signal: AbortSignal
+  ): Promise<BareResult> {
+    if (o.source === 'private') return Promise.resolve({ ok: false, limit: null, error: PRIVATE_REFUSAL })
     return this.call(llmArgs(o.model, o.effort, o.system), o.prompt, this.d.llmTimeoutMs ?? LLM_TIMEOUT_MS, signal)
   }
 
-  condition(o: { model: ModelAlias; prompt: string }, signal: AbortSignal): Promise<BareResult> {
+  condition(o: { source: 'private' | 'open'; model: ModelAlias; prompt: string }, signal: AbortSignal): Promise<BareResult> {
+    if (o.source === 'private') return Promise.resolve({ ok: false, limit: null, error: PRIVATE_REFUSAL })
     return this.call(conditionArgs(o.model), o.prompt, this.d.conditionTimeoutMs ?? CONDITION_TIMEOUT_MS, signal, true)
   }
 

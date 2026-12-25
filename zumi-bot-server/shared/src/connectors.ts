@@ -570,6 +570,7 @@ export const CONNECTOR_TEXT = {
   grok: 'Grok agents cannot use claude.ai connectors.',
   acp: 'ACP agents cannot use claude.ai connectors.',
   agui: 'Remote agents cannot use claude.ai connectors.',
+  local: 'Local agents cannot use claude.ai connectors.',
   zumiBot: 'Zumi Bot never uses connectors.',
   cacheNote: 'Turning a connector on or off for an agent makes its next message re-read its whole context once.',
   onFor: (names: readonly string[]): string => (names.length === 0 ? 'Off for every agent' : `On for ${names.join(', ')}`),
@@ -602,6 +603,8 @@ export function connectorEngineNote(engine: Engine): string | null {
       return CONNECTOR_TEXT.acp
     case 'ag-ui':
       return CONNECTOR_TEXT.agui
+    case 'local':
+      return CONNECTOR_TEXT.local
     default:
       return assertNever(engine)
   }

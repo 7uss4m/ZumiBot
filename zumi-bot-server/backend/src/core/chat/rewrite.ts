@@ -110,6 +110,7 @@ export function parseRewrite(stdout: string): string | null {
 }
 
 export function runRewrite(o: {
+  source: 'private' | 'open'
   bin: string
   cwd: string
   env?: NodeJS.ProcessEnv
@@ -117,5 +118,6 @@ export function runRewrite(o: {
   signal: AbortSignal
   onCost?(cost: RunCost, id: string | null): void
 }): Promise<string | null> {
+  if (o.source === 'private') return Promise.resolve(null)
   return runJsonCall({ ...o, args: rewriteArgs(), stdin: rewritePrompt(o.input), timeoutMs: REWRITE_TIMEOUT_MS, parse: parseRewrite })
 }

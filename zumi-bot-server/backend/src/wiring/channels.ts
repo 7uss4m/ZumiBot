@@ -173,6 +173,7 @@ export function wireChannels(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'ho
         await runEnv.ready()
         let spent: { cost: RunCost; id: string | null } | null = null
         const answer = await runAsk({
+          source: 'open', // Slack thread material, not stored chat text.
           bin,
           cwd: home,
           env: runEnv.env(),

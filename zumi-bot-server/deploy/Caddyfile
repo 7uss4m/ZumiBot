@@ -1,3 +1,9 @@
+{
+	on_demand_tls {
+		ask http://127.0.0.1:4317/__zumi/tls-ask
+	}
+}
+
 zumibot-server.mhdaljuboori.me {
 	request_body {
 		max_size 26MiB
@@ -8,3 +14,29 @@ zumibot-server.mhdaljuboori.me {
 		header_up X-Forwarded-For {remote_host}
 	}
 }
+
+# Enable only after setting ZUMIBOT_PREVIEW_DOMAIN in both ZumiBot and Caddy (see install.md).
+# *.{$ZUMIBOT_PREVIEW_DOMAIN} {
+# 	tls {
+# 		on_demand
+# 	}
+# 	request_body {
+# 		max_size 26MiB
+# 	}
+# 	reverse_proxy 127.0.0.1:4317 {
+# 		header_up X-Forwarded-For {remote_host}
+# 	}
+# }
+
+# Port mode instead: open these TCP ports and set ZUMIBOT_PREVIEW_PORTS=9100-9109.
+# Use the main host's certificate and key paths; certificates cover hosts, not ports.
+# Enumerate the :9100-9109 range: Caddyfile site addresses need individual ports.
+# https://:9100, https://:9101, https://:9102, https://:9103, https://:9104, https://:9105, https://:9106, https://:9107, https://:9108, https://:9109 {
+# 	tls /path/to/MAIN_HOST/fullchain.pem /path/to/MAIN_HOST/privkey.pem
+# 	request_body {
+# 		max_size 26MiB
+# 	}
+# 	reverse_proxy 127.0.0.1:4317 {
+# 		header_up X-Forwarded-For {remote_host}
+# 	}
+# }

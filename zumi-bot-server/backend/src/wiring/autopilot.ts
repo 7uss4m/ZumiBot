@@ -1,3 +1,6 @@
+import { isLocalAgent } from '@zumibot/shared/engine'
+import type { AgentStore } from '../core/agents/agentStore'
+import { chatSource } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { dayOf } from '@zumibot/shared/spendCaps'
@@ -23,6 +26,7 @@ import type { WiringContext } from './context'
 
 export interface AutopilotNeeds {
   chats: Pick<ChatStore, 'get' | 'create' | 'patchInPlace'>
+  agents: Pick<AgentStore, 'list'>
   push(p: ChatPush): void
   git: Git
   worktrees: Pick<WorktreeService, 'create'>
@@ -49,6 +53,7 @@ export async function wireAutopilot(ctx: Pick<WiringContext, 'dataDir' | 'broadc
   const autopilot = new AutopilotService({
     store,
     chat: async (id) => (await needs.chats.get(id)) ?? null,
+    local: async (name) => isLocalAgent((await needs.agents.list()).find((a) => a.name === name)),
     // The user's own typed command, so 'user': held in no paused chat, never marked automated.
     submit: (chatId, text, command) => needs.tasks().submit(chatId, text, [], undefined, undefined, command, undefined, 'user'),
     stop: async (chatId) => needs.chatService().stop(chatId),
@@ -65,6 +70,7 @@ export async function wireAutopilot(ctx: Pick<WiringContext, 'dataDir' | 'broadc
       let costUsd = 0
       // Recorded against the starting chat, like a room's moderator, so the run's spend counts it.
       const raw = await runPlanner({
+        source: chatSource(await needs.chats.get(chatId)),
         bin,
         cwd,
         env: needs.runEnv.env(),
@@ -119,6 +125,7 @@ export async function wireAutopilot(ctx: Pick<WiringContext, 'dataDir' | 'broadc
         await needs.runEnv.ready()
         let costUsd = 0
         const findings = await runReviewer({
+          source: chatSource(await needs.chats.get(chatId)),
           bin,
           cwd,
           env: needs.runEnv.env(),

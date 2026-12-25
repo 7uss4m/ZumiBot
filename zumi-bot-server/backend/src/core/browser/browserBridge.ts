@@ -7,6 +7,8 @@ import { browserMcpServer } from './browserMcp'
  * Discovery never requests a browser.
  */
 async function main(): Promise<void> {
+  const proof = process.env.ZUMIBOT_BROWSER_PROOF === '1'
+  delete process.env.ZUMIBOT_BROWSER_PROOF
   const token = process.env.ZUMIBOT_BROWSER_CAPABILITY,
     path = process.env.ZUMIBOT_BROWSER_IPC
   // Keep capability and Electron child mode out of any descendants.
@@ -17,7 +19,7 @@ async function main(): Promise<void> {
   const ipc = await BrowserIpcClient.connect(path, token)
   const lifetime = new AbortController()
   // A call also ends with the bridge (lifetime) and when its reply cannot be written (the transport's signal).
-  const server = browserMcpServer(ipc, (extra) => AbortSignal.any([lifetime.signal, extra.signal, transport.signal(extra.requestId)]))
+  const server = browserMcpServer(ipc, (extra) => AbortSignal.any([lifetime.signal, extra.signal, transport.signal(extra.requestId)]), proof)
   let shuttingDown = false
   const shutdown = () => {
     if (shuttingDown) return

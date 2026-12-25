@@ -1,3 +1,4 @@
+import { chatSource, isPrivateChat, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { spawn } from 'node:child_process'
 import { listChatFiles } from '@zumibot/shared/chatFiles'
 import { displayName } from '@zumibot/shared/frontmatter'
@@ -190,6 +191,7 @@ export interface RoomSummariesDeps {
 
 // Errors the user sees as they are; anything else is one plain failure, so no CLI text or handoff text leaks.
 const KNOWN = (m: string): boolean =>
+  m === PRIVATE_REFUSAL ||
   m === SUMMARY_FAILED ||
   m === SUMMARY_BUSY ||
   m === SUMMARY_CANCELLED ||
@@ -216,7 +218,8 @@ export class RoomSummaries {
 
   constructor(private readonly d: RoomSummariesDeps) {}
 
-  async summarize(chatId: string, to?: string): Promise<string> {
+  async summarize(chatId: string, source: 'private' | 'open', to?: string): Promise<string> {
+    if (source === 'private') throw new Error(PRIVATE_REFUSAL)
     // A newer call for the same room replaces the older one, which frees its slot at once.
     this.cancel(chatId)
     if (this.running.size >= SUMMARY_MAX_RUNNING) throw new Error(SUMMARY_BUSY)
@@ -246,6 +249,7 @@ export class RoomSummaries {
   private async run(chatId: string, signal: AbortSignal, to?: string): Promise<string> {
     const meta = await this.d.store.get(chatId)
     if (!meta) throw new Error(`Chat not found: ${chatId}`)
+    if (isPrivateChat(meta)) throw new Error(PRIVATE_REFUSAL)
     // A room is cloned with its own members; only a single chat names who continues it.
     if (to === undefined && !meta.group) throw new Error('Not a group chat')
     if (to !== undefined && meta.group) throw new Error('Not a single chat')
@@ -273,6 +277,7 @@ export class RoomSummaries {
     const env = await this.d.env()
     if (signal.aborted) throw new Error(SUMMARY_CANCELLED)
     const system = meta.group ? SUMMARY_SYSTEM_PROMPT : CHAT_SUMMARY_SYSTEM_PROMPT
+    if (chatSource(await this.d.store.get(chatId)) === 'private') throw new Error(PRIVATE_REFUSAL)
     const text = parseSummaryOutput(await this.exec(chatId, bin, meta.cwd, env, prompt, system, signal))
     if (!text) throw new Error(SUMMARY_FAILED)
     return text

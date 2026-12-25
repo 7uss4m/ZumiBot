@@ -1,0 +1,95 @@
+/* The Chrome extension's side panel: one narrow column. Colors and buttons come from the app's tokens.css and controls.css. */
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+.wp-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+.wp-shell > :first-child {
+  flex: 1;
+  min-height: 0;
+}
+.wp-shell iframe {
+  width: 100%;
+  border: 0;
+}
+.wp {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+}
+.wp h1 {
+  margin: 0;
+  font-size: 16px;
+}
+.wp p {
+  margin: 0;
+}
+.wp-hint {
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.wp-note {
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--error-bg);
+  color: var(--error);
+}
+.wp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+}
+.wp-field input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-raised);
+  font-size: 14px;
+}
+.wp .btn {
+  padding: 7px 12px;
+}
+.wp-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.wp-foot span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wp-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  cursor: pointer;
+}
+:is(.wp button, .wp a, .wp textarea, .wp select, .wp input, .wp summary):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}

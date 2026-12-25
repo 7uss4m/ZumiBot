@@ -152,6 +152,12 @@ export class DispatchService {
     return merged(stored, live)
   }
 
+  /** The chat's file was replaced: read it again at the next use. */
+  reload(chatId: string): void {
+    this.stored.delete(chatId)
+    this.tools.delete(chatId)
+  }
+
   private async storedOf(chatId: string): Promise<DispatchEntry[]> {
     const have = held(this.stored, chatId)
     if (have) return have

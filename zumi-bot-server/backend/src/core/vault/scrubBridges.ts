@@ -2,6 +2,7 @@ import type { BrowserHandoff } from '@zumibot/shared/browser'
 import type { AskIpcService } from '../asks/askIpc'
 import type { TodoWatches, WatchCall } from '../routines/watchService'
 import type { TodoIpcService } from '../todos/todoIpc'
+import type { TodoReminders } from '../reminders/agentReminders'
 import { scrubText } from './scrub'
 
 type ScrubOf = (agent: string) => ReadonlyMap<string, string>
@@ -54,8 +55,14 @@ export function scrubbedTodos(service: TodoIpcService, scrubOf: ScrubOf): TodoIp
     },
     agentReview: (chatId, agent, turn, summary, id) => service.agentReview(chatId, agent, turn, scrubText(summary, scrubOf(agent)), id),
     agentComment: (chatId, agent, turn, id, text) => service.agentComment(chatId, agent, turn, id, scrubText(text, scrubOf(agent))),
-    agentGetFiles: (chatId, id, fileId) => service.agentGetFiles(chatId, id, fileId)
+    agentGetFiles: (chatId, id, fileId) => service.agentGetFiles(chatId, id, fileId),
+    noteReminder: (turn, r) => service.noteReminder(turn, r)
   }
+}
+
+/** The agent's `remind` with its text scrubbed with that agent's vault values: it is stored and sent as a notification. */
+export function scrubbedReminders(service: TodoReminders, scrubOf: ScrubOf): TodoReminders {
+  return { add: (chatId, agent, call) => service.add(chatId, agent, { ...call, text: scrubText(call.text, scrubOf(agent)) }) }
 }
 
 /** The watch tools with a watch's name, prompt and follow-up steps scrubbed with the owner agent's vault values: they are stored. */

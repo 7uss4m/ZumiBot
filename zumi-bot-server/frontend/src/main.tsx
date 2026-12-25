@@ -6,6 +6,7 @@ import { TooltipLayer } from './components/TooltipLayer'
 import { followKeyboardCover } from './keyboardCover'
 import { islandBridge } from './net/island'
 import { openChatBus, openChatMessage } from './net/openChatBus'
+import { panelPage } from './net/panel'
 import { popoutChatId } from './net/popout'
 import { missionFromPath } from './state/route'
 import { applyAccent, applyTheme, cachedAccent, cachedTheme } from './theme'
@@ -23,7 +24,7 @@ holdTypingLayout()
 // load the page, so this listens before React renders and the app picks the chat up once it subscribes.
 // The worker is also registered on every normal app load (not island or popout pages) so Web Share Target works even
 // when notifications are off.
-const skipWorker = islandBridge !== null || popoutChatId !== null || missionFromPath(location.pathname)?.popout === true
+const skipWorker = islandBridge !== null || popoutChatId !== null || panelPage || missionFromPath(location.pathname)?.popout === true
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => {
     const m = openChatMessage(e.data)

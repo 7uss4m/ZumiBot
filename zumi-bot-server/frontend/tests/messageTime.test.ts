@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { messageTime, messageTimeTitle } from '../src/state/messageTime'
 
 const at = (day: number, h: number, m = 0, s = 0) => Date.UTC(2026, 2, day, h, m, s)
@@ -26,5 +26,16 @@ describe('messageTime', () => {
 describe('messageTimeTitle', () => {
   it('gives the full date with seconds', () => {
     expect(messageTimeTitle(at(4, 9, 14, 7), 'UTC')).toBe('Mar 4, 2026, 09:14:07')
+  })
+})
+
+describe('formatters', () => {
+  it('makes none for a zone it has already formatted, whatever the number of messages', () => {
+    const show = (): string => messageTime(at(4, 9, 14), NOW, 'Asia/Tokyo') + messageTimeTitle(at(4, 9, 14), 'Asia/Tokyo')
+    const first = show()
+    const made = vi.spyOn(Intl, 'DateTimeFormat')
+    expect(show()).toBe(first)
+    expect(made).not.toHaveBeenCalled()
+    made.mockRestore()
   })
 })

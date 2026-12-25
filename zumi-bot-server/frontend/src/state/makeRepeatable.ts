@@ -24,6 +24,8 @@ export function repeatableKinds(chat: ChatMeta, agents: readonly AgentSummary[])
   // A deleted agent can still get a command once it is back; nothing else can be checked.
   if (!agent) return ['command']
   switch (engineOfAgent(agent)) {
+    case 'local':
+      return []
     case 'claude':
       return [...ALL]
     // Codex, Antigravity, Grok and ACP agents do not load Claude Code skills.

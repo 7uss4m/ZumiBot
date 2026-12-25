@@ -1,7 +1,7 @@
 import { matchAgent } from '@zumibot/shared/agentMatch'
 import { AGUI_TEXT } from '@zumibot/shared/agui'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { engineCaps, isRemoteAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import { engineCaps, isLocalAgent, isRemoteAgent, LOCAL_REFUSALS, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import type { Routine } from '@zumibot/shared/routines'
 import type { AgentSummary } from '@zumibot/shared/types'
 import type { Workflow } from '@zumibot/shared/workflows'
@@ -51,6 +51,8 @@ export function agentResolver(
   return (named, place) => {
     const m = matchAgent(named, agents)
     if (m.ok) {
+      // Never kept either: a run with it is refused, so Zumi Bot must not save one again.
+      if (isLocalAgent(agents.find((a) => a.name === m.name))) throw new Error(LOCAL_REFUSALS.userOnly(said(m.name, 64)))
       const held = place !== undefined && kept.has(keptKey(place, m.name))
       if (
         isRemoteAgent(

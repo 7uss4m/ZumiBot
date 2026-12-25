@@ -1,3 +1,4 @@
+import { isLocalAgent } from '@zumibot/shared/engine'
 import { spendCapBlocker, workflowRefs } from '@zumibot/shared/capAgents'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import type { Schedule, WebhookCall } from '@zumibot/shared/routines'
@@ -275,8 +276,9 @@ export function templateFields(w: Pick<WorkflowInput, 'steps' | 'trigger'>, step
   return [...new Set(out)]
 }
 
-/** The agents an Agent step can use: loadable ones, never Zumi Bot (problemsOf refuses it as a step). */
-export const stepAgents = (agents: AgentSummary[]): AgentSummary[] => agents.filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME)
+/** The agents an Agent step can use: loadable ones, never Zumi Bot (problemsOf refuses it as a step) nor a Local one (its chats are the user's alone). */
+export const stepAgents = (agents: AgentSummary[]): AgentSummary[] =>
+  agents.filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && !isLocalAgent(a))
 
 /** Problems that belong to no step (no trigger, two triggers): shown in the banner, since no node can carry them. */
 export const generalProblems = (problems: Problem[]): Problem[] => problems.filter((p) => p.stepId === null)

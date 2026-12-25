@@ -27,6 +27,7 @@ const SHARED = [
   'extensions',
   'frontmatter',
   'jev',
+  'localModels',
   'miniApps',
   'pause',
   'plans',

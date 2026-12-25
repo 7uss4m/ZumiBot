@@ -711,3 +711,17 @@ describe('NoteTaker', () => {
     expect(h.store.readPoint('c-old')).toBe('to-a')
   })
 })
+
+it('private remembering sends only ordinary chat text', async () => {
+  const h = await setup()
+  const t = h.getNow()
+  for (const id of ['private', 'ordinary']) {
+    h.chats.set(id, makeChat(id, { replyAt: t, ...(id === 'private' ? { private: true } : {}) }))
+    h.chatItems.set(id, makeTurn(id, t - 10000, id + '-sentinel', 'reply'))
+    h.nt.turnEnded({ chatId: id, agent: 'scout', outcome: 'ok' })
+  }
+  await h.advanceBy(30 * MIN_MS)
+  expect(JSON.stringify(h.calls)).not.toContain('private-sentinel')
+  expect(JSON.stringify(h.calls)).toContain('ordinary-sentinel')
+  h.nt.stop()
+})

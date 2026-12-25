@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { EXPORT_ROUTE, exportFileName, parseExportQuery, type ExportOptions } from '@zumibot/shared/chatExport'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
@@ -39,6 +40,7 @@ export async function renderExportPage(
   o: DocOptions,
   now = Date.now()
 ): Promise<{ html: string; title: string } | null> {
+  if (chatSource(await src.get(chatId)) === 'private') return null
   const built = await loadExport(src, chatId, o, now)
   return built === null ? null : { html: toHtml(built.doc), title: built.meta.title }
 }

@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { scriptBin } from '../support/chatFakeBin'
 import { MATERIAL_RULE } from '@zumibot/shared/workflowTemplate'
 import { removeDir } from '../support/platform'
@@ -47,7 +47,7 @@ const sig = (): AbortSignal => new AbortController().signal
 
 describe('BareCalls', () => {
   it('llm returns result text and cost', async () => {
-    const r = await make().llm({ model: 'haiku', prompt: 'hello' }, sig())
+    const r = await make().llm({ source: 'open', model: 'haiku', prompt: 'hello' }, sig())
     expect(r).toMatchObject({ ok: true, text: 'LLM:hello', id: 'fake-uuid' })
     if (r.ok) expect(r.cost?.totalUsd).toBe(0.01)
   })
@@ -67,18 +67,30 @@ describe('BareCalls', () => {
 
   it('condition yes and no', async () => {
     const c = make()
-    expect(await c.condition({ model: 'haiku', prompt: 'is it? YES' }, sig())).toMatchObject({ ok: true, answer: 'yes', reason: 'fake' })
-    expect(await c.condition({ model: 'haiku', prompt: 'is it? NO' }, sig())).toMatchObject({ ok: true, answer: 'no', reason: 'fake' })
+    expect(await c.condition({ source: 'open', model: 'haiku', prompt: 'is it? YES' }, sig())).toMatchObject({
+      ok: true,
+      answer: 'yes',
+      reason: 'fake'
+    })
+    expect(await c.condition({ source: 'open', model: 'haiku', prompt: 'is it? NO' }, sig())).toMatchObject({
+      ok: true,
+      answer: 'no',
+      reason: 'fake'
+    })
   })
 
   it('condition without structured answer fails with fixed text', async () => {
     extraEnv = { FAKE_CONDITION_ANSWER: 'maybe' }
-    expect(await make().condition({ model: 'haiku', prompt: 'x' }, sig())).toEqual({ ok: false, limit: null, error: NO_ANSWER })
+    expect(await make().condition({ source: 'open', model: 'haiku', prompt: 'x' }, sig())).toEqual({
+      ok: false,
+      limit: null,
+      error: NO_ANSWER
+    })
   })
 
   it('limit result returns limit with resetsAt', async () => {
     const before = Date.now()
-    const r = await make().llm({ model: 'haiku', prompt: '#LIMIT' }, sig())
+    const r = await make().llm({ source: 'open', model: 'haiku', prompt: '#LIMIT' }, sig())
     expect(r.ok).toBe(false)
     if (!r.ok) {
       expect(r.limit?.resetsAt).toBeGreaterThan(before)
@@ -88,7 +100,11 @@ describe('BareCalls', () => {
   })
 
   it('a context limit error is a plain failure, not a usage limit to wait out', async () => {
-    expect(await make().llm({ model: 'haiku', prompt: '#CONTEXT' }, sig())).toEqual({ ok: false, limit: null, error: CALL_FAILED })
+    expect(await make().llm({ source: 'open', model: 'haiku', prompt: '#CONTEXT' }, sig())).toEqual({
+      ok: false,
+      limit: null,
+      error: CALL_FAILED
+    })
   })
 
   it('limitOf takes status 429 or the usage-limit wording only', () => {
@@ -103,16 +119,16 @@ describe('BareCalls', () => {
   })
 
   it('timeout kills and returns fixed text', async () => {
-    const r = await make({ llmTimeoutMs: 300 }).llm({ model: 'haiku', prompt: '#HANG' }, sig())
+    const r = await make({ llmTimeoutMs: 300 }).llm({ source: 'open', model: 'haiku', prompt: '#HANG' }, sig())
     expect(r).toEqual({ ok: false, limit: null, error: CALL_TIMED_OUT })
   })
 
   it('fifth call waits for a slot', async () => {
     const c = make({ max: 1 })
     const first = new AbortController()
-    const p1 = c.llm({ model: 'haiku', prompt: '#HANG' }, first.signal)
+    const p1 = c.llm({ source: 'open', model: 'haiku', prompt: '#HANG' }, first.signal)
     await until(() => started() === 1)
-    const p2 = c.llm({ model: 'haiku', prompt: 'second' }, sig())
+    const p2 = c.llm({ source: 'open', model: 'haiku', prompt: 'second' }, sig())
     await new Promise((r) => setTimeout(r, 300))
     expect(started()).toBe(1)
     first.abort()
@@ -123,9 +139,9 @@ describe('BareCalls', () => {
 
   it('stopAll aborts running and queued', async () => {
     const c = make({ max: 1 })
-    const p1 = c.llm({ model: 'haiku', prompt: '#HANG' }, sig())
+    const p1 = c.llm({ source: 'open', model: 'haiku', prompt: '#HANG' }, sig())
     await until(() => started() === 1)
-    const p2 = c.llm({ model: 'haiku', prompt: 'queued' }, sig())
+    const p2 = c.llm({ source: 'open', model: 'haiku', prompt: 'queued' }, sig())
     c.stopAll()
     expect(await p1).toEqual({ ok: false, limit: null, error: CALL_STOPPED })
     expect(await p2).toEqual({ ok: false, limit: null, error: CALL_STOPPED })
@@ -134,8 +150,8 @@ describe('BareCalls', () => {
 
   it('bare args never allow tools or settings', async () => {
     const c = make()
-    await c.llm({ model: 'sonnet', prompt: 'a' }, sig())
-    await c.condition({ model: 'haiku', prompt: 'b YES' }, sig())
+    await c.llm({ source: 'open', model: 'sonnet', prompt: 'a' }, sig())
+    await c.condition({ source: 'open', model: 'haiku', prompt: 'b YES' }, sig())
     const runs = readFileSync(argsOut, 'utf8')
       .trim()
       .split('\n')
@@ -150,4 +166,20 @@ describe('BareCalls', () => {
     }
     expect(runs[1]).toContain('--json-schema')
   })
+})
+
+it('private bare calls refuse before resolving the binary or environment', async () => {
+  const bin = vi.fn(async () => {
+    throw new Error('must not resolve')
+  })
+  const env = vi.fn(async () => {
+    throw new Error('must not resolve')
+  })
+  const calls = new BareCalls({ bin, env, cwd: dir })
+  const signal = new AbortController().signal
+  for (const method of ['llm', 'condition'] as const) {
+    expect(await calls[method]({ source: 'private', model: 'haiku', prompt: 'secret' }, signal)).toMatchObject({ ok: false, limit: null })
+  }
+  expect(bin).not.toHaveBeenCalled()
+  expect(env).not.toHaveBeenCalled()
 })

@@ -1,6 +1,6 @@
 ---
 title: Search, unread and archive
-description: Find any message in any chat, see which chats have new replies, and tidy old chats away without deleting them.
+description: Find any message in any chat, jump around a long one, see which chats have new replies, and tidy old chats away without deleting them.
 sidebar:
   order: 12
 ---
@@ -8,7 +8,7 @@ sidebar:
 import Shot from '../../../components/Shot.astro'
 import { Steps } from '@astrojs/starlight/components'
 
-When you have many chats, three things keep them in order. **Search** finds a message wherever it was written. **Unread** marks the chats that have a reply you have not seen. **Archive** tucks away chats you are done with, and keeps them safe.
+When you have many chats, a few things keep them in order. **Search** finds a message wherever it was written. The **Outline** takes you around one long chat. **Unread** marks the chats that have a reply you have not seen. **Archive** tucks away chats you are done with, and keeps them safe.
 
 ## Search
 
@@ -35,6 +35,29 @@ Each hit shows the chat's name, an **Archived** tag if it is archived, when it w
 - Archived chats are searched too.
 
 A message you just sent or received can take a couple of seconds to show up. After ZumiBot restarts, it reads your chats again in the background. The line over the hits then adds "still indexing older chats…", and the list fills in as it goes. If a search fails, the line reads "Couldn't search messages."
+
+## Find a setting
+
+Open **Settings** and type in **Search settings**, over the list of pages. It looks through every page, by name and by other words for the same thing, so "dark" finds **Theme**. Choose a result, or press Enter for the first one: its page opens at that setting and marks it for a moment. If the setting is hidden until something else is on, you land on the switch to turn on first. Your own items, such as saved passwords, are not searched here.
+
+## Find your place in a long chat
+
+The **Outline** lists every message you sent in the open chat, oldest first, so you can jump to any part of it.
+
+<Steps>
+
+1. **Open the side panel** with the button at the top right of the chat, then choose **Open Outline**. The number beside it is how many messages you sent.
+
+2. **Choose a message.** The chat goes to it and the message flashes. On a phone the panel closes so you can read.
+
+</Steps>
+
+The row of the part you are reading is highlighted, and it follows as you scroll. To narrow the list, type in **Filter your messages**: it looks at the whole message, not only the line you see. With the keyboard, the arrow keys move between rows and Enter jumps.
+
+- Commands show as you typed them, and a message with only a file shows the file's name.
+- Messages from routines, workflows and other agents are left out. In a room you see only your own.
+- If you edited a message, the Outline shows the version on screen.
+- In a very long chat, the first jump far back can take a few seconds while the older messages load.
 
 ## Unread
 

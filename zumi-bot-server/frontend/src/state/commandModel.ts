@@ -72,6 +72,8 @@ export function modelPicker(
   const ollamaModels: readonly string[] = byEngine?.ollama ?? []
   const grokModels: readonly string[] = byEngine?.grok ?? []
   switch (engine) {
+    case 'local':
+      return null // Task 8 supplies the installed model list.
     case 'codex':
       return listPicker('codex', src, agent, codexModels)
     case 'agy':

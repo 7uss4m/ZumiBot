@@ -57,6 +57,8 @@ export interface VoiceStatus {
   talk: VoiceTalk
   talkOn: boolean
   clean: VoiceClean
+  speech: VoiceSpeech
+  speechOn: boolean
 }
 export type VoiceCheck = { ok: true } | { ok: false; reason: 'invalid' | 'unreachable' | 'nokey' | 'local-missing' }
 export type VoiceRouteError = 'bad-request' | 'too-large' | 'bad-type' | 'busy' | 'off' | 'upstream' | 'timeout'
@@ -73,6 +75,9 @@ export const VOICE_TYPES: Record<string, VoiceFormat> = {
 export const VOICE_LANG_HEADER = 'X-ZumiBot-Voice-Lang'
 /** `1` makes the route check the raw transcript for "Hey Zumi" before any cleanup; absent means no check. */
 export const VOICE_WAKE_HEADER = 'X-ZumiBot-Voice-Wake'
+/** The chat a clip is for, or VOICE_NO_CHAT: a private chat's words never go to the hosted service, so a clip that does not say is refused. */
+export const VOICE_CHAT_HEADER = 'X-ZumiBot-Voice-Chat'
+export const VOICE_NO_CHAT = 'none'
 export const VOICE_ROUTE = '/api/voice/transcribe'
 
 export const VOICE_MAX_BYTES = 8 * 1024 * 1024
@@ -173,3 +178,71 @@ export function parseLocalPatch(v: unknown): Partial<VoiceLocal> | null {
   }
   return out
 }
+/**
+ * Reading replies aloud: ElevenLabs text to speech through OpenRouter, with the same key as voice input. Separate from
+ * `enabled` (the mic), so replies can be played with dictation off. speechOn = a key saved and speech.enabled.
+ */
+export const SPEECH_VOICES = [
+  'george',
+  'sarah',
+  'adam',
+  'alice',
+  'bella',
+  'bill',
+  'brian',
+  'callum',
+  'charlie',
+  'chris',
+  'daniel',
+  'eric',
+  'harry',
+  'jessica',
+  'laura',
+  'liam',
+  'lily',
+  'matilda',
+  'river',
+  'roger',
+  'will'
+] as const
+export type SpeechVoice = (typeof SPEECH_VOICES)[number]
+
+/** The OpenRouter ids offered in Settings, cheapest first. Both take the voices above and auto-detect the language. */
+export const SPEECH_MODELS = ['elevenlabs/eleven-flash-v2.5', 'elevenlabs/eleven-multilingual-v2'] as const
+export type SpeechModel = (typeof SPEECH_MODELS)[number]
+
+/** ElevenLabs takes 0.7 to 1.2. */
+export const SPEECH_SPEEDS = [0.8, 0.9, 1, 1.1, 1.2] as const
+
+export interface VoiceSpeech {
+  enabled: boolean
+  voice: SpeechVoice
+  model: SpeechModel
+  speed: number
+}
+export const DEFAULT_SPEECH: VoiceSpeech = { enabled: true, voice: 'george', model: 'elevenlabs/eleven-flash-v2.5', speed: 1 }
+
+export const SPEECH_ROUTE = '/api/voice/speak'
+/** Characters billed per play are capped: the page cuts a longer reply (speechText) and the route refuses past this. */
+export const SPEECH_MAX_CHARS = 5000
+export type SpeechRouteError = 'bad-request' | 'too-large' | 'busy' | 'off' | 'upstream' | 'timeout'
+
+export const isSpeechVoice = (v: unknown): v is SpeechVoice => typeof v === 'string' && (SPEECH_VOICES as readonly string[]).includes(v)
+export const isSpeechModel = (v: unknown): v is SpeechModel => typeof v === 'string' && (SPEECH_MODELS as readonly string[]).includes(v)
+export const isSpeechSpeed = (v: unknown): v is number => typeof v === 'number' && (SPEECH_SPEEDS as readonly number[]).includes(v)
+
+/** Checks a speech patch from the wire (pure; the handler throws `bad speech settings` on null). Absent fields stay absent. */
+export function parseSpeechPatch(v: unknown): Partial<VoiceSpeech> | null {
+  if (!isObj(v)) return null
+  const out: Partial<VoiceSpeech> = {}
+  for (const [k, x] of Object.entries(v)) {
+    if (k === 'enabled' && typeof x === 'boolean') out.enabled = x
+    else if (k === 'voice' && isSpeechVoice(x)) out.voice = x
+    else if (k === 'model' && isSpeechModel(x)) out.model = x
+    else if (k === 'speed' && isSpeechSpeed(x)) out.speed = x
+    else return null
+  }
+  return out
+}
+
+export const SPEECH_PREVIEW_TEXT = 'Hi, this is how your agents will sound when a reply is read aloud. مرحبا، هكذا ستبدو الردود.'

@@ -1,6 +1,6 @@
 import { ASK_REPLY_MAX, ASK_SIDE_NAME, ASK_TOOL } from '@zumibot/shared/agentAsk'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { engineCaps, isRemoteAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import { engineCaps, isUserOnlyAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import type { AgentSummary } from '@zumibot/shared/types'
 import type { OutboundPeer } from '../peers/peerStore'
 
@@ -40,7 +40,7 @@ export function askRoster(
   caps: (e: Engine) => EngineCaps = engineCaps
 ): { name: string; description: string }[] {
   const local = agents
-    .filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && a.name !== agent && !isRemoteAgent(a, caps))
+    .filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && a.name !== agent && !isUserOnlyAgent(a, caps))
     .map((a) => ({ name: a.name, description: a.description }))
   const remote = peers.flatMap((p) =>
     p.agents

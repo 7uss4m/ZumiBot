@@ -17,6 +17,11 @@ import { cleanupOwned, markOwnerState, pause, readOwner } from './browserProcess
 type Request = {
   id: number
   op:
+    | 'startProof'
+    | 'markProof'
+    | 'pauseProof'
+    | 'releaseProof'
+    | 'finishProof'
     | 'launch'
     | 'execute'
     | 'fill'
@@ -32,7 +37,13 @@ type Request = {
     | 'grab'
     | 'close'
     | 'cancel'
+  proofOptions?: { dir: string; origin: string; ffmpeg: string | null }
+  proofMark?: { step: number; state: 'start' | 'done' | 'failed' }
+  proofPause?: 'signIn' | 'control' | 'help' | null
+  checkId?: number
+  clean?: boolean
   profile?: string
+  filmGpu?: boolean
   config?: BrowserConfig
   command?: BrowserCommand
   fill?: BrowserFill
@@ -202,15 +213,30 @@ process.on('message', (request: Request) => {
         profile = request.profile
         // This is the only runtime import of Playwright; the server never traverses it.
         const { createChromiumAdapter } = await import('./chromiumAdapter')
-        launching = createChromiumAdapter().launch(profile, request.config, fileHooks)
+        launching = createChromiumAdapter(request.filmGpu).launch(profile, request.config, fileHooks)
         instance = await launching
         instance.onChanged(() => {
           send({ type: 'changed', state: state() })
           if (instance?.isClosed()) void shutdown()
         })
-        result = state()
+        result = { scale: instance.scale }
         break
       }
+      case 'startProof':
+        result = await instance!.startProof(request.proofOptions!, (e) => send({ event: 'proof', e }))
+        break
+      case 'markProof':
+        result = await instance!.markProof(request.proofMark!)
+        break
+      case 'pauseProof':
+        result = await instance!.pauseProof(request.proofPause!)
+        break
+      case 'releaseProof':
+        result = await instance!.releaseProof(request.checkId!, request.clean!)
+        break
+      case 'finishProof':
+        result = await instance!.finishProof()
+        break
       case 'execute':
         result = await instance!.execute(request.command!, controller.signal, request.uploadPaths)
         break

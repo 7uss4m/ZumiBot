@@ -26,6 +26,12 @@ export const CHAT_ARG: Readonly<Record<string, ChatArg>> = Object.freeze(
   Object.fromEntries([
     ...firstOf(
       'chats:setMembers',
+      'teleport:options',
+      'teleport:check',
+      'teleport:move',
+      'teleport:bringBack',
+      'teleport:cancel',
+      'teleport:unlock',
       'chats:setRole',
       'chats:items',
       'chats:send',
@@ -33,6 +39,7 @@ export const CHAT_ARG: Readonly<Record<string, ChatArg>> = Object.freeze(
       'chats:resend',
       'chats:switchVersion',
       'chats:fork',
+      'chats:outline',
       'chats:branchTree',
       'chats:branchItems',
       'chats:showBranch',
@@ -75,6 +82,9 @@ export const CHAT_ARG: Readonly<Record<string, ChatArg>> = Object.freeze(
       'chats:gitStatus',
       'chats:gitChanges',
       'chats:gitDiff',
+      'chats:tour',
+      'chats:tourStart',
+      'chats:tourCancel',
       'chats:remove',
       'autopilot:start',
       'btw:ask',
@@ -88,6 +98,8 @@ export const CHAT_ARG: Readonly<Record<string, ChatArg>> = Object.freeze(
       'dispatch:list',
       'dispatch:get',
       'xray:get',
+      'lineage:files',
+      'lineage:file',
       'files:list',
       'files:restore',
       'files:revertPreview',
@@ -176,28 +188,36 @@ export const NO_CHAT_AREAS: ReadonlySet<string> = new Set([
   'inbox',
   'isolation',
   'jev',
+  'local',
   'memory',
   'nightShift',
   'packs',
   'peers',
+  'proof',
   'recordings',
   'remembering',
   'reminders',
   'routines',
+  'sections',
   'sidebar',
+  'twin',
   'update',
   'usage',
-  'voice'
+  'voice',
+  'webpick',
+  'welcome',
+  'wrapped'
 ])
 
 const verbs = (area: string, ...v: string[]): string[] => v.map((x) => `${area}:${x}`)
 
 /** The methods of the other areas that take no chat id (the rest of those areas are in CHAT_ARG). */
 export const NO_CHAT_METHODS: ReadonlySet<string> = new Set([
-  ...verbs('chats', 'list', 'create', 'createVoice', 'createGroup', 'turnCosts', 'pending', 'search', 'conflicts'),
+  ...verbs('chats', 'list', 'create', 'createVoice', 'createGroup', 'turnCosts', 'turnEtas', 'pending', 'search', 'conflicts'),
   ...verbs('autopilot', 'list', 'answerSpec', 'answerPlan', 'control', 'dismissReport', 'readSpec', 'saveSpec'),
   ...verbs('vault', 'status', 'keyFile', 'list', 'reveal', 'save', 'delete', 'removeApproval', 'reset'),
   ...verbs('processes', 'counts'),
+  ...verbs('previews', 'list', 'enter', 'makePublic', 'revoke', 'qr'),
   ...verbs('terminal', 'availability', 'setEnabled', 'counts', 'attach', 'detach', 'input', 'resize', 'close'),
   ...verbs(
     'channels',
@@ -225,7 +245,9 @@ export const NO_CHAT_METHODS: ReadonlySet<string> = new Set([
     'answer',
     'reply',
     'move',
+    'setFolder',
     'setPriority',
+    'setParent',
     'setNightAttempts',
     'comment',
     'editComment',
@@ -323,7 +345,7 @@ const ownerReply =
     return 'sent'
   }
 
-function chatIdOf(args: unknown[], at: ChatArg): string | null {
+export function chatIdOf(args: unknown[], at: ChatArg): string | null {
   const v = args[at.arg]
   if (at.prop === undefined) return typeof v === 'string' ? v : null
   let at1: unknown = v

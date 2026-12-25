@@ -5,6 +5,9 @@ import type { NotifyPayloadKind } from './notify'
 import type { ServerMode, ThemePref } from './types'
 import { visibleText } from './visibleText'
 
+/** The shell refuses a notification with a longer title or body, so the page cuts to this. */
+export const DESKTOP_TEXT_MAX = 200
+
 /** What the shell shows: the text is built by the page, so the shell needs no payload rules of its own. */
 export interface DesktopNotification {
   tag: string

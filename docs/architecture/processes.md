@@ -181,3 +181,7 @@ This doc, [Run button](run-blocks.md), a pointer `core/processes/CLAUDE.md`, an 
 
 
 **Local engines.** Codex, Antigravity, Grok and ACP receive the process bridge when isolation is Off. The process IPC waits on a chat approval before launching a command, and refuses the start when the turn has no approver. A paused, stopped or revoked turn cannot use a pending approval to start a command.
+
+**Live previews.** `wirePreviews` observes process changes and scans the process group immediately, every second for its first minute, then every ten seconds. Only owned loopback/wildcard HTTP listeners qualify; output URLs do not choose proxy targets. Up to three ports appear per process, first detected main. See [Live preview links](live-preview.md) for modes, scan exclusions and access rules. `start` and `wait` append `Preview: <url>` when a live main preview already has a URL; an early `start` may have none while the scan runs. This is a text line, not a structured `preview` result. The constant `PROCESS_SYSTEM` sentence is: "When a process serves a web app, its preview link is in wait's result; give it to the user." Agents cannot create public links; the user does that in the preview dialog.
+
+Agent start and matched wait results allow up to 1500 ms for preview discovery, triggering an immediate scan without overlapping scans. Exited processes and failed waits are returned without this delay; preview discovery errors do not fail the tool.

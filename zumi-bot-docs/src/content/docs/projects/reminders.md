@@ -9,6 +9,8 @@ A reminder pings you at a time you pick. You type `/remind tomorrow 9am check th
 
 A reminder never goes to an agent, so it costs no turn and no tokens. It is not the same as `/later`, which sends a message into a chat at a set time and has the agent answer it.
 
+You can also ask an agent in your own words, such as "remind me in 10 minutes to call Ali". See [Ask an agent](#ask-an-agent).
+
 ## Set a reminder
 
 1. In any chat, on the new-chat screen, or in a room's start box, type `/remind`, then the time, then what to remind you about.
@@ -30,6 +32,14 @@ The reminder's note is the first line of the message, cut at 300 characters, or 
 Open a to-do card, on the board or in a chat's side panel. The bell next to the card's fields sets a reminder with the card's title as the note, with the same five choices and **Custom**. Once a reminder is set, the bell becomes a chip with its time. The chip turns red when the reminder has fired. Click it to **Snooze** (or **Move**, before it fires), mark it **Done**, or **Cancel** it.
 
 When the reminder fires, its notification opens the card, and **Open** in the Inbox does the same. When a card is ticked done or removed, by you or by an agent, its reminders close with it.
+
+## Ask an agent
+
+Ask any agent in a chat or room, such as "remind me tomorrow at 5pm to send the invoice". The agent sets a ZumiBot reminder and tells you when it fires. Under its reply a line reads, for example, "⏰ Reminder set for today at 11:55: call Ali". The reminder works like one you set yourself: it notifies you on your devices and in Telegram or Slack, waits in your Inbox, and fires even after the chat ends or ZumiBot restarts. Its **Open** button takes you back to that chat. If you ask about a to-do card, the agent can tie the reminder to the card instead.
+
+The time is read in your time zone, the one your browser reported last. Setting the reminder uses a short tool call in the agent's turn. Typing `/remind` yourself costs nothing.
+
+Agents cannot use Claude Code's own schedulers (`CronCreate`, `ScheduleWakeup`) in ZumiBot. Those stop as soon as the agent's reply ends, so a reminder set with them would never fire.
 
 ## From the command palette
 

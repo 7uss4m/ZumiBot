@@ -37,6 +37,8 @@ function unsupportedText(engine: Engine, key: Parameters<typeof EXT_TEXT.unsuppo
       return EXT_TEXT.acpUnsupported
     case 'ag-ui':
       return EXT_TEXT.aguiUnsupported
+    case 'local':
+      return EXT_TEXT.localUnsupported
     default:
       return assertNever(engine)
   }
@@ -339,7 +341,9 @@ const READERS: Record<Engine, Readers> = {
   // No probe runs for an ACP agent (extensionsService): an answer reaching here reads as unsupported in every section.
   acp: { servers: () => null, skills: () => null, hooks: () => null },
   // Nor for a remote agent: its server's parts are its own.
-  'ag-ui': { servers: () => null, skills: () => null, hooks: () => null }
+  'ag-ui': { servers: () => null, skills: () => null, hooks: () => null },
+  // Nor for a Local agent: its runs load none of them.
+  local: { servers: () => null, skills: () => null, hooks: () => null }
 }
 
 export function toLoadout(a: ProbeAnswers, ctx: LoadoutContext): Omit<Loadout, 'plugins'> {

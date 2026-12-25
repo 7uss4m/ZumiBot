@@ -1,3 +1,4 @@
+import { chatSource, isPrivateChat } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import {
   AUTOSKILL_EXAMPLE_MAX,
@@ -60,7 +61,7 @@ const cut = (s: string, max: number): string => {
 
 export interface AutoskillDeps {
   store: AutoskillStore
-  chats: Pick<ChatStore, 'list' | 'loadItems'>
+  chats: Pick<ChatStore, 'get' | 'list' | 'loadItems'>
   /** The app-wide switch (Settings › Replies › Autoskill). */
   enabled(): Promise<boolean>
   /** Existing user skill names: never offered again. */
@@ -140,6 +141,7 @@ export class AutoskillService {
     if (file.suggestions.filter((s) => s.status === 'pending').length >= AUTOSKILL_PENDING_MAX) return
     const now = this.d.now()
     const metas = (await this.d.chats.list())
+      .filter((m) => !isPrivateChat(m))
       .filter((m) => now - m.updatedAt <= AUTOSKILL_WINDOW_MS && !m.inFlight && m.agentName !== ZUMI_BOT_NAME)
       .filter((m) => !SKIPPED.some((k) => m[k as keyof ChatMeta] !== undefined))
     // Nothing typed since the last read: the same requests would give the same answer.
@@ -150,12 +152,14 @@ export class AutoskillService {
     const textOf = new Map<string, string>()
     for (const meta of chats) {
       if (this.closed || requests.length >= AUTOSKILL_REQUESTS_MAX) break
+      if (chatSource(await this.d.chats.get(meta.id)) === 'private') continue
       let items: ChatItem[]
       try {
         items = await this.d.chats.loadItems(meta.id)
       } catch {
         continue // a chat deleted or unreadable since the list
       }
+      if (chatSource(await this.d.chats.get(meta.id)) === 'private') continue
       for (const text of requestsOf(items)) {
         if (requests.length >= AUTOSKILL_REQUESTS_MAX) break
         const label = `R${requests.length + 1}`
@@ -173,6 +177,18 @@ export class AutoskillService {
       ...file.suggestions.map((s) => autoskillKey(s.name)),
       ...(await this.d.skillNames().catch(() => [] as string[])).map(autoskillKey)
     ])
+    const current = new Map((await this.d.chats.list()).map((m) => [m.id, m]))
+    for (let i = requests.length - 1; i >= 0; i--) {
+      const label = requests[i].label
+      if (chatSource(current.get(chatOf.get(label)!.id)) === 'open') continue
+      requests.splice(i, 1)
+      chatOf.delete(label)
+      textOf.delete(label)
+    }
+    if (new Set([...chatOf.values()].map((m) => m.id)).size < AUTOSKILL_MIN_CHATS) {
+      await markScanned()
+      return
+    }
     this.abort = new AbortController()
     const signal = this.abort.signal
     const patterns = await this.d.read({ requests, taken: [...taken] }, signal)

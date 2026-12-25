@@ -133,4 +133,64 @@ describe('loadConfig', () => {
       resolve('/dd/vault/vault.key')
     )
   })
+  describe('preview', () => {
+    it('a domain gives subdomain mode, lowercased', () => {
+      const c = loadConfig({ ...vps, ZUMIBOT_PREVIEW_DOMAIN: 'Preview.Ex.com' })
+      expect(c.preview).toEqual({ mode: 'subdomain', domain: 'preview.ex.com', slots: [] })
+    })
+
+    it('a bad domain throws naming the variable, never the value', () => {
+      for (const bad of [
+        'https://preview.ex.com',
+        'preview.ex.com/x',
+        '*.ex.com',
+        'preview.ex.com:8080',
+        'preview.ex.com.',
+        'localhost',
+        'zumibot.example.com'
+      ]) {
+        expect(() => loadConfig({ ...vps, ZUMIBOT_PREVIEW_DOMAIN: bad })).toThrow(/ZUMIBOT_PREVIEW_DOMAIN/)
+        expect(() => loadConfig({ ...vps, ZUMIBOT_PREVIEW_DOMAIN: bad })).toThrow(
+          new RegExp(`^(?!.*${bad.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')})`, 's')
+        )
+      }
+    })
+
+    it('a port range gives port mode with its slots', () => {
+      const c = loadConfig({ ...vps, ZUMIBOT_PREVIEW_PORTS: '9100-9109' })
+      expect(c.preview.mode).toBe('port')
+      expect(c.preview.domain).toBeNull()
+      expect(c.preview.slots).toHaveLength(10)
+      expect(c.preview.slots[0]).toBe(9100)
+    })
+
+    it('a bad range throws naming the variable', () => {
+      expect(() => loadConfig({ ...vps, ZUMIBOT_PREVIEW_PORTS: 'abc' })).toThrow(/ZUMIBOT_PREVIEW_PORTS/)
+      expect(() => loadConfig({ ...vps, ZUMIBOT_PREVIEW_PORTS: '9100-9200' })).toThrow(/ZUMIBOT_PREVIEW_PORTS/)
+    })
+
+    it('a range holding the explicit origin port throws', () => {
+      expect(() => loadConfig({ ...vps, ZUMIBOT_ORIGIN: 'https://z.example.com:9105', ZUMIBOT_PREVIEW_PORTS: '9100-9109' })).toThrow(
+        /ZUMIBOT_PREVIEW_PORTS/
+      )
+      expect(() => loadConfig({ ...vps, ZUMIBOT_PREVIEW_PORTS: '1024-1030' })).not.toThrow()
+    })
+
+    it('a domain wins over ports, and says so', () => {
+      const lines: string[] = []
+      const c = loadConfig({ ...vps, ZUMIBOT_PREVIEW_DOMAIN: 'preview.ex.com', ZUMIBOT_PREVIEW_PORTS: '9100-9109' }, (l) => lines.push(l))
+      expect(c.preview.mode).toBe('subdomain')
+      expect(c.preview.slots).toEqual([])
+      expect(lines).toEqual(['ZUMIBOT_PREVIEW_PORTS ignored: ZUMIBOT_PREVIEW_DOMAIN is set'])
+    })
+
+    it('neither gives off', () => {
+      expect(loadConfig(vps).preview).toEqual({ mode: 'off', domain: null, slots: [] })
+    })
+
+    it('local mode is direct even with the env set', () => {
+      const c = loadConfig({ ...local, ZUMIBOT_PREVIEW_DOMAIN: 'preview.ex.com', ZUMIBOT_PREVIEW_PORTS: '9100-9109' })
+      expect(c.preview).toEqual({ mode: 'direct', domain: null, slots: [] })
+    })
+  })
 })

@@ -25,6 +25,7 @@ import {
   type DesktopShown,
   type SentPresence
 } from './state/notifications'
+import type { SettingsSection } from './state/route'
 
 interface Options {
   api: ZumiBotApi
@@ -46,6 +47,8 @@ interface Options {
   openRunFromNotification?(workflowId: string, runId: string): void
   /** A shell click on a card reminder: opens that card on the board. */
   openTodoFromNotification?(taskId: string): void
+  /** A shell click on the twin's report: opens that Settings section. */
+  openSettingsFromNotification?(section: SettingsSection): void
   /**
    * Only the presence reports run: no device setup, no delivery and no click handling (the tab badge: see tabBadge). The island
    * and Mission Control pop-out pages use it, since only the main window is the desktop notification device. Their reports
@@ -76,6 +79,7 @@ export function useNotifications({
   openInboxFromNotification,
   openRunFromNotification,
   openTodoFromNotification,
+  openSettingsFromNotification,
   presenceOnly = false,
   title = BASE_TITLE,
   tabBadge = !presenceOnly
@@ -92,6 +96,8 @@ export function useNotifications({
   openRun.current = openRunFromNotification
   const openTodo = useRef(openTodoFromNotification)
   openTodo.current = openTodoFromNotification
+  const openSettings = useRef(openSettingsFromNotification)
+  openSettings.current = openSettingsFromNotification
   const live = useRef(pendingByChat)
   live.current = pendingByChat
   const presence = useRef({
@@ -313,6 +319,7 @@ export function useNotifications({
             if (target?.kind === 'inbox') openInbox.current?.(target.messageId)
             else if (target?.kind === 'run') openRun.current?.(target.workflowId, target.runId)
             else if (target?.kind === 'todos') openTodo.current?.(target.taskId)
+            else if (target?.kind === 'settings') openSettings.current?.(target.section)
             else if (target?.kind === 'chat') open.current(target.chatId)
           })
         : desktop.onNotificationClick?.((chatId) => {

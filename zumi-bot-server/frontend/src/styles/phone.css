@@ -249,8 +249,11 @@ html.typing-hold .tab-bar,
   .composer {
     padding: 4px 10px 10px;
   }
-  .screen-share-bar {
-    width: calc(100% - 20px);
+  /* As wide as the box: studio.css gives the composer 12px sides here. */
+  .screen-share-bar,
+  .cold-notice,
+  .autopilot-card {
+    width: calc(100% - 24px);
   }
   .composer-box {
     padding: 6px 6px 6px 14px;
@@ -289,10 +292,10 @@ html.typing-hold .tab-bar,
     padding-bottom: 6vh;
   }
   .tasks-tray {
-    padding: 6px 14px;
+    padding: 6px 12px;
   }
   .pausing-line {
-    padding: 4px 14px;
+    padding: 4px 12px;
     min-height: 36px;
   }
   /* A phone's chat is short, more so with the keyboard up: the tray takes less of it. */

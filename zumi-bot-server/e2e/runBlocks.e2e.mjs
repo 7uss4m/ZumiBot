@@ -236,12 +236,13 @@ async function terminalChecks(page, status) {
   assert(tabs === 1, `the status shows the same tab, opening no other (got ${tabs})`)
   assert((await page.locator(tid('terminal-tab')).getAttribute('class')).includes(' on'), 'that tab is the shown one')
   ok('the status shows the Run tab again')
-  // Reopening via >_ when the Run tab exists and then closing that tab must leave the panel empty (no auto-opened shell).
+  // Reopening from the side panel's list when the Run tab exists and then closing that tab must leave the panel empty (no auto-opened shell).
   await page.locator(tid('terminal-close')).click()
   await page.locator(tid('terminal-panel')).waitFor({ state: 'detached', timeout: T })
-  await page.locator(tid('chat-terminal')).click()
+  await page.locator(tid('side-panel-toggle')).click()
+  await page.locator(tid('side-open-terminal')).click()
   await page.locator(tid('terminal-panel')).waitFor({ timeout: T })
-  await until(async () => (await page.locator(tid('terminal-tab')).count()) === 1, T, 'the Run tab is listed under >_')
+  await until(async () => (await page.locator(tid('terminal-tab')).count()) === 1, T, 'the Run tab is listed after Open Terminal')
   await page.locator(tid('terminal-tab-close')).click()
   await page.locator(tid('terminal-empty')).waitFor({ timeout: T })
   await sleep(500)

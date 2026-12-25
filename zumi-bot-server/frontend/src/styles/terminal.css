@@ -150,18 +150,6 @@
   text-align: center;
 }
 
-/* The >_ chip in the pickers row, beside the git chip. */
-.terminal-chip.open {
-  background: var(--bg-hover);
-  color: var(--fg);
-}
-.terminal-chip .terminal-chip-prompt {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
 /* A chat with a running shell: a small >_ at the row's end, beside the status mark. */
 .terminal-mark {
   flex: none;

@@ -40,6 +40,10 @@ function fakeService(calls: unknown[][], onWait?: (signal?: AbortSignal) => Prom
       return 'hello'
     },
     agentWait: async (_c: string, _a: unknown, signal?: AbortSignal) => (onWait ? onWait(signal) : 'Matched: ready'),
+    agentOfferPreview: async (...a: unknown[]) => {
+      calls.push(['offer_preview', ...a])
+      return 'Offered to the user'
+    },
     agentStop: async (...a: unknown[]) => {
       calls.push(['stop', ...a])
       throw new Error(PROCESS_REFUSALS.notRunning)
@@ -48,7 +52,7 @@ function fakeService(calls: unknown[][], onWait?: (signal?: AbortSignal) => Prom
 }
 
 describe('zumibot_processes bridge', () => {
-  it('lists five tools, binds the chat from the token, and passes refusals through', async () => {
+  it('lists six tools, binds the chat from the token, and passes refusals through', async () => {
     const calls: unknown[][] = []
     const ipc = await serveProcessIpc({ service: fakeService(calls), runtime: runtime() })
     const turn = ipc.createProcessTurn({ chatId: 'c1', agent: () => 'ann', turn: 't1', approve: async () => ({ allow: true }) })
@@ -67,7 +71,7 @@ describe('zumibot_processes bridge', () => {
     })
     try {
       await client.connect(transport)
-      expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual(['list', 'logs', 'start', 'stop', 'wait'])
+      expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual(['list', 'logs', 'offer_preview', 'start', 'stop', 'wait'])
       expect(await client.callTool({ name: 'start', arguments: { command: 'npm run dev', name: 'dev' } })).toMatchObject({
         content: [{ text: 'Started "dev" (p_0123456789).' }]
       })
@@ -78,6 +82,10 @@ describe('zumibot_processes bridge', () => {
         isError: true,
         content: [{ type: 'text', text: PROCESS_REFUSALS.notRunning }]
       })
+      expect(await client.callTool({ name: 'offer_preview', arguments: { processId: 'p_0123456789' } })).toEqual({
+        content: [{ type: 'text', text: 'Offered to the user' }]
+      })
+      expect(calls.at(-1)).toEqual(['offer_preview', 'c1', 'p_0123456789'])
       // A chat id is not part of any tool: refused before it reaches the server.
       expect(await client.callTool({ name: 'list', arguments: { chatId: 'other' } })).toMatchObject({ isError: true })
       expect(await client.callTool({ name: 'logs', arguments: { id: '../x' } })).toMatchObject({ isError: true })

@@ -34,7 +34,7 @@ describe('zumiBot', () => {
     expect(text).toContain('reviews, audits or QA case lists')
     expect(text).toContain('`/todo`')
     expect(text).toContain(
-      'also add `mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__watch, mcp__zumibot_todos__edit_watch, mcp__zumibot_todos__list_watches, mcp__zumibot_todos__stop_watch`'
+      'also add `mcp__zumibot_todos__list, mcp__zumibot_todos__add, mcp__zumibot_todos__check, mcp__zumibot_todos__remove, mcp__zumibot_todos__watch, mcp__zumibot_todos__edit_watch, mcp__zumibot_todos__list_watches, mcp__zumibot_todos__stop_watch, mcp__zumibot_todos__remind`'
     )
     expect(text).toContain('also add `mcp__zumibot_agents__ask, mcp__zumibot_agents__side_question`')
     expect(text).toContain('also add `mcp__zumibot_vault__vault_items`')

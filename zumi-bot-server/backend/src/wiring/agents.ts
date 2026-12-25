@@ -66,7 +66,9 @@ export interface AgentsNeeds {
   coachStore: CoachStore
   coachChanged(): void
   agentCoach: AgentCoach
+  turnTimes: { renameAgent(from: string, to: string): Promise<void> }
   ratingStore: Pick<RatingStore, 'renameAgent'>
+  twin: { renameAgent(from: string, to: string): Promise<void> }
   sidebar: SidebarStore
   sidebarChanged(layout: SidebarLayout): void
   routineStore: RoutineStore
@@ -113,6 +115,7 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     coachChanged,
     agentCoach,
     ratingStore,
+    twin,
     sidebar,
     sidebarChanged,
     routineStore,
@@ -142,6 +145,7 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     peers.renameAgent(from, to)
     // First: memory moves synchronously, so a reply asking meanwhile sees the new name.
     await approvals.renameAgent(from, to)
+    await needs.turnTimes.renameAgent(from, to).catch(writeFailed('moving turn times'))
     // Caught like the stores below: an embeds.json failure must not skip the renames after it.
     await embeds.rename(from, to).catch(writeFailed('moving website embeds'))
     // The confirmed launch follows the agent; caught, and by code only (the file holds commands and arguments).
@@ -173,6 +177,7 @@ export function wireAgents(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     // Caught like the stores below: a coach.json failure must not skip the renames after it.
     await coachStore.renameAgent(from, to).then(coachChanged, writeFailed('renaming coach agents'))
     await ratingStore.renameAgent(from, to).catch(writeFailed('renaming reply ratings'))
+    await twin.renameAgent(from, to).catch(writeFailed('renaming twin examples'))
     const layout = await sidebar.renameAgent(from, to)
     if (layout) sidebarChanged(layout)
     // Last and caught: a routines-store failure must not skip the renames above.

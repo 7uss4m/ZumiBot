@@ -1,0 +1,62 @@
+/* Undo send: a small pill centered over the composer while a sent message waits. */
+.undo-send {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  align-self: center;
+  width: fit-content;
+  margin: 0 auto 8px;
+  padding: 4px 4px 4px 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-raised);
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.undo-send-text {
+  font-variant-numeric: tabular-nums;
+}
+.undo-send-btn {
+  padding: 3px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.undo-send-btn:hover {
+  background: var(--accent-hover);
+}
+.undo-send-btn:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+/* Drains left to right over the hold. */
+.undo-send-bar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  width: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  animation: undo-send-drain linear forwards;
+}
+@keyframes undo-send-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .undo-send-bar {
+    display: none;
+  }
+}

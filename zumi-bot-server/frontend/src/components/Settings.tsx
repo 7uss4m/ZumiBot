@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import type { Accent, AgentSummary, ThemePref } from '@zumibot/shared/types'
 import { KEEP_WARM_CHAT_HOURS, KEEP_WARM_ROOM_HOURS, type KeepWarmSettings } from '@zumibot/shared/keepWarm'
 import { DESKTOP_DOWNLOAD_URL } from '@zumibot/shared/desktopUpdate'
@@ -7,7 +7,11 @@ import { GUIDE_URL } from '../state/starters'
 import { api } from '../api'
 import type { SettingsSection } from '../state/route'
 import { editorTarget, loadSshHost, validSshHost } from '../state/editorLink'
+import { saveTimeLeft, useTimeLeftOn } from '../state/timeLeftPref'
+import { loadUndoSend, saveUndoSend } from '../state/undoSend'
+import { moveActive } from '../state/commandPalette'
 import { keepWarmLabel, mobileDevice, settingsLabel } from '../state/settings'
+import { itemPath, searchableItems, searchSettings, type SettingsItem } from '../state/settingsSearch'
 import type { EditorHandle } from './AgentEditor'
 import { BackupSettings } from './BackupSettings'
 import { ChannelsSettings } from './ChannelsSettings'
@@ -17,8 +21,11 @@ import { ConnectorsSettings } from './ConnectorsSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { ExtensionsSettings } from './ExtensionsSettings'
 import { IslandSettings } from './IslandSettings'
+import { ChromeSettings } from './ChromeSettings'
 import { InvitesSettings } from './InvitesSettings'
 import { JevSettings } from './JevSettings'
+import { LocalModelsSettings } from './LocalModelsSettings'
+import { TwinSettings } from './TwinSettings'
 import { MenuIcon, type MenuIconName } from './MenuIcon'
 import { NotificationsSettings } from './NotificationsSettings'
 import { Glyph } from './Sidebar'
@@ -38,6 +45,7 @@ import { desktopRow, desktopWorking, fallbackNotice, shellVersion } from '../sta
 import { aboutLine, canCheck, canOfferRollBack, checkedLine, resultLine } from '../state/update'
 import { checkUpdates, dismissMessage, startDesktopUpdate, startUpdate, useUpdate } from '../useUpdate'
 import { useConnected } from '../useConnected'
+import { setSnow, snowEnabled } from '../snow'
 import { useSuggestedReplies } from '../useSuggestedReplies'
 
 const ICONS: Record<SettingsSection, MenuIconName> = {
@@ -49,12 +57,15 @@ const ICONS: Record<SettingsSection, MenuIconName> = {
   connectors: 'plug',
   channels: 'messagePlus',
   peers: 'globe',
+  chrome: 'cursor',
   invites: 'users',
   website: 'browser',
   voice: 'mic',
   memory: 'sparkles',
   'local-ai': 'sparkles',
+  local: 'cpu',
   jev: 'sparkles',
+  twin: 'user',
   usage: 'chart',
   sync: 'sync',
   backup: 'archive',
@@ -76,12 +87,46 @@ interface NavProps {
   /** Some chat waits on an approval, or holds an unseen reply: shown on Back, the way out to it. */
   pending: boolean
   unread: boolean
+  /** A server with a sign-in: it has rows a local one lacks, which search leaves out there. */
+  vps: boolean
   onSection: (section: SettingsSection) => void
+  /** A search result: its section, scrolled to the item. */
+  onItem: (item: SettingsItem) => void
   onBack: () => void
 }
 
 /** Settings' sidebar: the way back and the list of sections. It is the drawer on a small screen, like the chats sidebar. */
 export function SettingsNav(p: NavProps) {
+  const [query, setQuery] = useState('')
+  const [active, setActive] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  const results = useRef<HTMLDivElement>(null)
+  // `sections` is a new array each render; its names are what decide the list.
+  const names = p.sections.join()
+  const items = useMemo(() => searchableItems(names.split(',') as SettingsSection[], p.vps, desktop()), [names, p.vps])
+  const hits = useMemo(() => searchSettings(items, query, desktop()), [items, query])
+  const searching = query.trim() !== ''
+  const search = (text: string): void => {
+    setQuery(text)
+    setActive(0)
+    results.current?.scrollTo({ top: 0 })
+  }
+  const onKey = (e: KeyboardEvent<HTMLInputElement>): void => {
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Escape' && query !== '') {
+      e.preventDefault()
+      e.stopPropagation() // the search goes first; the next Esc is the page's
+      search('')
+    } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && hits.length > 0) {
+      e.preventDefault()
+      const next = moveActive(active, e.key === 'ArrowDown' ? 1 : -1, hits.length)
+      setActive(next)
+      results.current?.children[next]?.scrollIntoView({ block: 'nearest' })
+    } else if (e.key === 'Enter' && hits[active]) {
+      e.preventDefault()
+      p.onItem(hits[active])
+    }
+  }
   return (
     <aside className={p.open ? 'sidebar settings-nav open' : 'sidebar settings-nav'} id="sidebar" data-testid="settings-nav">
       <div className="sidebar-head">
@@ -104,21 +149,94 @@ export function SettingsNav(p: NavProps) {
         </button>
       </div>
       <h2 className="settings-title">Settings</h2>
-      <nav className="settings-list" aria-label="Settings">
-        {p.sections.map((s) => (
-          <button
-            key={s}
-            type="button"
-            className="settings-item"
-            data-testid={`settings-nav-${s}`}
-            aria-current={s === p.section ? 'page' : undefined}
-            onClick={() => p.onSection(s)}
-          >
-            <MenuIcon name={ICONS[s]} />
-            {settingsLabel(s, desktop())}
-          </button>
-        ))}
-      </nav>
+      <div className="settings-search">
+        <div className="search">
+          <Glyph name="search" />
+          <input
+            ref={input}
+            className="search-input"
+            type="text"
+            role="combobox"
+            aria-label="Search settings"
+            aria-autocomplete="list"
+            aria-expanded={searching && hits.length > 0}
+            aria-controls="settings-results"
+            aria-activedescendant={searching && hits.length > 0 ? `settings-hit-${active}` : undefined}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Search settings"
+            data-testid="settings-search"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+            onKeyDown={onKey}
+          />
+          {query !== '' && (
+            <button
+              type="button"
+              className="search-close"
+              aria-label="Clear search"
+              data-tip="Clear search"
+              data-testid="settings-search-clear"
+              onClick={() => {
+                search('')
+                input.current?.focus()
+              }}
+            >
+              <Glyph name="close" />
+            </button>
+          )}
+        </div>
+      </div>
+      {searching ? (
+        <>
+          <p className={hits.length === 0 ? 'settings-none' : 'sr-only'} role="status" data-testid="settings-search-status">
+            {hits.length === 0 ? 'No settings match.' : `${hits.length} ${hits.length === 1 ? 'result' : 'results'}`}
+          </p>
+          <div ref={results} className="settings-list" id="settings-results" role="listbox" aria-label="Matching settings">
+            {hits.map((item, i) => {
+              const path = itemPath(item, desktop())
+              return (
+                <button
+                  key={`${item.section}:${item.page ? '' : `${item.group ?? ''}:${item.label}`}`}
+                  type="button"
+                  id={`settings-hit-${i}`}
+                  role="option"
+                  tabIndex={-1}
+                  aria-selected={i === active}
+                  className="settings-item settings-hit"
+                  data-testid="settings-hit"
+                  onClick={() => {
+                    setActive(i)
+                    p.onItem(item)
+                  }}
+                >
+                  <MenuIcon name={ICONS[item.section]} />
+                  <span className="settings-hit-text">
+                    <span>{item.label}</span>
+                    {path !== '' && <span className="settings-hit-path">{path}</span>}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </>
+      ) : (
+        <nav className="settings-list" aria-label="Settings">
+          {p.sections.map((s) => (
+            <button
+              key={s}
+              type="button"
+              className="settings-item"
+              data-testid={`settings-nav-${s}`}
+              aria-current={s === p.section ? 'page' : undefined}
+              onClick={() => p.onSection(s)}
+            >
+              <MenuIcon name={ICONS[s]} />
+              {settingsLabel(s, desktop())}
+            </button>
+          ))}
+        </nav>
+      )}
     </aside>
   )
 }
@@ -204,6 +322,17 @@ function GeneralSettings(p: {
     setAiTitles(on)
     api.app.setAiTitles(on).then(setAiTitles, () => setAiTitles(!on))
   }
+  const [welcomeBack, setWelcomeBack] = useState<boolean | null>(null)
+  // This device's choice (localStorage), so it is known at once, no server round trip.
+  const [undoSend, setUndoSend] = useState(loadUndoSend)
+  const timeLeft = useTimeLeftOn()
+  useEffect(() => {
+    if (connected) api.app.getWelcomeBack().then(setWelcomeBack, () => {})
+  }, [connected])
+  const toggleWelcomeBack = (on: boolean) => {
+    setWelcomeBack(on)
+    api.app.setWelcomeBack(on).then(setWelcomeBack, () => setWelcomeBack(!on))
+  }
   const [autoskill, setAutoskill] = useState<boolean | null>(null)
   useEffect(() => {
     if (connected) api.app.getAutoskill().then(setAutoskill, () => {})
@@ -224,6 +353,7 @@ function GeneralSettings(p: {
       () => setPending(null)
     )
   }
+  const [snow, setSnowShown] = useState(snowEnabled)
   const [keepWarm, setKeepWarm] = useState<KeepWarmSettings | null>(null)
   useEffect(() => {
     if (connected) api.app.getKeepWarm().then(setKeepWarm, () => {})
@@ -243,6 +373,23 @@ function GeneralSettings(p: {
         <Row label="Color" hint="The app's main color, for buttons, highlights and picked rows. Blue unless you pick another.">
           <AccentControl value={p.accent} onChange={p.onAccentChange} />
         </Row>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Falling snow</span>
+            <span className="set-hint">Light snow drifting over every page. Only for this browser.</span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="snow"
+            checked={snow}
+            onChange={(e) => {
+              setSnow(e.target.checked)
+              setSnowShown(e.target.checked)
+            }}
+          />
+        </label>
       </div>
       <h2 className="set-group">Replies</h2>
       <div className="set-card">
@@ -315,6 +462,61 @@ function GeneralSettings(p: {
             checked={aiTitles === true}
             disabled={aiTitles === null}
             onChange={(e) => toggleAiTitles(e.target.checked)}
+          />
+        </label>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Undo send</span>
+            <span className="set-hint">
+              After Send, an Undo pill shows for 5 seconds. Click it and the message goes back into the box before the turn starts. Set on
+              this device only.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="undo-send-switch"
+            checked={undoSend}
+            onChange={(e) => {
+              saveUndoSend(e.target.checked)
+              setUndoSend(e.target.checked)
+            }}
+          />
+        </label>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Time left</span>
+            <span className="set-hint">
+              While an agent works, show a guess of how long is left, like “~2 min left”, based on its past replies. Set on this device
+              only.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="time-left-switch"
+            checked={timeLeft}
+            onChange={(e) => saveTimeLeft(e.target.checked)}
+          />
+        </label>
+        <label className="set-row">
+          <span className="set-text">
+            <span className="set-label">Welcome back card</span>
+            <span className="set-hint">
+              When you come back after a few hours away, one card shows what your agents shipped, what waits on you, what failed and what it
+              cost. Each line opens its chat.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            data-testid="welcome-back-switch"
+            checked={welcomeBack === true}
+            disabled={welcomeBack === null}
+            onChange={(e) => toggleWelcomeBack(e.target.checked)}
           />
         </label>
         <label className="set-row">
@@ -679,6 +881,8 @@ interface PageProps {
   usageChat: string | null
   usageChatTitle: string | null
   onClearUsageChat: () => void
+  /** Opens ZumiBot Wrapped from the Usage page's heading. */
+  onOpenWrapped: () => void
   onOpenChat: (chatId: string) => void
   /** Audit log's Show in chat: the chat, scrolled to the item. */
   onOpenItem: (chatId: string, itemId: string | null) => void
@@ -702,11 +906,12 @@ export function SettingsPage(p: PageProps) {
         agents={p.agents}
         onClearChat={p.onClearUsageChat}
         onOpenChat={p.onOpenChat}
+        onOpenWrapped={p.onOpenWrapped}
       />
     )
   }
   return (
-    <div className="settings-page" data-testid="settings-page">
+    <div className="settings-page" data-testid="settings-page" data-settings={p.section}>
       <div className="settings-inner">
         <h1 className="settings-h1">{settingsLabel(p.section, desktop())}</h1>
         {p.section === 'general' && (
@@ -725,13 +930,16 @@ export function SettingsPage(p: PageProps) {
         {p.section === 'connectors' && <ConnectorsSettings agents={p.agents} onSection={p.onSection} />}
         {p.section === 'channels' && <ChannelsSettings agents={p.agents} />}
         {p.section === 'peers' && <PeersSettings agents={p.agents} />}
+        {p.section === 'chrome' && <ChromeSettings />}
         {p.section === 'invites' && <InvitesSettings />}
         {p.section === 'website' && <WebsiteSettings agents={p.agents} />}
         {p.section === 'audit' && <AuditLogSettings chatTitle={p.chatTitle} onOpenItem={p.onOpenItem} />}
         {p.section === 'voice' && <VoiceSettings agents={p.agents} onSection={p.onSection} />}
         {p.section === 'memory' && <MemorySettings />}
         {p.section === 'local-ai' && <LocalAiSettings />}
+        {p.section === 'local' && <LocalModelsSettings />}
         {p.section === 'jev' && <JevSettings />}
+        {p.section === 'twin' && <TwinSettings />}
         {p.section === 'sync' && <SyncSettings serverCount={p.serverCount} />}
         {p.section === 'backup' && <BackupSettings />}
         {p.section === 'island' && <IslandSettings agents={p.agents} />}

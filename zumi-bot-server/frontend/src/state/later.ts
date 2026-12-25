@@ -3,7 +3,14 @@ import { LATER_ERRORS, LATER_NESTED, laterNests, laterRest, parseLater } from '@
 import { dayAt } from './limitNotice'
 
 /** The browser's zone: the server reads the time in it, since a VPS may run in another. */
-export const browserZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
+export function browserZone(): string {
+  // Every message of a chat asks at each render, and asking the browser is slow; a traveller's new zone shows seconds later.
+  const now = Date.now()
+  if (zone === null || Math.abs(now - zone.at) > ZONE_MS) zone = { name: Intl.DateTimeFormat().resolvedOptions().timeZone, at: now }
+  return zone.name
+}
+const ZONE_MS = 10_000
+let zone: { name: string; at: number } | null = null
 
 export const LATER_HINT = 'Say when, then the message: /later 9am check CI'
 

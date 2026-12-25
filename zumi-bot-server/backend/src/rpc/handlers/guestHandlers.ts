@@ -1,3 +1,4 @@
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import { forGuest, GUEST_CHATS_MAX, inScope, type GuestChat, type GuestMe, type Invite } from '@zumibot/shared/invite'
 import { PLAN_TOOL } from '@zumibot/shared/plans'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
@@ -61,7 +62,7 @@ export function createGuestHandlers(d: GuestHandlerDeps): ConnHandlers {
     const inv = invite(conn)
     const id = str(chatId, 'chatId')
     const meta = await d.chat(id)
-    if (meta === null || !inScope(inv, meta)) throw new Error(NOT_FOUND)
+    if (meta === null || isPrivateChat(meta) || !inScope(inv, meta)) throw new Error(NOT_FOUND)
     return { inv, meta }
   }
 
@@ -90,7 +91,7 @@ export function createGuestHandlers(d: GuestHandlerDeps): ConnHandlers {
   return {
     'guest:me': async (conn): Promise<GuestMe> => {
       const inv = invite(conn)
-      const title = inv.scope.kind === 'agent' ? inv.scope.agent : ((await d.chat(inv.scope.chatId))?.title ?? '')
+      const title = inv.scope.kind === 'agent' ? inv.scope.agent : ((await scoped(conn, inv.scope.chatId)).meta.title ?? '')
       return { guestName: inv.guestName, scope: inv.scope.kind, title, expiresAt: inv.expiresAt, allowPlans: inv.allowPlans }
     },
 
@@ -98,10 +99,10 @@ export function createGuestHandlers(d: GuestHandlerDeps): ConnHandlers {
       const inv = invite(conn)
       if (inv.scope.kind === 'chat') {
         const m = await d.chat(inv.scope.chatId)
-        return m === null ? [] : [toGuestChat(m)]
+        return m === null || isPrivateChat(m) ? [] : [toGuestChat(m)]
       }
       return (await d.listChats())
-        .filter((m) => inScope(inv, m))
+        .filter((m) => !isPrivateChat(m) && inScope(inv, m))
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .map(toGuestChat)
     },
@@ -118,7 +119,7 @@ export function createGuestHandlers(d: GuestHandlerDeps): ConnHandlers {
         if (refused) throw new Error(refused)
       }
       return serial(inv.id, async () => {
-        const own = (await d.listChats()).filter((m) => inScope(inv, m))
+        const own = (await d.listChats()).filter((m) => !isPrivateChat(m) && inScope(inv, m))
         if (own.length >= GUEST_CHATS_MAX) throw new Error(`This invite can start at most ${GUEST_CHATS_MAX} chats`)
         return toGuestChat(await d.createChat(agent, inv.id))
       })

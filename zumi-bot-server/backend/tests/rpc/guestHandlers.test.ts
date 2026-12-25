@@ -474,3 +474,16 @@ describe('sendGuestText (the send path under guest:send)', () => {
     }
   })
 })
+
+it('private guest chats hide private text and keep ordinary chat titles', async () => {
+  const inv = await invite(agentScope())
+  metas.mine1.invite = inv.id
+  metas.mine2.invite = inv.id
+  metas.mine1.private = true
+  metas.mine1.title = 'private-guest-secret'
+  metas.mine2.title = 'ordinary-guest-title'
+  const listed = await call(inv, 'guest:chats')
+  expect(JSON.stringify(listed)).not.toContain('private-guest-secret')
+  expect(JSON.stringify(listed)).toContain('ordinary-guest-title')
+  await expect(call(inv, 'guest:items', 'mine1')).rejects.toThrow('Not found')
+})

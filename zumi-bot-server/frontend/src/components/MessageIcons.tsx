@@ -83,3 +83,26 @@ export function ThumbDownIcon() {
     </svg>
   )
 }
+
+export function SpeakerIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M2.75 6.25h2.5L8.5 3.5v9L5.25 9.75h-2.5z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      <path
+        d="M10.75 5.75a3.2 3.2 0 0 1 0 4.5M12.6 4a5.6 5.6 0 0 1 0 8"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+export function StopIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="4.25" y="4.25" width="7.5" height="7.5" rx="1.25" fill="currentColor" />
+    </svg>
+  )
+}

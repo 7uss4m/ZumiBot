@@ -1,5 +1,7 @@
 # Engines
 
+The Local engine (Ollama, LM Studio) has its own page: [Local models and private chats](local-models.md).
+
 How ZumiBot runs an agent, what each engine is depended on for, and what a third engine would cost. Phase 1 of this work is a spike: everything below is a finding, not a change. The seam itself (phase 2) and any new adapter (phase 3) get their own sections as they land. ACP and AG-UI engines, and the seam work a third engine still needs, are designed in [Protocol engines](protocol-engines.md).
 
 ## Today

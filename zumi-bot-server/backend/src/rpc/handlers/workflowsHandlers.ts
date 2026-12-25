@@ -1,3 +1,4 @@
+import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import { copyTitle } from '@zumibot/shared/copyTitle'
 import { summarizeVersions, workflowChanges, workflowDef } from '@zumibot/shared/definitionHistory'
@@ -29,6 +30,7 @@ export type WorkflowsHandlerDeps = Pick<
   | 'workflowHistory'
   | 'workflowRunner'
   | 'workflowScheduler'
+  | 'listSections'
   | 'workflowStore'
   | 'workflowsChanged'
 >
@@ -116,6 +118,7 @@ export function createWorkflowsHandlers(d: WorkflowsHandlerDeps, ctx: Pick<Handl
         throw new Error(WORKFLOW_NOT_FOUND)
       }
       if (latest) await workflowStore.hooks.clearDraft(copyId)
+      await d.listSections.copied('workflows', sourceId, copyId)
       d.workflowsChanged()
       return copy
     },
@@ -156,6 +159,7 @@ export function createWorkflowsHandlers(d: WorkflowsHandlerDeps, ctx: Pick<Handl
       const rest = runWorkflowRest(typed) ?? typed.trim()
       const meta = await chats.get(id)
       if (!meta) throw new Error('Chat not found')
+      if (chatSource(meta) === 'private') throw new Error(PRIVATE_REFUSAL)
       const all = await workflowStore.list()
       let found: { id: string; input: string }
       if (picked !== null) {
@@ -170,6 +174,7 @@ export function createWorkflowsHandlers(d: WorkflowsHandlerDeps, ctx: Pick<Handl
       const w = all.find((x) => x.id === found.id)
       if (!w) throw new Error(WORKFLOW_NOT_FOUND)
       const items = await chats.loadItems(id)
+      if (chatSource(await chats.get(id)) === 'private') throw new Error(PRIVATE_REFUSAL)
       let lastReply = ''
       for (let i = items.length - 1; i >= 0; i--) {
         const it = items[i]!

@@ -44,6 +44,12 @@ The box shows formatting as you type. Start a line with `- ` for a bullet list, 
 
 Press the Up arrow on the first line of an empty box to bring back the messages you sent before in this chat. Press Down to walk forward again.
 
+## Undo send
+
+After you press Send in a chat, the box empties and a small **Undo** pill shows above it for 5 seconds, counting down. Click **Undo** and the message goes back into the box, with its attachments and the message it replied to, before the agent sees it. It saves you from typos and from sending to the wrong chat. Anything you typed meanwhile stays in the box after it. Leave the pill alone and the message goes when the countdown ends. Send another message in the same chat during the countdown and the first one goes right away, so your messages keep their order.
+
+The first message of a new chat goes at once. To turn the pause off, go to **Settings › General** and switch off **Undo send**. It is set per device, so a phone and a laptop can differ.
+
 ## The agent says what it's about to do
 
 Every message you send starts with one short line from the agent saying what it's doing now, such as "Checking all channels and building your day right now." When the message asks for to-dos, the line also says it will add tasks to your board. The line shows a few seconds after you send, above the agent's reply. ZumiBot writes it with a quick, small model call, so it adds a little to the chat's cost. Routines, workflows and messages between agents don't get one, and neither do group rooms.
@@ -143,3 +149,24 @@ In a narrow window or on a phone, the model, mode and effort share one chip, and
 - [Git and worktrees](/projects/git-and-worktrees/)
 - [To-dos and the task board](/projects/todos-and-board/)
 - [Jev](/engines/jev/): the optional agent suggestion on the new-chat screen.
+
+## Keyboard shortcuts
+
+Press **?** outside a typing field to open the shortcut sheet, or choose **Keyboard shortcuts** in the **Ctrl+K** palette (**⌘K** on Mac). Search by key, action or section to find keyboard shortcuts and `/` commands. An open single chat also lists its agent’s commands. Press **Esc**, click outside, or press **?** again outside the search box to close it. On phones, tap search to bring up the keyboard.
+
+## Time left
+
+Once an agent has enough completed turns, its Working or Thinking line can show a muted estimate such as **~2 min left**. It uses that agent's past turns with similar prompt lengths, attachments and tools, and updates while it runs. Each running member in a group room gets its own hint. If the turn exceeds the estimate, it says **longer than usual**. Compact runs show no estimate.
+
+To hide the estimate, turn off **Time left** in **Settings › General**. The choice applies to this device only.
+
+## Table tools
+
+Finished replies with tables of at least two rows offer **Copy CSV** and **.xlsx**
+downloads. Click a column heading to sort ascending, descending, then restore the
+original order. Larger tables show a filter box: type to match text in any cell.
+The row count shows how many rows match.
+
+Exports include the header and the rows currently visible, in their displayed
+order. Links and formatting export as text. Tools appear after the reply finishes.
+Wide tables scroll sideways while the toolbar stays in place.

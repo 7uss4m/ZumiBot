@@ -1,3 +1,4 @@
+import type { TurnEta } from '@zumibot/shared/turnEta'
 import { AutopilotCard } from './AutopilotCard'
 import { AutopilotPlanCard } from './AutopilotPlanCard'
 import { AutopilotRunCard } from './AutopilotRunCard'
@@ -71,11 +72,14 @@ import { EngineInfo } from './EngineInfo'
 import { RemoteChip } from './RemoteChip'
 import { OFFLINE_REASON } from './ConnectionBar'
 import { AskedBar } from './AskedBar'
+import { TeleportBar, TeleportChip, TeleportOffer } from './TeleportBar'
+import { isLocked } from '@zumibot/shared/teleport'
+import { teleportMode, type Progresses, type TeleportMode } from '../state/teleport'
 import { ConflictChip } from './ConflictChip'
 import { GitChip } from './GitChip'
 import { WebsiteBar } from './WebsiteBar'
-import { TerminalChip } from './TerminalChip'
 import { PrChip } from './PullRequest'
+import { privateControls } from '../state/localModels'
 import { worktreeArchiveLine } from '../state/gitStatus'
 import { isWebsiteChat } from '../state/embeds'
 import { WorkflowChatBar } from './WorkflowChatBar'
@@ -109,6 +113,7 @@ import { useEngineCommands } from '../net/useEngineCommands'
 import { coldNoticeShown } from '../state/contextMeter'
 import { chatCaps, cliMissing, missingFeaturesTitle, roomMissingFeaturesTitle } from '../state/agentEngine'
 import { TasksTray } from './TasksTray'
+import { UndoSendPill } from './UndoSendPill'
 import { LaterTray } from './LaterTray'
 import { ReplyOptions } from './ReplyOptions'
 import { PausingLine } from './PausingLine'
@@ -124,6 +129,7 @@ interface Props {
   agents: AgentSummary[]
   /** A single chat's agent; null for a group chat. */
   agent: AgentSummary | null
+  turnEtas?: ReadonlyMap<string, TurnEta>
   state: ChatViewState
   /** An older page of the history is on its way. */
   loadingOlder: boolean
@@ -167,6 +173,9 @@ interface Props {
   /** Opens a task card on the board by id; also enables Send to Board / Night Shift on messages. */
   onOpenCard?: (cardId: string) => void
   onSend: (text: string, pick?: CommandPick, workflowId?: string, how?: SendHow) => void
+  /** When the message held for Undo send goes; null when none waits. */
+  heldUntil: number | null
+  onUndoSend: () => void
   /** Sends the Continue message after the members paused, leaving the draft as it is. */
   onContinue: () => void
   files: DraftFiles
@@ -177,6 +186,7 @@ interface Props {
   picks: PickChip[]
   onPickRole: (id: string, role: PickRole) => void
   onRemovePick: (id: string) => void
+  onLocalPick?: (id: string, patch: { picture?: boolean; text?: boolean }) => void
   onStop: () => void
   /** Asks the server to pause the running reply, and to continue a paused chat. */
   onPause: () => void
@@ -260,6 +270,9 @@ interface Props {
   onOpenSide: (id: string) => void
   /** A room: opens the Clone room dialog. */
   onCloneRoom: () => void
+  /** Move to another server: how far this chat is on its way, and opening the dialog. */
+  teleportStep?: Progresses[string]
+  onTeleport: (mode: TeleportMode) => void
   /** Make repeatable: hands the finished chat to Zumi Bot as the picked kind. */
   onMakeRepeatable: (pick: RepeatablePick) => void
   /** Turn into app: sends the chat's agent the set prompt to pin a refreshing dashboard of the chat's data. */
@@ -284,26 +297,22 @@ interface Props {
   archived: boolean
   onUnarchive: () => void
   /** Show in chat from the Files panel, To-dos or Side questions, or a search hit (with its query). */
-  showRequest: { itemId: string; n: number; query?: string } | null
+  showRequest: { itemId: string; n: number; query?: string; outline?: true } | null
+  /** See MessageList: given while the chat's outline shows. */
+  onReading?: (itemId: string | null) => void
+  onShowMissing?: () => void
   /** Bumped by App when it put a quote in the draft: the composer takes the caret. */
   focusRequest: number
   /** The chat's branch and uncommitted count for the git chip (App reads it, the side panel's list shows it too); null hides the chip. */
   git: GitStatus | null
   /** Cross-worktree overlapping file edits involving this chat; empty hides the conflict chip. */
   conflicts?: readonly ChatConflict[]
-  /** Opens an overlapping file in this chat's Changes panel. */
-  onOpenConflictFile?: (path: string) => void
-  /** Pauses any chat by id (this chat or the conflicting one). */
-  onPauseChat?: (chatId: string) => void
-  /** Sends a ready-made heads-up message to the chat recommended to rebase second. */
-  onAskRebase?: (chatId: string, text: string) => void
+  /** The side panel shows this chat's Conflicts: the warning icon reads pressed, and a click closes it again. */
+  conflictsOpen?: boolean
+  onToggleConflicts?: () => void
   /** The side panel shows this chat's Changes: the git chip reads pressed, and a click closes it again. */
   changesOpen: boolean
   onToggleChanges: () => void
-  /** The `>_` button: shown while terminals are available and on and this chat gets one; pressed while the side panel shows its Terminal. */
-  terminalShown: boolean
-  terminalOpen: boolean
-  onToggleTerminal: () => void
   /**
    * The island's popup: the chat as a quick exchange. No top bar, side chips, to-dos links, memory link, pickers row,
    * cold notice or workflow bar; the history, older pages and the New line stay.
@@ -409,6 +418,7 @@ function GroupPickers({
 }
 
 export function ChatView({
+  turnEtas,
   chat,
   agents,
   agent,
@@ -438,6 +448,8 @@ export function ChatView({
   onOpenWhiteboard,
   onOpenCard,
   onSend,
+  heldUntil,
+  onUndoSend,
   onContinue,
   files,
   onAddFiles,
@@ -446,6 +458,7 @@ export function ChatView({
   picks,
   onPickRole,
   onRemovePick,
+  onLocalPick,
   onStop,
   onPause,
   onResume,
@@ -492,6 +505,8 @@ export function ChatView({
   sides,
   onOpenSide,
   onCloneRoom,
+  teleportStep,
+  onTeleport,
   onMakeRepeatable,
   onTurnIntoApp,
   handoffSourceExists,
@@ -507,17 +522,15 @@ export function ChatView({
   archived,
   onUnarchive,
   showRequest,
+  onReading,
+  onShowMissing,
   focusRequest: externalFocus,
   git,
   conflicts,
-  onOpenConflictFile,
-  onPauseChat,
-  onAskRebase,
+  conflictsOpen = false,
+  onToggleConflicts,
   changesOpen,
   onToggleChanges,
-  terminalShown,
-  terminalOpen,
-  onToggleTerminal,
   compact = false,
   popout = false
 }: Props) {
@@ -535,22 +548,20 @@ export function ChatView({
   // agent's, read-only) has none.
   const gitChip = (
     <>
+      <TeleportChip chat={chat} disabled={offline || chat.inFlight} onMove={() => onTeleport('move')} />
       <GitChip status={git} worktree={chat.worktree} open={changesOpen} onToggle={onToggleChanges} />
-      {conflicts && conflicts.length > 0 && onOpenConflictFile && onPauseChat && onAskRebase && (
+      {conflicts && conflicts.length > 0 && onToggleConflicts && (
         <ConflictChip
           chat={chat}
           conflicts={conflicts}
           allChats={refs.chats}
           agents={agents}
           offline={offline}
-          onOpenChat={onOpenChat}
-          onOpenFile={onOpenConflictFile}
-          onPauseChat={onPauseChat}
-          onAskRebase={onAskRebase}
+          open={conflictsOpen}
+          onToggle={onToggleConflicts}
         />
       )}
       <PrChip pr={chat.pr} />
-      {terminalShown && <TerminalChip open={terminalOpen} onToggle={onToggleTerminal} />}
       {watches && !chat.asked && (
         <WatchChip
           chatId={chat.id}
@@ -583,6 +594,8 @@ export function ChatView({
   )
   const title = chatTitle(chat, agents)
   const repeatKinds = repeatableKinds(chat, agents)
+  // Only with a server to move to; without one the row menu still opens the dialog, which says how to pair.
+  const showMove = teleportMode(chat) === 'move' && asks.peers.some((p) => p.mine)
   const titleIcon = chat.group ? (
     <MemberStack agents={memberAgents(chat.group.members, agents)} size={22} working={workingMembers(chat)} max={3} />
   ) : agent ? (
@@ -620,6 +633,19 @@ export function ChatView({
           )}
           {!compact && !website && repeatKinds.length > 0 && (
             <MakeRepeatableMenu kinds={repeatKinds} disabled={!canMakeRepeatable(chat, agents)} onPick={onMakeRepeatable} />
+          )}
+          {!compact && showMove && (
+            <button
+              type="button"
+              className="head-btn"
+              data-testid="chat-teleport"
+              aria-label="Move to another server"
+              data-tip={chat.inFlight ? 'Wait for the reply to finish' : 'Move to another server'}
+              disabled={offline || chat.inFlight}
+              onClick={() => onTeleport('move')}
+            >
+              <MenuIcon name="globe" className="glyph" />
+            </button>
           )}
           {!website && <SidePanelToggle open={sideOpen} onToggle={onToggleSide} />}
         </div>
@@ -717,6 +743,8 @@ export function ChatView({
   // `chat.engine` still names the engine the chat moved to.
   const engine = engineReturnDue(chat, Date.now()) ? 'claude' : chatEngine(chat, agents)
   const caps = chatCaps(chat, agents)
+  // A Local agent's chat becomes private with its first message, so the box already holds words for the local model only.
+  const allowed = privateControls(engine === 'local' ? { ...chat, private: true } : chat)
   // The `#` list is off in the island, and in an AG-UI chat (it takes no attachments).
   const composerRefs = compact || engine === 'ag-ui' ? undefined : { ...refs, current: chat.id }
   // The chat's own CLI: codex, Antigravity, Ollama or Grok for a chat on that engine, claude for every other.
@@ -771,6 +799,7 @@ export function ChatView({
   )
   const list = (
     <MessageList
+      turnEtas={turnEtas}
       chat={running === chat.inFlight ? chat : { ...chat, inFlight: running }}
       agents={agents}
       items={listItems}
@@ -820,7 +849,7 @@ export function ChatView({
       onContinueNow={offline || !cliFound || chat.asked || website ? null : onContinueNow}
       // Needs the target's CLI, not this chat's own: the limit notice offers only the engines found (continueTargets).
       continueOn={
-        offline || website || !onContinueOn
+        offline || website || !onContinueOn || !allowed.continueOn
           ? null
           : { found: foundTargets({ codex: codexInfo, agy: agyInfo, grok: grokInfo }), go: onContinueOn }
       }
@@ -848,6 +877,8 @@ export function ChatView({
       newLineBefore={lineItem}
       newLineNote={caughtUp !== null && caughtUp.since === since ? caughtUp.line : null}
       showRequest={showRequest}
+      {...(onReading ? { onReading } : {})}
+      {...(onShowMissing ? { onShowMissing } : {})}
       handoffSourceExists={handoffSourceExists}
       onOpenHandoffSource={onOpenHandoffSource}
       asks={asks}
@@ -876,6 +907,9 @@ export function ChatView({
       onSend={tasksHeld(chat, state.items) && !offline && cliFound ? sendTask : null}
     />
   )
+
+  // Right over the box it came from: the message just sent, still takeable back.
+  const undoPill = heldUntil !== null && <UndoSendPill key={heldUntil} until={heldUntil} onUndo={onUndoSend} />
 
   // Over the tasks: those go next, these at their own times.
   const laterTray = (chat.later?.length ?? 0) > 0 && (
@@ -951,6 +985,17 @@ export function ChatView({
     )
   }
 
+  // It is on its way to another server, or lives there: readable, with the way to it or back.
+  if (isLocked(chat)) {
+    return (
+      <div className="chat">
+        {shownTop}
+        {list}
+        <TeleportBar chat={chat} step={teleportStep} disabled={offline} onBringBack={() => onTeleport('back')} />
+      </div>
+    )
+  }
+
   const group = chat.group
   if (group) {
     // Every member taking a turn bobs; its turn in the thread shows whether it waits on the user.
@@ -966,6 +1011,7 @@ export function ChatView({
         {shareBar}
         {laterTray}
         {tasksTray}
+        {undoPill}
         <Composer
           label={GROUP_LABEL}
           placeholder={GROUP_PLACEHOLDER}
@@ -990,7 +1036,8 @@ export function ChatView({
           onAddRef={onAddRef}
           onDraftChange={onDraftChange}
           onSend={send}
-          onRewrite={compact ? undefined : onRewrite}
+          onRewrite={compact || !allowed.hostedVoice ? undefined : onRewrite}
+          noVoice={!allowed.hostedVoice}
           files={files}
           onAddFiles={onAddFiles}
           onPickFiles={onPickFiles}
@@ -999,6 +1046,7 @@ export function ChatView({
           chatId={chat.id}
           onPickRole={onPickRole}
           onRemovePick={onRemovePick}
+          onLocalPick={onLocalPick}
           onStop={onStop}
           pause={pauseControl(chat, caps)}
           onPause={onPause}
@@ -1044,6 +1092,8 @@ export function ChatView({
       {shareBar}
       {laterTray}
       {tasksTray}
+      {undoPill}
+      <TeleportOffer chat={chat} disabled={offline} />
       <Composer
         label={`Message ${displayName(agent.name)}`}
         suggestion={suggestion}
@@ -1069,7 +1119,8 @@ export function ChatView({
         onAddRef={onAddRef}
         onDraftChange={onDraftChange}
         onSend={send}
-        onRewrite={compact ? undefined : onRewrite}
+        onRewrite={compact || !allowed.hostedVoice ? undefined : onRewrite}
+        noVoice={!allowed.hostedVoice}
         files={files}
         onAddFiles={onAddFiles}
         onPickFiles={onPickFiles}
@@ -1078,6 +1129,7 @@ export function ChatView({
         chatId={chat.id}
         onPickRole={onPickRole}
         onRemovePick={onRemovePick}
+        onLocalPick={onLocalPick}
         onStop={onStop}
         pause={pauseControl(chat, caps)}
         onPause={onPause}
@@ -1142,9 +1194,7 @@ export function ChatView({
             )}
             {!agent.builtIn && !narrow && <FolderChip chat={chat} iconOnly={fit.compact} />}
             {!chat.group && !chat.asked && <GoalChip chatId={chat.id} goal={chat.goal} disabled={offline} />}
-            {!chat.group && !chat.asked && (
-              <CheckChip chatId={chat.id} check={chat.check} state={chat.checkState} disabled={offline} quiet={short || archived} />
-            )}
+            {!chat.group && !chat.asked && <CheckChip chatId={chat.id} check={chat.check} state={chat.checkState} disabled={offline} />}
             {gitChip}
             <span className="pickers-end">
               {meter}

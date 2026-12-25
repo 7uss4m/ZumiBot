@@ -5,6 +5,7 @@ import { ThoughtRow } from './ThoughtRow'
 import { ToolCallRow } from './ToolCallRow'
 
 interface Props {
+  timeLeft?: string | null
   block: Extract<AgentBlock, { kind: 'tools' }>
   /** The chat is running and this run is its latest output. */
   thinking: boolean
@@ -18,7 +19,7 @@ interface Props {
  * A run of back-to-back tool calls and thinking as one row: "Thinking…" while it runs (with the line the agent is thinking
  * now, when its thinking streams), "Thought for Xs" after; opens to the calls and thoughts.
  */
-export function ToolRun({ block, thinking, liveThought = '', open, onToggle }: Props) {
+export function ToolRun({ timeLeft, block, thinking, liveThought = '', open, onToggle }: Props) {
   const now = thinking ? thoughtPreview(liveThought) : ''
   // Folded, the run still says what the sandbox refused; open, each row says it under itself.
   const blocked = open ? null : sandboxRunLine(block.tools)
@@ -31,6 +32,11 @@ export function ToolRun({ block, thinking, liveThought = '', open, onToggle }: P
         {thinking ? (
           <>
             <span className="spinner" role="status" aria-label="Reply running" /> Thinking…
+            {timeLeft && (
+              <span className="time-left" data-testid="time-left">
+                {timeLeft}
+              </span>
+            )}
             {now !== '' && (
               <span className="live-thought" data-testid="live-thought" data-tip={now}>
                 {now}

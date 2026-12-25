@@ -63,6 +63,7 @@ async function setup(over: Partial<ChatMeta> = {}) {
   const svc = new AutopilotService({
     store,
     chat: async (id) => (id === meta.id ? meta : null),
+    local: async (name) => name === 'loc',
     submit,
     stop,
     changed,
@@ -151,6 +152,12 @@ describe('AutopilotService.start', () => {
     await expect((await setup({ workflow: {} as ChatMeta['workflow'] })).svc.start('c1', '/autopilot x --cap 5')).rejects.toThrow(
       AUTOPILOT_REFUSALS.workflow
     )
+    for (const [over, text] of [
+      [{ private: true }, '/autopilot x --cap 5'],
+      [{ agentName: 'loc' }, '/autopilot x --cap 5'],
+      [{}, '/autopilot x --cap 5 --agent loc']
+    ] as [Partial<ChatMeta>, string][])
+      await expect((await setup(over)).svc.start('c1', text)).rejects.toThrow(AUTOPILOT_REFUSALS.local)
     const { svc } = await setup()
     await expect(svc.start('c1', '/autopilot x')).rejects.toThrow(/spend cap/)
     await svc.start('c1', '/autopilot x --cap 5')

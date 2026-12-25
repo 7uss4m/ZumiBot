@@ -14,7 +14,10 @@ import { resolveBrowserRuntime, type BrowserRuntime } from '../browser/browserRu
 import type { ProcessService } from './processService'
 import { PROCESS_ASK_SETTINGS, PROCESS_SERVER, PROCESS_START_TOOL, parseProcessWire, type ProcessCall } from './processTools'
 
-export type ProcessIpcService = Pick<ProcessService, 'agentStart' | 'agentList' | 'agentLogs' | 'agentWait' | 'agentStop'>
+export type ProcessIpcService = Pick<
+  ProcessService,
+  'agentStart' | 'agentList' | 'agentLogs' | 'agentWait' | 'agentStop' | 'agentOfferPreview'
+>
 /**
  * Who a bridge acts as. `agent` is read per call: in a room the speaking member is known only when it runs. `planning` is true while
  * the turn started in Plan mode and its plan is not yet approved. A side run's bridge only holds the definitions: every call is refused.
@@ -87,6 +90,8 @@ export async function serveProcessIpc(options: { service: ProcessIpcService; soc
           ...(call.notify ? { notify: call.notify } : {})
         })
       }
+      case 'offer_preview':
+        return service.agentOfferPreview(owner.chatId, call.processId)
       case 'list':
         return service.agentList(owner.chatId)
       case 'logs':

@@ -1,13 +1,32 @@
+import { chatOnly } from '@zumibot/shared/givable'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { bridgeRefusal, engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import {
+  bridgeRefusal,
+  isLocalAgent,
+  LOCAL_REFUSALS,
+  engineCaps,
+  engineOfAgent,
+  type Engine,
+  type EngineCaps
+} from '@zumibot/shared/engine'
 import { picksError } from '@zumibot/shared/attempts'
 import { peerAssignee } from '@zumibot/shared/hub'
-import { TODO_FILES, TODO_REPLY_MAX, agentAssignee, statusOf, type TodoItem, type TodoShift, type TodoStatus } from '@zumibot/shared/todos'
+import {
+  TODO_FILES,
+  TODO_REPLY_MAX,
+  agentAssignee,
+  statusOf,
+  taskMoved,
+  type TodoItem,
+  type TodoShift,
+  type TodoStatus
+} from '@zumibot/shared/todos'
 import type { AgentSummary, ChatPush, ChatWorktree, TodoCreateInput } from '@zumibot/shared/types'
+import type { SentCommand } from '@zumibot/shared/commands'
 import type { AttachmentStore } from '../attachments/attachmentStore'
 import type { ChatStore } from '../store/chatStore'
 import type { TodoService } from './todoService'
-import { answersMessage, continueMessage, taskMessage } from './taskPrompt'
+import { answersMessage, continueMessage, taskHead, taskMessage } from './taskPrompt'
 
 export interface TaskCardsDeps {
   store: Pick<ChatStore, 'get' | 'create'>
@@ -24,10 +43,16 @@ export interface TaskCardsDeps {
     | 'userSetNightAttempts'
     | 'userDropTask'
     | 'userOutbox'
+    | 'userSetFolder'
   >
   files: Pick<AttachmentStore, 'pathOf' | 'stagePath'>
   /** The user's message into a chat, through the queue (it waits there while the chat runs). Resolves when its turn ends. */
-  submit(chatId: string, text: string, stagedIds: string[], via?: SubmitVia): Promise<unknown>
+  submit(chatId: string, text: string, stagedIds: string[], via?: SubmitVia, command?: SentCommand): Promise<unknown>
+  /**
+   * The agent command a task's first message runs, written in the card's title or notes ("Run /card for X"); absent or
+   * undefined: the message goes as plain text. `within`: how much of the text may name it.
+   */
+  commandOf?(chatId: string, text: string, within: number): Promise<SentCommand | undefined>
   /** Whether a chat's turn runs now, and stopping it (as its Stop button does). */
   running(chatId: string): boolean
   stop(chatId: string): void
@@ -91,10 +116,13 @@ export const logged =
 export class TaskCards {
   constructor(private readonly d: TaskCardsDeps) {}
 
-  /** Validates an agent assignee (exists, not Zumi Bot, loadable, has `bridges`) and its folder, remembering it; null for user/unassigned. */
+  /** Validates an agent assignee (exists, not Zumi Bot, loadable, has `bridges`) and the card's folder, remembering it for an agent; null: no folder. */
   private async placeFor(assignee: string | null, folder: string | null): Promise<string | null> {
     const { d } = this
-    if (assignee === null || assignee === 'user') return null
+    if (assignee === null || assignee === 'user') {
+      if (folder !== null && !(await d.isFolder(folder))) throw new Error('Folder not found')
+      return folder
+    }
     // `name@label`: an agent of a paired server. Its folder is on that server, so only the server checks it.
     const peer = peerAssignee(assignee) && d.peerAgent ? await d.peerAgent(assignee) : null
     if (peer) {
@@ -124,11 +152,18 @@ export class TaskCards {
     })
   }
 
-  /** Who does the card: the user, an agent (with the folder its chat runs in), or nobody. */
+  /** Where agents work on the card. Starts nothing: the next start, message or mention goes there. */
+  async setFolder(todoId: string, folder: string | null): Promise<void> {
+    if (folder !== null && !(await this.d.isFolder(folder))) throw new Error('Folder not found')
+    await this.d.todos.userSetFolder(todoId, folder)
+  }
+
+  /** Who does the card: the user, an agent, or nobody. A null folder keeps the card's own. */
   async assign(todoId: string, assignee: string | null, folder: string | null): Promise<void> {
     const { d } = this
     const before = await d.todos.card(todoId)
-    const place = await this.placeFor(assignee, folder)
+    const isAgent = assignee !== null && assignee !== 'user'
+    const place = await this.placeFor(assignee, folder ?? (isAgent ? (before.folder ?? null) : null))
     let item = await d.todos.userAssign(todoId, assignee, place)
     // Giving a card to someone by hand ends the shift's claim on it.
     if (item.shift) item = await d.todos.userMarkShift(todoId, null)
@@ -193,7 +228,9 @@ export class TaskCards {
     if (new Set(agents).size !== agents.length) throw new Error('Pick each agent once.')
     for (const name of agents) {
       if (name === ZUMI_BOT_NAME) throw new Error('Zumi Bot cannot take a task card')
-      this.needsBridges(known.find((a) => a.name === name)!)
+      const agent = known.find((a) => a.name === name)!
+      this.needsBridges(agent)
+      if (isLocalAgent(agent)) throw new Error(LOCAL_REFUSALS.userOnly(name))
     }
     if (!folder) throw new Error('Pick the folder its chats run in first.')
     if (!(await d.isFolder(folder))) throw new Error('Folder not found')
@@ -215,7 +252,7 @@ export class TaskCards {
   }
 
   /** A message from the card to the task's agent; it ends a review, since the user wants more. */
-  async reply(todoId: string, text: string): Promise<void> {
+  async reply(todoId: string, text: string, stagedIds: string[] = []): Promise<void> {
     const body = text.trim()
     if (body === '') throw new Error('Message is empty')
     if (body.length > TODO_REPLY_MAX) throw new Error(`A message from the card is at most ${TODO_REPLY_MAX} characters`)
@@ -224,15 +261,22 @@ export class TaskCards {
       return this.d.todos.userOutbox(todoId, body, OUTBOX_MAX)
     }
     const chatId = await this.taskChat(todoId)
+    // The card has another folder now: the message starts a chat there. One with files (a clip's frame) is about the old
+    // chat's own work, so it stays with that chat.
+    const item = await this.d.todos.card(todoId)
+    if (stagedIds.length === 0 && item.done === null && agentAssignee(item) && taskMoved(item) && !this.d.running(chatId)) {
+      await this.start(item, { note: body })
+      return
+    }
     await this.d.todos.userReopen(todoId)
-    void this.d.submit(chatId, body, []).catch(logged('sending a card message failed:'))
+    void this.d.submit(chatId, body, stagedIds).catch(logged('sending a card message failed:'))
   }
 
   /**
    * The assigned agent works on the card: To do now, then a new chat with the card as its first message, or the chat it
    * already has told to go on (nothing is sent while its turn still runs). The turn moves the card on from there.
    */
-  private async start(item: TodoItem, o: { via?: SubmitVia; fresh?: 'unless-worktree' } = {}): Promise<void> {
+  private async start(item: TodoItem, o: { via?: SubmitVia; fresh?: 'unless-worktree'; note?: string } = {}): Promise<void> {
     const { d } = this
     const via = o.via ? [o.via] : []
     const agent = agentAssignee(item)!
@@ -249,6 +293,11 @@ export class TaskCards {
     let chat = item.task && item.task.agent === agent ? await d.store.get(item.task.chatId) : null
     // A shift's PR needs a worktree: a chat that works in the source checkout is not continued but replaced, as Retry does.
     if (chat && o.fresh === 'unless-worktree' && !chat.worktree) {
+      item = await d.todos.userDropTask(item.id)
+      chat = null
+    }
+    // The card's folder changed since: a chat cannot move, so a new one takes the card once no turn runs in the old one.
+    if (chat && taskMoved(item) && !d.running(chat.id)) {
       item = await d.todos.userDropTask(item.id)
       chat = null
     }
@@ -288,12 +337,16 @@ export class TaskCards {
       if (r.ok) staged.push(r.attachment.id)
     }
     // Not awaited: it resolves when the turn ends. The card follows the chat from here.
-    void d.submit(meta.id, taskMessage(item), staged, ...via).catch(logged('starting a task failed:'))
+    const message = o.note ? `${taskMessage(item)}\n\n${o.note}` : taskMessage(item)
+    // A command that cannot be read (agent file broken) just leaves the message plain: the task still starts.
+    const command = await d.commandOf?.(meta.id, message, taskHead(item).length).catch(() => undefined)
+    void d.submit(meta.id, message, staged, via[0], command).catch(logged('starting a task failed:'))
   }
 
   private needsBridges(agent: AgentSummary): void {
     const engine = engineOfAgent(agent)
     if (!(this.d.caps ?? engineCaps)(engine).bridges) throw new Error(bridgeRefusal(engine, agent.name))
+    if (chatOnly(agent)) throw new Error(LOCAL_REFUSALS.card)
   }
 
   /** The chat the card's agent works in; refused before anything is stored when there is none or it is gone. */

@@ -276,6 +276,10 @@ describe('the systemd user unit', () => {
     expect(unit).toMatch(/^KillSignal=SIGTERM$/m)
     expect(unit).toMatch(/^NoNewPrivileges=true$/m)
   })
+
+  it('survives the OOM kill of one background process in its cgroup', () => {
+    expect(unit).toMatch(/^OOMPolicy=continue$/m)
+  })
 })
 
 describe('the release workflow', () => {

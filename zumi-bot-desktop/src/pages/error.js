@@ -1,5 +1,6 @@
 const bridge = window.zumibotPages
 const retry = document.getElementById('retry')
+const forceRestart = document.getElementById('force-restart')
 const switchServer = document.getElementById('switch')
 const note = document.getElementById('retry-note')
 const portFix = document.getElementById('port-fix')
@@ -15,10 +16,7 @@ let retryAt = null
 // The status is a live region: it changes once per whole step, not every second, so a screen reader is not flooded.
 function countdown() {
   if (retry.disabled) return
-  if (retryAt === null) {
-    note.textContent = ''
-    return
-  }
+  if (retryAt === null) return
   const s = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000))
   const text = s === 0 ? 'Trying again…' : s < 60 ? `ZumiBot tries again in ${s} s.` : `ZumiBot tries again in ${Math.ceil(s / 60)} min.`
   if (note.textContent !== text) note.textContent = text
@@ -46,6 +44,10 @@ bridge.getError().then((e) => {
       retry.focus() // Retry leads for these causes, so it gets the keyboard
     }
   } else if (e.kind !== 'port') retry.focus()
+  if (e.kind === 'inUse') {
+    forceRestart.hidden = false // the keyboard stays on Retry: a stray Enter must not cut off replies
+    retry.classList.add('secondary')
+  }
   if (e.kind === 'port' && e.port) {
     portFix.hidden = false
     retry.classList.add('secondary') // the new port is the fix; trying the same port again rarely is
@@ -57,9 +59,23 @@ bridge.getError().then((e) => {
 // The page is replaced when the attempt ends, so the buttons stay off until then.
 retry.addEventListener('click', () => {
   retry.disabled = true
+  forceRestart.disabled = true
   retry.textContent = 'Trying…'
   note.textContent = 'Trying again…'
   bridge.retry()
+})
+forceRestart.addEventListener('click', async () => {
+  forceRestart.disabled = true
+  retry.disabled = true
+  forceRestart.textContent = 'Restarting…'
+  note.textContent = 'Stopping the other server. This can take a few seconds.'
+  const res = await bridge.forceRestart()
+  if (res.ok) return
+  forceRestart.disabled = false
+  retry.disabled = false
+  forceRestart.textContent = 'Force stop and restart'
+  note.textContent = res.error ?? 'Could not restart the server.'
+  retryAt = null // or the countdown would replace the reason
 })
 switchServer.addEventListener('click', () => bridge.switchServer())
 document.getElementById('help').addEventListener('click', () => bridge.help('troubleshoot'))

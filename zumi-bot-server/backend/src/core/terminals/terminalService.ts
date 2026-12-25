@@ -139,6 +139,7 @@ export class TerminalService {
       // Nothing may be awaited between this check and the spawn: an end that ran during the awaits found no record to end.
       if (!this.d.enabled()) throw new Error('Terminals are turned off')
       if (!chat) throw new Error('Chat not found')
+      if (chat.refused) throw new Error(chat.refused)
       if (all !== this.allEpoch || own !== (this.chatEpoch.get(chatId) ?? 0)) throw new Error('The terminal was closed before it started')
       const id = this.d.newId()
       const login = this.d.shell()

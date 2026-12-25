@@ -22,6 +22,8 @@ export interface ReminderServiceDeps {
   store: Pick<ReminderStore, 'list' | 'get' | 'put' | 'update'>
   /** NotifyService.reminder; fire-and-forget. */
   deliver(r: Reminder): void
+  /** Whether this chat is private: its reminder is marked for good. Absent = none are. */
+  isPrivate?(chatId: string): Promise<boolean>
   /** Broadcasts reminders:changed. */
   changed(): void
   now(): number
@@ -90,8 +92,10 @@ export class ReminderService {
       if (this.d.store.list().filter(isOpen).length >= REMINDER_OPEN_MAX) {
         throw new Error(reminderCapText(REMINDER_OPEN_MAX))
       }
+      const secret = o.target.kind === 'chat' && (await this.d.isPrivate?.(o.target.chatId)) === true
       const r: Reminder = {
         id: this.d.newId(),
+        ...(secret ? { private: true as const } : {}),
         text: p.text,
         at: p.at,
         target: o.target,

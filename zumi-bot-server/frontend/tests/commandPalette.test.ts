@@ -73,6 +73,7 @@ describe('paletteItems', () => {
   it('lists the views, each Settings section, the creates, chats, agents, routines and workflows', () => {
     const items = paletteItems(sources())
     expect(keys(items.filter((i) => i.group === 'goto'))).toEqual([
+      'action:shortcuts',
       'view:agents',
       'view:routines',
       'view:workflows',
@@ -81,6 +82,7 @@ describe('paletteItems', () => {
       'view:inbox',
       'view:archived',
       'view:mission',
+      'view:wrapped',
       'settings:general',
       'settings:notifications',
       'settings:vault',
@@ -88,12 +90,15 @@ describe('paletteItems', () => {
       'settings:connectors',
       'settings:channels',
       'settings:peers',
+      'settings:chrome',
       'settings:website',
       'settings:audit',
       'settings:voice',
       'settings:memory',
       'settings:local-ai',
+      'settings:local',
       'settings:jev',
+      'settings:twin',
       'settings:usage',
       'settings:sync',
       'settings:backup',
@@ -258,7 +263,7 @@ describe('paletteSections', () => {
   })
 
   it('lists every Settings section for "settings", and a chat by its agent', () => {
-    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(18)
+    expect(keys(paletteSections(items, 'settings')[0].items)).toHaveLength(20)
     expect(paletteSections(items, 'code reviewer').map((s) => [s.group, keys(s.items)])).toEqual([
       ['agents', ['agent:code-reviewer']],
       ['chats', ['chat:c1', 'chat:r1']]

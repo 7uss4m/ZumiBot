@@ -305,6 +305,24 @@ describe('TaskQueue.submit', () => {
     expect(await taskIds(g.id)).toEqual(['t1'])
   })
 
+  it('Steer during proof queues the message for the next turn', async () => {
+    const c = await single()
+    const first = q.submit(c.id, 'film', [], undefined, 'proof')
+    await flush()
+    await store.update(c.id, { inFlight: true, proofTurn: true })
+    await expect(q.submit(c.id, 'next', [], undefined, 'm2', undefined, undefined, 'user', undefined, { steer: true })).resolves.toBe(
+      'queued'
+    )
+    expect(await taskIds(c.id)).toEqual(['m2'])
+    turns[0].resolve()
+    await first
+    await store.update(c.id, { inFlight: false, proofTurn: undefined })
+    q.idle(c.id)
+    await flush()
+    expect(f.chats.send.mock.calls[1]?.[1]).toBe('next')
+    turns[1].resolve()
+  })
+
   it('two sends racing on an idle chat: the first goes, the second queues', async () => {
     const c = await single()
     const first = q.submit(c.id, 'one', ['f1'], undefined, 'm1')
@@ -2354,6 +2372,8 @@ describe('TaskQueue with a real ChatService', () => {
     scripts.push({ hang: true, events: [{ kind: 'init', sessionId: 's2' }] })
     const first = real.rerun(c.id, userId, 'two')
     await vi.waitFor(() => expect(svc.isRunning(c.id)).toBe(true))
+    // The first run has started once it took its script; a stop before that has no process to end (slow disk, Windows).
+    await vi.waitFor(() => expect(scripts).toHaveLength(0))
     const shownId = (await store.loadItems(c.id))[0].id // what the client shows after the first click
     scripts.push({ events: pong })
     const second = real.rerun(c.id, shownId, null) // a second click: waits on the lock, stops the first
@@ -3412,5 +3432,58 @@ describe('/later messages (from later)', () => {
     ])
     posts[0]!.resolve()
     await p
+  })
+})
+
+describe('teleport lock', () => {
+  it('refuses all run entry points before changing items or tasks', async () => {
+    const c = await single()
+    await store.update(c.id, { teleport: { state: 'away', id: 'trip', peer: { id: 'peer', label: 'PC', url: null, dir: 'out' }, at: 1 } })
+    for (const from of ['user', 'routine', 'later', 'process', 'run', 'autopilot'] as const) {
+      await expect(q.submit(c.id, 'hello', [], undefined, undefined, undefined, undefined, from)).rejects.toThrow(
+        'This chat is moving or lives on another server.'
+      )
+    }
+    for (const call of [
+      () => q.rerun(c.id, 'missing', null),
+      () => q.switchVersion(c.id, 'missing', 0),
+      () => q.compact(c.id, ''),
+      () => q.sendTask(c.id, 'missing'),
+      () => q.resumePaused(c.id)
+    ]) {
+      await expect(call()).rejects.toThrow('This chat is moving or lives on another server.')
+    }
+    expect(await store.loadItems(c.id)).toEqual([])
+    expect(turns).toEqual([])
+  })
+})
+
+describe('exclusive racing send', () => {
+  it('locks before a racing send', async () => {
+    const c = await single()
+    const entered = deferred()
+    const release = deferred()
+    const lock = q.exclusive(c.id, async () => {
+      entered.resolve()
+      await release.promise
+      await store.patchInPlace(c.id, () => ({
+        teleport: { state: 'moving', id: 'trip', peer: { id: 'p', label: 'pc', url: null, dir: 'out' }, at: 1 }
+      }))
+    })
+    await entered.promise
+    const send = q.submit(c.id, 'hello', [])
+    const rejected = expect(send).rejects.toThrow('This chat is moving or lives on another server.')
+    release.resolve()
+    await lock
+    await rejected
+    expect(turns).toHaveLength(0)
+  })
+  it('refuses exclusive when send wins', async () => {
+    const c = await single()
+    const send = q.submit(c.id, 'hello', [])
+    await flush()
+    await expect(q.exclusive(c.id, async () => {})).rejects.toThrow('Chat is busy')
+    turns[0]!.resolve()
+    await send
   })
 })

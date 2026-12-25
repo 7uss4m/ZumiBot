@@ -111,6 +111,8 @@ export interface VaultApprovalRequest {
 }
 
 export const VAULT_MAX_ITEMS = 500
+/** Shorter login passwords are never masked out of text: they would blank common words. */
+export const PASSWORD_SCRUB_MIN = 6
 /** Error messages of `VaultStore`: the save was stale, the vault cannot be read or written, or it is full. */
 export const VAULT_CHANGED = 'VAULT_CHANGED'
 export const VAULT_UNAVAILABLE = 'VAULT_UNAVAILABLE'

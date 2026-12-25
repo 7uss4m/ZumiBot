@@ -96,6 +96,7 @@ test('runJsonCall passes supplied args, stdin, cwd and environment to the JSON s
   const script =
     "let stdin = ''; process.stdin.on('data', d => stdin += d); process.stdin.on('end', () => process.stdout.write(JSON.stringify({member: process.env.PICK_MEMBER, stdin, cwd: process.cwd(), arg: process.argv[1]})))"
   const result = await runJsonCall({
+    source: 'open',
     bin: process.execPath,
     cwd: process.cwd(),
     env: { ...process.env, PICK_MEMBER: 'b' },
@@ -115,6 +116,7 @@ test('runJsonCall reports cost even when the subprocess exits with an error', as
   }
   const calls: unknown[][] = []
   const result = await runJsonCall({
+    source: 'open',
     bin: process.execPath,
     cwd: process.cwd(),
     args: [

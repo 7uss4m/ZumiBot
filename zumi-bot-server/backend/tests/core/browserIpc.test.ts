@@ -167,3 +167,10 @@ it('shutdown revokes handles, aborts running work and removes its runtime direct
   expect(capabilities.resolve(turn.env.ZUMIBOT_BROWSER_CAPABILITY!)).toBeNull()
   await expect(stat(dirname(service.socketPath))).rejects.toThrow()
 })
+
+it('rejects hand-written proof IPC outside a proof-enabled turn', async () => {
+  const { capabilities, service } = await fixture()
+  const client = await BrowserIpcClient.connect(service.socketPath, capabilities.issue(owner).token)
+  cleanups.push(async () => client.close())
+  expect(await client.run({ op: 'proofFinish' }, new AbortController().signal)).toMatchObject({ code: 'proof_off' })
+})

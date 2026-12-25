@@ -39,6 +39,16 @@ export function DesktopIcon() {
   )
 }
 
+export function LinesIcon() {
+  return (
+    <svg className="glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <path d="M2 3h2M6 3h8M2 7h2M6 7h5M2 11h2M6 11h4" />
+      <circle cx="12.5" cy="11.5" r="2" />
+      <path d="m14 13 1 1" />
+    </svg>
+  )
+}
+
 export function FilesIcon() {
   return (
     <svg
@@ -146,6 +156,15 @@ export function BranchIcon() {
       <circle cx="4.5" cy="12.5" r="1.6" />
       <circle cx="11.5" cy="5.5" r="1.6" />
       <path d="M4.5 5.1v5.8M11.5 7.1c0 2.4-2 3-4.4 3.4-1.4.2-2.4.7-2.6 1.4" />
+    </svg>
+  )
+}
+
+/** Lines of a list: the chat's outline, one per message sent. */
+export function OutlineIcon() {
+  return (
+    <svg className="glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+      <path d="M2.8 4h.01M2.8 8h.01M2.8 12h.01M5.8 4h7.4M5.8 8h7.4M5.8 12h4.6" />
     </svg>
   )
 }
@@ -279,11 +298,15 @@ interface Props {
   /** Who has computer use: the Desktop row is for those members only, and absent when no member has it. */
   agents: AgentSummary[]
   onOpenFiles: () => void
+  onOpenLines: () => void
   onOpenSides: () => void
   onOpenTodos: () => void
   onOpenDispatch: () => void
   onOpenProcesses: () => void
   onOpenBranches: () => void
+  /** How many messages the user sent in the chat, beside Open Outline; null: not known yet. */
+  outlineCount: number | null
+  onOpenOutline: () => void
   /** Shape count on the chat's whiteboard: shown beside Open Whiteboard. */
   whiteboardCount: number
   onOpenWhiteboard: () => void
@@ -345,11 +368,14 @@ export function SidePanelMenu({
   offline,
   agents,
   onOpenFiles,
+  onOpenLines,
   onOpenSides,
   onOpenTodos,
   onOpenDispatch,
   onOpenProcesses,
   onOpenBranches,
+  outlineCount,
+  onOpenOutline,
   whiteboardCount,
   onOpenWhiteboard,
   terminalRunning,
@@ -462,6 +488,14 @@ export function SidePanelMenu({
             </button>
           </div>
         )}
+        {!chat.embed && (
+          <div className="side-menu-row">
+            <button type="button" className="side-menu-item" data-testid="side-open-lines" onClick={onOpenLines}>
+              <LinesIcon />
+              <span className="side-menu-label">Why this line?</span>
+            </button>
+          </div>
+        )}
         <div className="side-menu-row">
           <button type="button" className="side-menu-item" data-testid="side-open-todos" onClick={onOpenTodos}>
             <TodosIcon />
@@ -513,6 +547,17 @@ export function SidePanelMenu({
             </button>
           </div>
         )}
+        <div className="side-menu-row">
+          <button type="button" className="side-menu-item" data-testid="side-open-outline" onClick={onOpenOutline}>
+            <OutlineIcon />
+            <span className="side-menu-label">Open Outline</span>
+            {outlineCount !== null && outlineCount > 0 && (
+              <span className="side-menu-count" data-testid="side-outline-count">
+                {outlineCount}
+              </span>
+            )}
+          </button>
+        </div>
         {/* Versions and forks need the engine's rewind; an ACP chat makes neither. */}
         {(caps.resend || caps.fork) && (
           <div className="side-menu-row">

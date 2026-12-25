@@ -145,8 +145,11 @@ interface Props {
   /** Elements picked in the Browser panel, waiting to go with the next message (a chat's composer only: the chips' crops are the chat's). */
   picks?: PickChip[]
   chatId?: string
+  /** The words are for a local model only: no mic, which would send them to a hosted service. */
+  noVoice?: boolean
   onPickRole?: (id: string, role: PickRole) => void
   onRemovePick?: (id: string) => void
+  onLocalPick?: (id: string, patch: { picture?: boolean; text?: boolean }) => void
   /** The agent message the next message replies to, shown above the input box; Esc or its ✕ cancels it. */
   reply?: { id: string; agent: AgentSummary; text: string } | null
   onCancelReply?: () => void
@@ -226,8 +229,10 @@ export function Composer({
   onRemoveFile,
   picks,
   chatId,
+  noVoice = false,
   onPickRole,
   onRemovePick,
+  onLocalPick,
   reply = null,
   onCancelReply,
   focusRequest = 0,
@@ -276,11 +281,11 @@ export function Composer({
   // The box's text: the prop lags the editor, most of all right after a dictation's insert, just before its held send.
   const latestText = (): string => unseen.current.at(-1) ?? draft
 
-  const voiceOn = useVoiceOn()
+  const voiceOn = useVoiceOn() && !noVoice
   // Called whether or not the mic shows, so hook order never changes when voice is switched on or off.
   // How the pending send goes: a dictation holds the send for its text, which then goes the way the user sent it.
   const sendHow = useRef<SendHow>('steer')
-  const dictation = useDictation({ insert: (text) => insertDictation(text), send: () => submitText(latestText()) })
+  const dictation = useDictation({ insert: (text) => insertDictation(text), send: () => submitText(latestText()), chatId })
   // A dictation is content: Send waits for its text, so the button must not turn into Stop.
   const dictating = holdsSend(dictation.state)
 
@@ -894,7 +899,13 @@ export function Composer({
     <div className="composer">
       {files && <DraftAttachments files={files.files} onRemove={(key) => onRemoveFile?.(key)} />}
       {picks && chatId && (
-        <DraftPicks chatId={chatId} picks={picks} onRole={(id, role) => onPickRole?.(id, role)} onRemove={(id) => onRemovePick?.(id)} />
+        <DraftPicks
+          chatId={chatId}
+          picks={picks}
+          onRole={(id, role) => onPickRole?.(id, role)}
+          onRemove={(id) => onRemovePick?.(id)}
+          onLocal={onLocalPick}
+        />
       )}
       <DictationStrip d={dictation} />
       {notice !== null && (

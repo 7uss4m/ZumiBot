@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
 import { statusOf } from '@zumibot/shared/todos'
-import { bridgeRefusal } from '@zumibot/shared/engine'
+import { LOCAL_REFUSALS, bridgeRefusal } from '@zumibot/shared/engine'
 import type { AgentSummary, ChatMeta, ChatPush } from '@zumibot/shared/types'
 import { AttachmentStore } from '../../../src/core/attachments/attachmentStore'
 import { ChatStore } from '../../../src/core/store/chatStore'
@@ -85,7 +85,8 @@ beforeEach(async () => {
     agent('beta', { provider: 'codex' }),
     agent('broken', { error: 'bad frontmatter' }),
     agent('gem', { provider: 'acp' }),
-    agent('rem', { provider: 'ag-ui' })
+    agent('rem', { provider: 'ag-ui' }),
+    agent('loc', { provider: 'local' })
   ]
   store = new ChatStore(join(dir, 'data'))
   files = new AttachmentStore(join(dir, 'attachments'), () => `f${++ids}`)
@@ -230,6 +231,7 @@ describe('AttemptSets.start', () => {
   it('refuses a pick whose engine has no bridges (an attempt is a task chat), naming it, before it makes anything; allows ACP', async () => {
     const id = await card('Fix the sum', repo)
     await expect(sets.start(id, [{ agent: 'alpha' }, { agent: 'rem' }])).rejects.toThrow(bridgeRefusal('ag-ui', 'rem'))
+    await expect(sets.start(id, [{ agent: 'alpha' }, { agent: 'loc' }])).rejects.toThrow(LOCAL_REFUSALS.card)
     expect(await store.list()).toHaveLength(0)
     expect((await itemOf(id)).attempts).toBeUndefined()
     const r = await sets.start(id, [{ agent: 'alpha' }, { agent: 'gem' }])

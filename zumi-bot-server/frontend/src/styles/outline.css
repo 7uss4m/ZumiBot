@@ -1,0 +1,87 @@
+/* The chat outline side panel (OutlinePanel.tsx). */
+.outline-filter {
+  flex: none;
+  padding: 10px 12px 8px;
+}
+.outline-filter input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.outline-note {
+  flex: none;
+  color: var(--error);
+}
+.outline-list {
+  padding: 0 8px 16px;
+}
+.outline-day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 8px 8px 4px;
+  background: var(--bg-raised);
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.outline-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.outline-row {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: start;
+  cursor: pointer;
+}
+.outline-row:hover {
+  background: var(--bg-hover);
+}
+.outline-row.active {
+  background: var(--bg-selected);
+  font-weight: 600;
+}
+.outline-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.outline-body {
+  flex: 1;
+  min-width: 0;
+}
+.outline-card {
+  display: block;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.outline-text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.outline-time {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}

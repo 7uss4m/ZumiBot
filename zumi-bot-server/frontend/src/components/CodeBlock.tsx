@@ -9,7 +9,15 @@ import { CheckIcon, CopyIcon } from './MessageIcons'
 import { RunBlockScope, RunLinkContext, type RunLink } from './runLink'
 
 /** Copies a block's text, with a check for a moment after. */
-export function CopyCodeButton({ text }: { text: () => string }) {
+export function CopyCodeButton({
+  text,
+  label = 'Copy code',
+  testId = 'code-copy'
+}: {
+  text: () => string
+  label?: string
+  testId?: string
+}) {
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -27,9 +35,9 @@ export function CopyCodeButton({ text }: { text: () => string }) {
     <button
       type="button"
       className="code-copy"
-      data-testid="code-copy"
-      aria-label={copied ? 'Copied' : 'Copy code'}
-      data-tip={copied ? 'Copied' : 'Copy code'}
+      data-testid={testId}
+      aria-label={copied ? 'Copied' : label}
+      data-tip={copied ? 'Copied' : label}
       onClick={copy}
     >
       {copied ? <CheckIcon /> : <CopyIcon />}

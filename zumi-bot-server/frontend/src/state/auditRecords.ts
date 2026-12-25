@@ -76,6 +76,7 @@ export const DECISION_KIND_LABELS: Record<AuditDecisionKind, string> = {
   allowedByAllowlist: 'Allowed by network list',
   allowedByZumiBot: 'Allowed by ZumiBot',
   approvedByUser: 'Approved by you',
+  answeredByTwin: 'Answered by your twin',
   deniedByUser: 'Denied by you',
   deniedByRule: 'Denied by a rule',
   deniedBySandbox: 'Blocked by the sandbox',
@@ -101,7 +102,7 @@ export const OUTCOME_LABELS: Record<AuditOutcome, string> = {
 
 /** The chip's colour: green for allowed, red for denied, muted for the rest. */
 export function decisionTone(d: AuditDecision): 'ok' | 'bad' | 'muted' {
-  if (d.kind.startsWith('allowed') || d.kind === 'approvedByUser') return 'ok'
+  if (d.kind.startsWith('allowed') || d.kind === 'approvedByUser' || d.kind === 'answeredByTwin') return 'ok'
   if (d.kind.startsWith('denied')) return 'bad'
   return 'muted'
 }
@@ -131,6 +132,8 @@ export function decisionWhy(d: AuditDecision, mode: string): string {
       return d.scope === 'once'
         ? 'You approved it on its card.'
         : `You approved it on its card, ${d.scope === 'chat' ? 'for the rest of this chat' : d.scope === 'agent' ? 'always for this agent' : 'for this workflow step'}.`
+    case 'answeredByTwin':
+      return 'Your twin answered the question for you: it was sure enough, from your past answers.'
     case 'deniedByUser':
       return 'You denied it on its card (or skipped the question, or sent the plan back).'
     case 'deniedByRule':

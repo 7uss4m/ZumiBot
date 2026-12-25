@@ -68,6 +68,9 @@
   background: var(--error-bg);
   color: var(--error);
 }
+.wb-tool.danger-outline {
+  color: var(--error);
+}
 .wb-tool:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;

@@ -400,3 +400,30 @@
     gap: 18px;
   }
 }
+
+/* Opens ZumiBot Wrapped (wrapped.md): the page's one colorful control, so it is found in December. */
+.usg-wrapped {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: linear-gradient(135deg, #3a1d7a, #0f5f73);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.usg-wrapped:hover {
+  filter: brightness(1.15);
+}
+.usg-wrapped:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.usg-wrapped svg {
+  width: 14px;
+  height: 14px;
+}

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AuthStore, sessionKeyOf } from '../../src/auth/authStore'
-import { clientIp, createGate } from '../../src/auth/guard'
+import { clientIp, createGate, parseCookieAll, sessionCookieName } from '../../src/auth/guard'
 import { createLimiter } from '../../src/auth/rateLimit'
 import type { Config } from '../../src/config'
 
@@ -32,6 +32,7 @@ const config = (over: Partial<Config> = {}): Config => ({
   origin: ORIGIN,
   localSecret: null,
   migrateFrom: null,
+  preview: { mode: 'off', domain: null, slots: [] },
   ...over
 })
 
@@ -57,17 +58,48 @@ describe('gate.authorize (vps)', () => {
   it('a valid session authorizes', async () => {
     const token = await auth.createSession()
     const gate = gateFor(config())
-    expect(await gate.authorize(req({ cookie: `a=b; cb_session=${token}` }))).toBe(true)
+    expect(await gate.authorize(req({ cookie: `a=b; __Host-cb_session=${token}` }))).toBe(true)
+  })
+
+  it('https rejects the pre-rename cb_session name (everyone signs in once)', async () => {
+    const token = await auth.createSession()
+    expect(await gateFor(config()).authorize(req({ cookie: `cb_session=${token}` }))).toBe(false)
+  })
+
+  it('http keeps the plain cb_session name and ignores the __Host- one', async () => {
+    const token = await auth.createSession()
+    const gate = gateFor(config({ origin: 'http://127.0.0.1:3000' }))
+    expect(await gate.authorize(req({ cookie: `cb_session=${token}` }))).toBe(true)
+    expect(await gate.authorize(req({ cookie: `__Host-cb_session=${token}` }))).toBe(false)
+  })
+
+  it('a planted bogus duplicate ahead of the real cookie does not lock the owner out', async () => {
+    const token = await auth.createSession()
+    const gate = gateFor(config())
+    const r = req({ cookie: `__Host-cb_session=bogus; a=b; __Host-cb_session=${token}` })
+    expect(await gate.authorize(r)).toBe(true)
+    expect(gate.sessionKey(r)).toBe(sessionKeyOf(token))
+    expect(await gate.authorize(req({ cookie: '__Host-cb_session=bogus; __Host-cb_session=worse' }))).toBe(false)
+  })
+
+  it('parseCookieAll lists every value of a name in order', () => {
+    expect(parseCookieAll('a=1; x=2; a=3; ab=4; a=', 'a')).toEqual(['1', '3', ''])
+    expect(parseCookieAll(undefined, 'a')).toEqual([])
+  })
+
+  it('sessionCookieName: __Host- only when secure', () => {
+    expect(sessionCookieName(true)).toBe('__Host-cb_session')
+    expect(sessionCookieName(false)).toBe('cb_session')
   })
 
   it('an unknown token does not', async () => {
-    expect(await gateFor(config()).authorize(req({ cookie: 'cb_session=nope' }))).toBe(false)
+    expect(await gateFor(config()).authorize(req({ cookie: '__Host-cb_session=nope' }))).toBe(false)
   })
 
   it('an expired session does not', async () => {
     const token = await auth.createSession()
     clock += 31 * 24 * 3600 * 1000
-    expect(await gateFor(config()).authorize(req({ cookie: `cb_session=${token}` }))).toBe(false)
+    expect(await gateFor(config()).authorize(req({ cookie: `__Host-cb_session=${token}` }))).toBe(false)
   })
 
   it('a throwing session check denies instead of crashing', async () => {
@@ -76,7 +108,7 @@ describe('gate.authorize (vps)', () => {
         throw new Error('auth.json is not valid JSON')
       }
     } as unknown as AuthStore
-    expect(await gateFor(config(), broken).authorize(req({ cookie: 'cb_session=x' }))).toBe(false)
+    expect(await gateFor(config(), broken).authorize(req({ cookie: '__Host-cb_session=x' }))).toBe(false)
   })
 
   it('a cb_local cookie does not authorize in vps mode', async () => {
@@ -85,12 +117,20 @@ describe('gate.authorize (vps)', () => {
 
   it('sessionKey is the sha256 of the cookie, empty without one', () => {
     const gate = gateFor(config())
-    expect(gate.sessionKey(req({ cookie: 'cb_session=tok' }))).toBe(sessionKeyOf('tok'))
+    expect(gate.sessionKey(req({ cookie: '__Host-cb_session=tok' }))).toBe(sessionKeyOf('tok'))
     expect(gate.sessionKey(req())).toBe('')
   })
 })
 
 describe('gate.originOk', () => {
+  it('a preview origin is never ours, on a POST or an upgrade', async () => {
+    const gate = gateFor(config())
+    for (const origin of ['https://abcdefghijklmnopqrstuvwxyz.preview.ex.com', 'https://zumi.ex.com:9101']) {
+      expect(await gate.originOk(req({ origin }, 'POST'))).toBe(false)
+      expect(await gate.originOk(req({ origin }), { upgrade: true })).toBe(false)
+    }
+  })
+
   it('a wrong Origin on POST fails originOk', async () => {
     expect(await gateFor(config()).originOk(req({ origin: 'https://evil.test' }, 'POST'))).toBe(false)
   })
@@ -149,7 +189,7 @@ describe('local mode', () => {
     expect(await gate.authorize(req({ cookie: `cb_local=${SECRET}x` }))).toBe(false)
     expect(await gate.authorize(req({ cookie: 'cb_local=short' }))).toBe(false)
     const token = await auth.createSession()
-    expect(await gate.authorize(req({ cookie: `cb_session=${token}` }))).toBe(false)
+    expect(await gate.authorize(req({ cookie: `__Host-cb_session=${token}` }))).toBe(false)
     expect(await gate.authorize(req())).toBe(false)
   })
 
@@ -231,7 +271,7 @@ it('composes chat, browser and desktop session revocation without changing the c
     },
     end() {}
   }
-  const request = { ...req({ cookie: `cb_session=${token}`, origin: ORIGIN }, 'POST'), url: '/api/logout' } as IncomingMessage
+  const request = { ...req({ cookie: `__Host-cb_session=${token}`, origin: ORIGIN }, 'POST'), url: '/api/logout' } as IncomingMessage
   await gate.handle(request, res as never)
   expect(writes).toEqual([204])
   expect(closed).toEqual([`chat:${sessionKeyOf(token)}`, `browser:${sessionKeyOf(token)}`, `desktop:${sessionKeyOf(token)}`])

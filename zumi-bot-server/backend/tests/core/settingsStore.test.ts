@@ -25,6 +25,7 @@ describe('SettingsStore', () => {
       ackLine: true,
       aiTitles: true,
       autoskill: true,
+      welcomeBack: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -68,6 +69,7 @@ describe('SettingsStore', () => {
       ackLine: true,
       aiTitles: true,
       autoskill: true,
+      welcomeBack: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -91,6 +93,7 @@ describe('SettingsStore', () => {
       ackLine: true,
       aiTitles: true,
       autoskill: true,
+      welcomeBack: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -110,6 +113,7 @@ describe('SettingsStore', () => {
       ackLine: true,
       aiTitles: true,
       autoskill: true,
+      welcomeBack: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
       worktreeFolders: []
     })
@@ -177,6 +181,7 @@ describe('SettingsStore', () => {
         ackLine: true,
         aiTitles: true,
         autoskill: true,
+        welcomeBack: true,
         keepWarm: { roomHours: 12, chatHours: 2 },
         worktreeFolders: []
       })

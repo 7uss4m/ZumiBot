@@ -1,6 +1,7 @@
 // Pure rules for the engine (Claude or Codex) in Agent Studio, the agent rows, the Vault editor and a chat's composer.
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import {
+  isLocalAgent,
   AGY_REFUSALS,
   GROK_REFUSALS,
   assertNever,
@@ -62,6 +63,8 @@ export function cliMissing(
   grok?: GrokInfo
 ): string | null {
   switch (engine) {
+    // A Local agent runs through the claude CLI; its model server is checked when a send runs.
+    case 'local':
     case 'claude':
       return claudeFound ? null : CLAUDE_NOT_FOUND
     case 'codex':
@@ -110,6 +113,7 @@ export interface EngineChoice {
 
 // The Engine select's names: an ACP agent is any agent's CLI, so "ACP" alone would read as a product.
 const CHOICE_LABEL: Record<Engine, string> = {
+  local: ENGINE_LABEL.local,
   claude: ENGINE_LABEL.claude,
   codex: ENGINE_LABEL.codex,
   agy: ENGINE_LABEL.agy,
@@ -144,6 +148,8 @@ export function engineChoices(
 /** Why the Engine select can't offer an engine on this machine (its CLI is missing), or null. */
 function unavailable(engine: Engine, info: CodexInfo, agyInfo: AgyInfo, ollamaInfo: OllamaInfo, grokInfo: GrokInfo): string | null {
   switch (engine) {
+    case 'local':
+      return null // its card says when the model server can't be reached
     case 'claude':
       return null
     case 'codex':
@@ -182,6 +188,7 @@ export function codexModelChoices(model: string | null, info: CodexInfo): CodexM
 
 /** The small tag beside an agent's name. */
 const ENGINE_TAG: Record<Engine, string | null> = {
+  local: ENGINE_LABEL.local,
   claude: null,
   codex: ENGINE_LABEL.codex,
   agy: ENGINE_LABEL.agy,
@@ -206,6 +213,8 @@ export function vaultGrantNote(
 
 function apiKeyNote(engine: Engine): string {
   switch (engine) {
+    case 'local':
+      return 'API keys are not passed to Local agents'
     case 'claude':
       return 'API keys need a later version for this agent' // never today: Claude runs always get them
     case 'codex':
@@ -239,6 +248,8 @@ export function modelAfterEngineSwitch(
 ): string | null {
   if (model === null) return null
   switch (to) {
+    case 'local':
+      return null
     case 'claude':
       return (MODEL_OPTIONS as readonly string[]).includes(model) ? model : null
     case 'codex':
@@ -334,7 +345,7 @@ export function remoteChip(
 
 /**
  * Whether the `/` menu offers `/todo`: only while every agent of the chat has the `bridges` cap. The request tells the agent to
- * use ZumiBot's to-do tools, so one without them (ACP, remote) never gets it, and a room's goes to every member that answers.
+ * use ZumiBot's to-do tools, so one without them (remote, or a Local one, which has them only on a card) never gets it, and a room's goes to every member that answers.
  */
 export const offersTodo = (agents: readonly Pick<AgentSummary, 'provider'>[], caps: (e: Engine) => EngineCaps = engineCaps): boolean =>
-  agents.every((a) => caps(engineOfAgent(a)).bridges)
+  agents.every((a) => caps(engineOfAgent(a)).bridges && !isLocalAgent(a))

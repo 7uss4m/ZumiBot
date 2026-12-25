@@ -12,9 +12,10 @@ import { startServer } from './app'
 import { startSetupServer, type SetupServer } from './setupServer'
 import { loadConfig, resolveDataDir } from './config'
 import { LOCAL_RESTART_EXIT } from '@zumibot/shared/update'
-import { controlPath, queryBusy, serveStdinControl, STDIN_CONTROL_ENV } from './control'
+import { controlPath, queryBusy, serveStdinControl, STDIN_CONTROL_ENV, TAKE_OVER_ENV } from './control'
 import { ensureDataDir } from './dataDir'
 import { migrateLegacyName } from './legacyName'
+import { stopLockHolder } from './lock'
 import { checkBrowserRuntime, installBrowserRuntime } from './core/browser/browserRuntime'
 import { CUA_ENV } from './core/desktop/desktopProcess'
 import { DESKTOP_PROGRAMS, resolveDesktopRuntime } from './core/desktop/desktopRuntime'
@@ -259,6 +260,7 @@ export function scrubServerSecrets(env: NodeJS.ProcessEnv): void {
   delete env['ZUMIBOT_LOCAL_SECRET']
   delete env['ELECTRON_RUN_AS_NODE']
   delete env[STDIN_CONTROL_ENV] // an agent's own server must not read its stdin as this one's control channel
+  delete env[TAKE_OVER_ENV] // nor may it stop this one
 }
 
 /**
@@ -285,7 +287,9 @@ export async function waitForSetup(setup: SetupServer): Promise<boolean> {
 async function serve(deps: CliDeps): Promise<number> {
   const config = loadConfig(deps.env)
   const stdinControl = config.mode === 'local' && deps.env[STDIN_CONTROL_ENV] === '1'
+  const takeOver = config.mode === 'local' && deps.env[TAKE_OVER_ENV] === '1'
   if (deps.env === process.env) scrubServerSecrets(process.env)
+  if (takeOver) await stopLockHolder(config.dataDir)
   // A vps server with no password or TOTP serves the setup wizard first, on the same port.
   const setup = await startSetupServer(config, { out: deps.out })
   if (setup && !(await waitForSetup(setup))) return 0

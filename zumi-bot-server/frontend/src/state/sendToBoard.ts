@@ -127,7 +127,6 @@ export function buildCreateInput(
   mode: 'board' | 'nightShift',
   target: { chatId: string; itemId: string }
 ): TodoCreateInput {
-  const isAgent = draft.assignee !== null && draft.assignee !== 'user'
   const notes = draft.notes.trim()
   const priority = mode === 'nightShift' ? (draft.priority ?? NIGHT_SHIFT_DEFAULT_PRIORITY) : draft.priority
   return {
@@ -136,7 +135,7 @@ export function buildCreateInput(
     chatId: target.chatId,
     itemId: target.itemId,
     assignee: draft.assignee,
-    folder: isAgent ? draft.folder.trim() : null,
+    folder: draft.folder.trim() || null,
     priority
   }
 }

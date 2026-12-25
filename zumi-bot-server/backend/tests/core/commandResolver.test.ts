@@ -68,9 +68,11 @@ describe('CommandResolver', () => {
     expect(await setup().forSend('single', '/check L')).toEqual({ agent: 'wk', name: 'check', prompt: 'Use check on L' })
   })
 
-  it('unknown, uppercase and spaced names stay plain', async () => {
+  it('unknown and uppercase names stay plain', async () => {
     const r = setup()
-    for (const t of ['/nope L', '/Check L', ' /check L']) expect(await r.forSend('single', t)).toBeUndefined()
+    // A spaced name is no leading command, but it is one written in the text (see below).
+    expect(await r.forSend('single', ' /check L')).toMatchObject({ name: 'check', prompt: 'Use check on L' })
+    for (const t of ['/nope L', '/Check L']) expect(await r.forSend('single', t)).toBeUndefined()
   })
 
   it('room: unique owner resolves without a pick', async () => {
@@ -197,6 +199,51 @@ describe('CommandResolver', () => {
       const r = setup()
       expect(await r.forRoutine('single', '/todo /check {{body.pr}}', '/todo /check 42')).toBeUndefined()
       expect(await r.forRoutine('single', '/todo {{body.x}}', '/todo plan')).toBeUndefined()
+    })
+  })
+
+  describe('a command written anywhere in the text', () => {
+    it('single chat: the first command the agent owns runs, the text without it as its arguments', async () => {
+      expect(await setup().forSend('single', 'Run /check to see the login page')).toEqual({
+        agent: 'wk',
+        name: 'check',
+        prompt: 'Use check on Run to see the login page'
+      })
+      expect(await setup().forSend('single', '@wk /fix the build')).toEqual({ agent: 'wk', name: 'fix', prompt: 'Fix @wk the build' })
+    })
+
+    it('carries the command model and to-do flag', async () => {
+      const card: AgentCommand = { name: 'card', description: 'c', prompt: 'Card: $ARGUMENTS', model: 'sonnet', todos: true }
+      expect(await setup({ wk: [card] }).forSend('single', 'please /card make one')).toEqual({
+        agent: 'wk',
+        name: 'card',
+        prompt: 'Card: please make one',
+        model: 'sonnet',
+        todos: true
+      })
+    })
+
+    it('a path, code, an unknown name or a word glued to the slash stay text', async () => {
+      const r = setup()
+      expect(await r.forSend('single', 'look at /etc/hosts')).toBeUndefined()
+      expect(await r.forSend('single', 'type `/check` to run it')).toBeUndefined()
+      expect(await r.forSend('single', 'and/check this')).toBeUndefined()
+      expect(await r.forSend('single', 'an /unknown word')).toBeUndefined()
+    })
+
+    it('an unknown leading name still finds a later command', async () => {
+      expect(await setup().forSend('single', '/nope then /fix it')).toMatchObject({ name: 'fix', prompt: 'Fix /nope then it' })
+    })
+
+    it('room: one owner runs it; a name several members own stays text', async () => {
+      const r = setup()
+      expect(await r.forSend('room', 'go /fix it')).toMatchObject({ agent: 'wk', name: 'fix' })
+      expect(await r.forSend('room', 'go /check it')).toBeUndefined()
+    })
+
+    it('anywhere: false resolves only a leading command', async () => {
+      expect(await setup().forSend('single', 'Run /check now', undefined, { anywhere: false })).toBeUndefined()
+      expect(await setup().forRoutine('single', 'Summarize {{x}}', 'Summarize /check this')).toBeUndefined()
     })
   })
 

@@ -25,6 +25,7 @@ const rearm = vi.fn(async () => {})
 const changed = vi.fn()
 const workflowsChanged = vi.fn()
 const rearmWorkflows = vi.fn(async () => {})
+const replaced = vi.fn(async (_list: string, _from: string, _to: string) => {})
 
 function service(zone = 'UTC', clock: () => number = () => NOW): WatchService {
   return new WatchService({
@@ -38,6 +39,7 @@ function service(zone = 'UTC', clock: () => number = () => NOW): WatchService {
     },
     removeWorkflow: (id) => workflows.remove(id),
     rearmWorkflows,
+    replaced,
     workflowsChanged,
     chats: { get: async (id: string) => (metas[id] as ChatMeta | undefined) ?? null },
     engineOf: async (agent) => engines[agent] ?? 'claude',
@@ -66,6 +68,7 @@ beforeEach(async () => {
   problems = []
   workflowsChanged.mockClear()
   rearmWorkflows.mockClear()
+  replaced.mockClear()
   metas = { c1: { id: 'c1' }, c2: { id: 'c2' } }
   engines = {}
   isolation = {}
@@ -237,6 +240,7 @@ describe('WatchService.edit', () => {
     const text = await s.edit('c1', 'ann', 'w1', call({ name: 'Release v2', time: '10:00' }))
     expect(text).toContain('is updated')
     expect(await store.get('w1')).toBeNull()
+    expect(replaced.mock.calls).toEqual([['routines', 'w1', 'w2']])
     const all = await store.list()
     expect(all).toHaveLength(1)
     expect(all[0]).toMatchObject({ name: 'Release v2', enabled: true })

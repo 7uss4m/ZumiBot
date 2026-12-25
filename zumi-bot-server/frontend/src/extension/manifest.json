@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAiPpfa/cZ1GyU7f66SKWHWJPSUCJAS/NRBJU7RjOuN69oXLSAmi3g21mRuW7i8T5HFQ6nr5jkwPYdq4FDpSTRkrr/pW1J1/r0LsvfLMqYnaVDntEQcmGmMp39KS6isaOv+ApU7ZAy3jUL/jleBPKHW/AU7+LPrKCJT7Y+GkWtVIY6MvJZ6q1AyD+pLB+fPSXegQT9SVw87AkK2Zs1tfW8bNTLNlEZKyXkc23PrcJo706swlOFGBF6tVNu+Q/In9aJ9N/gubU+9sqqwMTenU6fQC5Qz3Cps0/WkLVOWyG6Zo4GW4ipLQOuvog5hvH85myy6QpCvZgB9SHQzuMNrO7rbQIDAQAB",
+  "name": "ZumiBot",
+  "version": "0.0.0",
+  "description": "Chat with your ZumiBot agents beside any page, and point at anything on it.",
+  "minimum_chrome_version": "116",
+  "icons": { "192": "icon-192.png", "512": "icon-512.png" },
+  "action": { "default_title": "ZumiBot", "default_icon": { "192": "icon-192.png" } },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "side_panel": { "default_path": "panel.html" },
+  "permissions": ["activeTab", "scripting", "sidePanel", "storage"],
+  "optional_host_permissions": ["https://*/*", "http://127.0.0.1/*", "http://localhost/*"],
+  "commands": {
+    "pick": { "suggested_key": { "default": "Alt+Shift+Z" }, "description": "Pick an element on this page" }
+  }
+}

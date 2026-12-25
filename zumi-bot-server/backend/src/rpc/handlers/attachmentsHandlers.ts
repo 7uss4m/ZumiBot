@@ -1,3 +1,4 @@
+import { chatSource, isPrivateChat, PRIVATE_ATTACHMENT_REFUSAL } from '@zumibot/shared/privateChat'
 import { REF_TEXT, refFileName, type RefTarget } from '@zumibot/shared/refs'
 import { cardRefText, chatRefText } from '../../core/refs/refText'
 import { str, todoId } from '../args'
@@ -37,7 +38,11 @@ export function createAttachmentsHandlers(d: AttachmentsHandlerDeps): AreaHandle
         const meta = await chats.get(r.id)
         // A visitor's chat is not an agent's to read: it answers as a gone one.
         if (!meta || isEmbedChat(meta)) return { ok: false, name: refFileName('chat', ''), error: REF_TEXT.chatGone }
-        const text = chatRefText(meta, await chats.loadItems(r.id), Date.now())
+        if (isPrivateChat(meta)) return { ok: false, name: refFileName('chat', ''), error: PRIVATE_ATTACHMENT_REFUSAL }
+        const items = await chats.loadItems(r.id)
+        if (chatSource(await chats.get(r.id)) === 'private')
+          return { ok: false, name: refFileName('chat', ''), error: PRIVATE_ATTACHMENT_REFUSAL }
+        const text = chatRefText(meta, items, Date.now())
         return attachments.stageBytes(refFileName('chat', meta.title), Buffer.from(text, 'utf8'))
       }
       // card() throws for a missing or removed card; nothing else it throws is worth a different answer here.

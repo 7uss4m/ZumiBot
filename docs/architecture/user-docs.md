@@ -41,3 +41,5 @@
 - **Not reachable.** The runner drives the web UI only. Screens that live in the Electron shell (the island, the tray, the rail, the server list) cannot be captured, so their pages describe them in text.
 
 **Keeping it current.** A change that alters what users see updates its page under `zumi-bot-docs` in the same change, and redoes the page's screenshots when the screen changed. The index line in the root `CLAUDE.md` says the same.
+
+**Why this line?** See [line attribution](why-this-line.md) for the read-only cross-chat index, checkout mapping, origin cards and selected-lines entry points.

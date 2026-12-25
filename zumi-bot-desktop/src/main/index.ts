@@ -62,7 +62,7 @@ import { agentsFor, loadIslandPrefs, renameAgentIn, saveIslandPrefs, withAgents 
 import { createLiveListening, type LiveListening } from './liveListening'
 import { createLocalHost, LaunchAborted } from './localHost'
 import { createPopoutHost, setPopoutTitleBar, type PopoutHost, type PopoutWindow } from './popouts'
-import { portInUse, startLocalServer, type LocalServer } from './localServer'
+import { dataInUse, portInUse, startLocalServer, type LocalServer } from './localServer'
 import { saveBeforeRestart, saveEachDirty } from './closeFlow'
 import { createAnswerBroker, createInputClock, fleetRefusal } from './fleetAnswer'
 import { createFleetRelay } from './fleetRelay'
@@ -495,7 +495,11 @@ function showLocalError(message: string): void {
   if (r) showViewError(r, localFailure(message, launchPort(), false))
 }
 
+// Set only around the launch the error page's Force stop and restart makes, so no later or automatic one stops a server.
+let takeOver = false
+
 async function launchLocal(): Promise<LocalServer> {
+  const force = takeOver // read before any await
   // A WSL server gets only what wslLaunch forwards; the ClaudeBot data it would migrate is a Linux-only folder.
   const env: NodeJS.ProcessEnv = inWsl
     ? { ...process.env }
@@ -516,6 +520,7 @@ async function launchLocal(): Promise<LocalServer> {
       entry,
       env,
       wsl: inWsl,
+      takeOver: force,
       onStderr: (line) => console.error(`[server] ${line}`), // already redacted
       onExit: (code, signal) => {
         if (!s || localServer() !== s) return
@@ -540,6 +545,8 @@ async function launchLocal(): Promise<LocalServer> {
     s = await start(pick.entry)
   } catch (err) {
     if (!pick.downloaded || !dir || err instanceof LaunchAborted) throw err
+    // Another server holds the data folder: nothing is wrong with this build, and the bundled one would be refused too.
+    if (err instanceof Error && dataInUse(err.message)) throw err
     // The downloaded build would not start: forget it and run the one this app came with. That server's boot settle
     // reads the pending update as failed, with this log as the reason.
     // A WSL server's data folder is inside WSL, out of reach: there the failure is only in the error the shell shows.
@@ -1327,6 +1334,22 @@ function registerIpc(): void {
     for (const made of applyList(next, r.entry.id)) {
       void connectView(made)
       selectView(made)
+    }
+    return { ok: true }
+  })
+  // Another server holds the data folder: the new one stops it, then starts (stopLockHolder).
+  ipcMain.handle('pages:forceRestart', async (e) => {
+    const r = fromErrorPage(e)
+    if (!r || r.entry.kind !== 'local' || r.lastError?.kind !== 'inUse' || localServer()) return NOT_ALLOWED
+    if (syncDesktop?.isOpen()) return SYNC_RUNNING
+    clearRetry(r)
+    r.attempt = 0
+    await host.stop() // an automatic retry in flight would be shared, and it does not stop the other server
+    takeOver = true
+    try {
+      void connectView(r) // launches before its first await
+    } finally {
+      takeOver = false
     }
     return { ok: true }
   })

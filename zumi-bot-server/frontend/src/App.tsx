@@ -1,5 +1,17 @@
+import { useTurnEtas } from './net/useTurnEtas'
+import { useTimeLeftOn } from './state/timeLeftPref'
 import { AUTOPILOT_REFUSALS } from '@zumibot/shared/autopilot'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+  type ReactNode
+} from 'react'
 import { flushSync } from 'react-dom'
 import { ATTACH_MAX_BYTES, stageErrors } from '@zumibot/shared/attachments'
 import type { CommandPick } from '@zumibot/shared/commands'
@@ -19,7 +31,8 @@ import {
   type ClaudeProfile,
   type StageResult
 } from '@zumibot/shared/types'
-import { chatEngine, engineOfAgent, type OllamaInfo } from '@zumibot/shared/engine'
+import { engineReturnDue } from '@zumibot/shared/engineSwitch'
+import { chatEngine, engineOfAgent, isSwitchEngine, type OllamaInfo } from '@zumibot/shared/engine'
 import { INITIAL_LIVE_VOICE_STATE, type LiveVoiceState } from '@zumibot/shared/liveVoice'
 import { LiveVoiceBody, LiveVoicePanel } from './components/LiveVoicePanel'
 import { modelFits } from '@zumibot/shared/chatModel'
@@ -31,7 +44,7 @@ import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { ZUMI_LEARN_COMMAND } from '@zumibot/shared/learn'
 import { ZUMI_TEACH_COMMAND } from '@zumibot/shared/teach'
 import type { PickChip, PickRole } from '@zumibot/shared/picks'
-import { addPick, pickRefs, removePick, setRole } from './state/draftPicks'
+import { addPick, removePick, setRole, changeLocal, isLocal, keepPicks } from './state/draftPicks'
 import { AgentDesktopContext, DesktopShowContext, useAgentDesktop } from './useAgentDesktop'
 import { BrowserPanel } from './components/BrowserPanel'
 import { LinkMenuContext } from './components/LinkMenu'
@@ -43,10 +56,17 @@ import { useChatFiles } from './useChatFiles'
 import { useSideQuestions } from './useSideQuestions'
 import { useTodos } from './useTodos'
 import { useBoard } from './useBoard'
+import { useCardEdits } from './useCardEdits'
+import { CardEditToast } from './components/CardEditToast'
 import { TodosPanel } from './components/TodosPanel'
 import { useDispatch } from './useDispatch'
 import { DispatchPanel } from './components/DispatchPanel'
+import { LineagePanel } from './components/LineagePanel'
 import { XrayPanel } from './components/XrayPanel'
+import { ConflictsPanel } from './components/ConflictsPanel'
+import { OutlinePanel } from './components/OutlinePanel'
+import { outlineStore, useOutline } from './net/useOutline'
+import { OUTLINE_GONE } from './state/outline'
 import { BranchMapPanel } from './components/BranchMapPanel'
 import { WhiteboardPanel } from './components/WhiteboardPanel'
 import { jumpOf } from './state/branchMap'
@@ -61,7 +81,7 @@ import { DispatchLinkContext, type DispatchLink } from './components/dispatchLin
 import { RunLinkContext, type RunLink } from './components/runLink'
 import { cliMissing } from './state/agentEngine'
 import { dispatchBadge, linkState, waitingIds } from './state/dispatchPanel'
-import { TodoBoard } from './components/TodoBoard'
+import { CardDialog, TodoBoard } from './components/TodoBoard'
 import { TodoCardEnvContext, type TodoCardEnv } from './components/TodoCard'
 import { boardBadge } from './state/todoBoard'
 import { InboxPage } from './components/InboxPage'
@@ -74,6 +94,9 @@ import { reviewWeekSummary } from './state/coach'
 import { useRatings } from './net/useRatings'
 import { useWhiteboardCount } from './net/useWhiteboardCount'
 import { useReminders } from './net/useReminders'
+import { useWelcomeBack } from './net/useWelcomeBack'
+import { WelcomeBackCard } from './components/WelcomeBackCard'
+import type { WelcomeTarget } from '@zumibot/shared/welcomeBack'
 import { useWorkflowApprovals } from './net/useWorkflowApprovals'
 import { useTurnCosts } from './net/useTurnCosts'
 import { useInboxHolds } from './useInboxHolds'
@@ -111,7 +134,7 @@ import { VoiceTalkView } from './components/VoiceTalkView'
 import { askableAgents } from './state/agentAsk'
 import { chatToOpen, islandAgents, islandMarks, popupAgentOf, type IslandTarget } from './state/island'
 import { islandOpenAsk, islandTargetOf, recentRows } from './state/islandView'
-import { useSidebarLayout } from './useSidebarLayout'
+import { useListLayout, useSidebarLayout } from './useSidebarLayout'
 import {
   appStatusStore,
   changeAccent,
@@ -141,6 +164,9 @@ import { setPendingLooks } from './screenCapture'
 import { ClaudeBanner } from './components/ClaudeBanner'
 import { HubRetry } from './components/HubRetry'
 import { canRetryHub, errorAfterHub, type AppError } from './state/hubError'
+import { TeleportDialog } from './components/TeleportDialog'
+import { useTeleport } from './useTeleport'
+import { endError, type TeleportMode } from './state/teleport'
 import { CloneRoomDialog } from './components/CloneRoomDialog'
 import { TeachPanel, type TeachFrame } from './components/TeachPanel'
 import { AgentPackImport } from './components/AgentPackImport'
@@ -157,7 +183,7 @@ import { TURN_INTO_APP_PROMPT, canTurnIntoApp } from './state/chatToApp'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { UpdateHost } from './components/UpdateHost'
 import { ConnectionBar, OFFLINE_REASON } from './components/ConnectionBar'
-import { AppLinkContext } from './components/Markdown'
+import { AppLinkContext, CardLinkContext } from './components/Markdown'
 import { islandLinkTarget, pathToOpen } from './state/appLink'
 import { forkDraftKey, parseForkDraft, staysInPopout } from './state/popout'
 import { IslandNewChat, IslandView, type IslandIcon, type IslandPopup } from './components/IslandView'
@@ -172,9 +198,14 @@ import { RoutineEditor } from './components/RoutineEditor'
 import { RoutinesSidebar } from './components/RoutinesSidebar'
 import { Sidebar } from './components/Sidebar'
 import { SettingsNav, SettingsPage } from './components/Settings'
+import { jumpToSetting } from './settingsJump'
+import type { SettingsItem } from './state/settingsSearch'
 import { Rail, type RailEntry } from './components/Rail'
 import { MissionControl } from './components/MissionControl'
+import { WrappedView } from './components/WrappedView'
 import { TabBar } from './components/TabBar'
+import { ShortcutSheet } from './components/ShortcutSheet'
+import { TYPING_FIELD } from './typingHold'
 import { CommandPalette } from './components/CommandPalette'
 import { ViewerHost } from './components/FileViewer'
 import type { PaletteSources, PaletteTarget } from './state/commandPalette'
@@ -197,6 +228,10 @@ import { islandBridge } from './net/island'
 import { SplitPane } from './components/SplitPane'
 import { loadSplitChat, saveSplitChat, splitStillValid } from './state/splitView'
 import { openChatWindow, popoutBridge, popoutChatId } from './net/popout'
+import { panelPage } from './net/panel'
+import { NOT_IN_PANEL, lastPanelChat, rememberPanelChat } from './state/panel'
+import { usePanelShell } from './usePanelShell'
+import { PanelHeader, PanelHome } from './components/PanelPage'
 import { canPopOutMission, openChatFromMessage, openFromPopout, popOutMission } from './net/missionWindow'
 import { onBeforeSignedOut } from './net/signedOut'
 import type { ApprovalReply } from './state/approvals'
@@ -235,11 +270,13 @@ import { barTitle, pendingElsewhere } from './state/mobileBar'
 import { settingsLabel, shownSection, visibleSections } from './state/settings'
 import { sendsAsTask } from './state/tasks'
 import type { SendHow } from './state/sendKeys'
+import { createUndoSends, loadUndoSend, type HeldMessage } from './state/undoSend'
 import { explainText } from './state/reply'
 import { explainFileText, filesCount, withFileQuote } from './state/filesPanel'
 import { isChatView, isOpenBrowser, isOpenDesktop, panelLive, pendingHandoff, shownSide, type LiveView } from './state/sidePanel'
 import { useGitStatus } from './useGitStatus'
 import { useConflicts } from './useConflicts'
+import { SnowLayer } from './components/SnowLayer'
 import { desktopApprovalPending } from './state/desktopView'
 import { screenPending } from './state/screenShare'
 import {
@@ -282,7 +319,8 @@ const testOpenFile = (): string | null => new URLSearchParams(location.search).g
 const hasIsland = api.desktop?.island !== undefined
 
 // A chat popped out into a window of its own (`/chat/<id>?popout=1`): that one chat, no rail, sidebar, palette or history.
-const popout = popoutChatId !== null
+// Chrome's side panel (`/panel`) is laid out as one, but moves between chats and its own list.
+const popout = popoutChatId !== null || panelPage
 
 // Every page mode: the island, a chat popout and the Mission Control pop-out. None is the notification device or walks
 // the history, and none draws the palette; what only the main window owns stays with it.
@@ -306,16 +344,21 @@ function openOutsidePopout(path: string | null): void {
 function MainContexts({
   todoCardEnv,
   openInAgentBrowser,
+  openCard,
   children
 }: {
   todoCardEnv: ComponentProps<typeof TodoCardEnvContext.Provider>['value']
   openInAgentBrowser?: (url: string) => void
+  /** Opens a card's link over the page; null where it goes to the board instead (the board itself). */
+  openCard: ((taskId: string) => void) | null
   children: ReactNode
 }) {
   return (
     <TodoCardEnvContext.Provider value={todoCardEnv}>
       <LinkMenuContext.Provider value={{ openInAgentBrowser }}>
-        <AppLinkContext.Provider value={popout ? openOutsidePopout : null}>{children}</AppLinkContext.Provider>
+        <AppLinkContext.Provider value={popout ? openOutsidePopout : null}>
+          <CardLinkContext.Provider value={popout ? null : openCard}>{children}</CardLinkContext.Provider>
+        </AppLinkContext.Provider>
       </LinkMenuContext.Provider>
     </TodoCardEnvContext.Provider>
   )
@@ -365,18 +408,27 @@ export default function App() {
     voicePage,
     missionPage,
     jump,
-    palette
+    palette,
+    shortcutSheet
   } = useNavigation()
   const { claudePath, codexInfo, agyInfo, grokInfo, error, errorLoad, theme, accent, account, connection, everConnected, graceElapsed, vps } =
     useAppStatus()
   useAppStatusEffects(pageMode)
   const outboundPeers = useOutboundPeers()
+  const teleporting = useTeleport((e) => {
+    const error = endError(e)
+    if (error !== null) chatsStore.setSendError(e.chatId, error)
+  })
+  const [teleportTarget, setTeleportTarget] = useState<{ chatId: string; mode: TeleportMode } | null>(null)
+  // Read from the list: a chat deleted under the dialog takes it along.
+  const teleportChat = teleportTarget && chats.find((c) => c.id === teleportTarget.chatId)
   // The room the Clone room dialog copies (or the single chat Continue with… hands on), as it was when the dialog opened:
   // a source deleted meanwhile fails on the server, and the dialog shows why.
   const [cloneSource, setCloneSource] = useState<ChatMeta | null>(null)
   const [teachOpen, setTeachOpen] = useState(false)
   // The Export dialog: a chat, and the agent message whose reply it offers (null = the whole chat only).
   const [exportTarget, setExportTarget] = useState<{ chat: ChatMeta; item: string | null } | null>(null)
+  const [wrappedOpen, setWrappedOpen] = useState(false)
   const [revertTarget, setRevertTarget] = useState<{ chat: ChatMeta; fromItemId: string; initialPaths?: ReadonlySet<string> } | null>(null)
   const [revertToast, setRevertToast] = useState<string | null>(null)
   useEffect(() => {
@@ -394,6 +446,7 @@ export default function App() {
   const { routines, routinesLoaded } = useRoutines()
   const workflows = useWorkflows(connection === 'connected' && !noApp)
   const miniApps = useMiniApps(connection === 'connected' && !noApp)
+  const welcomeDigest = useWelcomeBack(connection === 'connected' && !noApp)
   // Per-app external reload counters incremented when state is reset from AppsSidebar.
   const [miniAppReloads, setMiniAppReloads] = useState<Record<string, number>>({})
   const talkShown = useTalkShown()
@@ -408,6 +461,7 @@ export default function App() {
     todosFocus,
     dispatchFocus,
     xrayFocus,
+    linesFocus,
     processFocus,
     changesFocus,
     showRequest,
@@ -443,6 +497,16 @@ export default function App() {
   // Latest values for async callbacks (a send can settle minutes after the render that started it).
   const latest = useRef({ chats, chatViews, drafts, view, newDraft, pendingSends, settings, todosPage, inboxPage, mode, agents, workflows })
   latest.current = { chats, chatViews, drafts, view, newDraft, pendingSends, settings, todosPage, inboxPage, mode, agents, workflows }
+  // Composer messages held for Undo send (undoSend.ts); each goes through the render's latest sendMessage when its time is up.
+  const fireHeld = useRef<(chatId: string, held: HeldMessage) => void>(() => {})
+  const [heldSends] = useState(() => createUndoSends<HeldMessage>((chatId, held) => fireHeld.current(chatId, held)))
+  const heldUntil = useSyncExternalStore(heldSends.subscribe, heldSends.getSnapshot)
+  // Leaving the page sends what is held rather than losing it: the socket takes the frame before the page goes.
+  useEffect(() => {
+    const flush = (): void => heldSends.flushAll()
+    window.addEventListener('pagehide', flush)
+    return () => window.removeEventListener('pagehide', flush)
+  }, [heldSends])
   // The browser's own Stop sharing answers the chat's waiting looks; the capture store reads them from here.
   useEffect(() => {
     setPendingLooks((chatId) => screenPending(latest.current.chatViews[chatId]?.items ?? []).map((i) => i.id))
@@ -456,6 +520,8 @@ export default function App() {
   const pendingTestOpen = useRef(testOpenFile())
 
   const sidebarLayout = useSidebarLayout(quiet)
+  const routineLayout = useListLayout('routines', quiet)
+  const workflowLayout = useListLayout('workflows', quiet)
   // Read when a clone lands, which can be minutes after its dialog opened: the agents and layout may have changed.
   const placing = useRef({ agents, layout: sidebarLayout.layout })
   placing.current = { agents, layout: sidebarLayout.layout }
@@ -782,7 +848,7 @@ export default function App() {
   // Every move away from the editor goes through here so unsaved edits are never dropped silently.
   const navigate = (go: () => void): void => {
     if (navigating.current) return
-    if (editorHandle.current?.isDirty()) navigationStore.setPendingNav(() => go)
+    if (editorHandle.current?.isDirty()) navigationStore.setPendingNav(go)
     else go()
   }
 
@@ -935,6 +1001,24 @@ export default function App() {
     navigationStore.closeArchived()
   }
 
+  useEffect(() => {
+    if (pageMode) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return
+      if (document.activeElement?.closest(`${TYPING_FIELD}, input, select, [contenteditable]:not([contenteditable="false"])`)) return
+      if (shortcutSheet) {
+        e.preventDefault()
+        navigationStore.setShortcutSheet(false)
+        return
+      }
+      if (document.querySelector('.modal-backdrop, [role="dialog"], .menu, [role="menu"]')) return
+      e.preventDefault()
+      navigationStore.setShortcutSheet(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [shortcutSheet])
+
   // Ctrl+K (Cmd+K on a Mac) opens the palette from anywhere, or closes it. Another dialog (unsaved changes, a confirm,
   // Clone room) keeps the keyboard; inside the palette its own box takes the key first.
   useEffect(() => {
@@ -943,7 +1027,12 @@ export default function App() {
       if (e.key.toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.defaultPrevented) return
       if (document.querySelector('.modal-backdrop:not(.palette-backdrop)')) return
       e.preventDefault()
-      if (!e.repeat) navigationStore.togglePalette()
+      if (!e.repeat) {
+        if (navigationStore.getState().shortcutSheet) {
+          navigationStore.setShortcutSheet(false)
+          navigationStore.setPalette(true)
+        } else navigationStore.togglePalette()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -1152,6 +1241,8 @@ export default function App() {
   // drawer state (To-dos, Archived) and Settings keep doing so.
   const pickPalette = (t: PaletteTarget): void => {
     navigationStore.setPalette(false)
+    if (t.kind === 'action' && t.action === 'shortcuts') return navigationStore.setShortcutSheet(true)
+    if (t.kind === 'view' && t.view === 'wrapped') return setWrappedOpen(true)
     if (t.kind === 'view' && t.view === 'mission') return openMission()
     navigationStore.closeMission() // the palette opens over Mission Control: whatever it picks must show
     if (t.kind === 'view' && t.view === 'todos') return openTodos()
@@ -1568,7 +1659,8 @@ export default function App() {
     command?: CommandPick,
     messageId?: string,
     how?: SendHow,
-    picks: PickChip[] = NO_PICKS
+    picks: PickChip[] = NO_PICKS,
+    boxCleared = false
   ): Promise<void> => {
     const at = latest.current
     const chat = at.chats.find((c) => c.id === chatId)
@@ -1586,13 +1678,29 @@ export default function App() {
       ts: Date.now(),
       ...(attachments.length > 0 ? { attachments } : {}),
       // What the server freezes at send, less its prompt block and crop: the push replaces this with the stored mark.
-      ...(picks.length > 0 ? { picks: picks.map(({ id, role, label, page }) => ({ id, role, label, page })) } : {}),
+      ...(picks.length > 0
+        ? {
+            picks: picks.map((p) => ({
+              id: p.id,
+              role: p.role,
+              label: p.label,
+              page: p.page,
+              ...(isLocal(p) ? { withheld: true as const } : {})
+            }))
+          }
+        : {}),
       ...(replyTo === undefined ? {} : { replyTo })
     }
-    chatsStore.beginSend(chatId, { asTask, text, item, fromComposer, clearPicks: picks.length > 0 })
+    let undoPicks = async (): Promise<void> => undefined
+    chatsStore.beginSend(chatId, { asTask, text, item, fromComposer, clearPicks: picks.length > 0, boxCleared })
     const ids = attachments.map((a) => a.id)
     const drop = (list: PendingSend[]) => list.filter((p) => p.item.id !== item.id)
     try {
+      const kept = await keepPicks(picks, {
+        record: (e) => api.webPick.record(chatId, e),
+        discard: (gone) => api.webPick.discard(chatId, gone)
+      })
+      undoPicks = kept.undo
       // Either way the bubble goes: 'queued' means one drawn in a race became a task, which its row now shows.
       // The picks need the message's id: the server ties each frozen block to it.
       await api.chats.send(
@@ -1603,7 +1711,7 @@ export default function App() {
         item.id,
         command,
         how === 'steer' ? true : undefined,
-        picks.length > 0 ? pickRefs(picks) : undefined
+        kept.refs.length > 0 ? kept.refs : undefined
       )
       chatsStore.updatePending(chatId, drop)
     } catch (e) {
@@ -1618,6 +1726,7 @@ export default function App() {
       }
       // Stored: the message went through and the turn failed after it.
       const stored = where === 'stored'
+      if (!stored) void undoPicks()
       const restore = fromComposer && !stored && shouldRestoreDraft(items, startIndex, text, ds[chatId] ?? '')
       if (restore) chatsStore.restoreSendDraft(chatId, { text, replyTo, files, picks })
       if (stored) {
@@ -1722,7 +1831,15 @@ export default function App() {
     const route = routeSend(text)
     if (route.kind === 'send') {
       const { draftFiles: currentFiles, draftPicks: currentPicks } = chatsStore.getState()
-      await sendMessage(chatId, text, currentFiles[chatId], replies[chatId], true, pick, messageId, how, currentPicks[chatId])
+      const files = currentFiles[chatId] ?? emptyDraftFiles
+      const picks = currentPicks[chatId] ?? NO_PICKS
+      if (!loadUndoSend()) {
+        await sendMessage(chatId, text, files, replies[chatId], true, pick, messageId, how, picks)
+        return
+      }
+      // Undo send: the box empties now and the message waits a few seconds, its Undo pill over the box.
+      chatsStore.clearComposer(chatId, picks.length > 0)
+      heldSends.hold(chatId, { text, files, replyTo: replies[chatId], pick, messageId, how, picks })
       return
     }
     if (route.kind === 'workflow') {
@@ -1759,6 +1876,16 @@ export default function App() {
     } finally {
       askingSides.current.delete(chatId)
     }
+  }
+
+  fireHeld.current = (chatId, held) =>
+    void sendMessage(chatId, held.text, held.files, held.replyTo, true, held.pick, held.messageId, held.how, held.picks, true)
+  const undoSend = (chatId: string): void => {
+    const held = heldSends.undo(chatId)
+    if (held === null) return
+    chatsStore.undoSend(chatId, { text: held.text, replyTo: held.replyTo, files: held.files, picks: held.picks })
+    const { view: shown } = latest.current
+    if (shown.kind === 'chat' && shown.chatId === chatId) sidePanelStore.focusComposer()
   }
 
   // Send on the no-chat-open screen: start the chat it describes, then send the text there. The text is the
@@ -2067,7 +2194,7 @@ export default function App() {
     chatsStore.setNaming(chatId, true)
     try {
       const meta = await api.chats.renameWithAi(chatId)
-      chatsStore.upsertChat(meta)
+      if (meta) chatsStore.upsertChat(meta)
     } catch (e) {
       report(e)
     } finally {
@@ -2082,7 +2209,9 @@ export default function App() {
       report(e)
       return
     }
-    for (const f of chatsStore.getState().draftFiles[chatId]?.files ?? []) {
+    // A message still held for Undo has no chat to go to: its files go with the draft's.
+    const held = heldSends.undo(chatId)
+    for (const f of [...(held?.files.files ?? []), ...(chatsStore.getState().draftFiles[chatId]?.files ?? [])]) {
       if (f.status === 'ready') discardFile(f.attachment.id)
     }
     // After async remove RPC (DefaultLane), keep chat removal and view reset in one render.
@@ -2094,6 +2223,11 @@ export default function App() {
 
   const connectionLabel = connectionBarLabel(connection, everConnected, graceElapsed)
   const openChatMeta = view.kind === 'chat' ? chats.find((c) => c.id === view.chatId) : undefined
+  const shortcutEngine = openChatMeta
+    ? engineReturnDue(openChatMeta, Date.now())
+      ? 'claude'
+      : chatEngine(openChatMeta, agents)
+    : undefined
   const openChatAgent =
     openChatMeta &&
     (agents.find((a) => a.name === openChatMeta.agentName && a.error === null) ?? agents.find((a) => a.name === openChatMeta.agentName))
@@ -2132,12 +2266,47 @@ export default function App() {
   const narrowScreen = useNarrow()
   // The open chat's branch and uncommitted count: its git chip and the side panel's Changes row both show it.
   // A website visitor's chat has no side panel and no panel reads: the server refuses them (embedGuard.ts), so none is asked.
-  const panelChatId = chatPanelId(shownChat)
-  const [chatGit, reloadChatGit] = useGitStatus(!noApp && openChatMeta && chatPanelId(openChatMeta) !== null ? openChatMeta : null)
+  // Nor has the browser's side panel one inside it.
+  const panelChatId = panelPage ? null : chatPanelId(shownChat)
+  const panelShell = usePanelShell(shownChat?.id ?? null, onPicked)
+  // Chrome's side panel opens on the chat it was left on, once.
+  const panelOpened = useRef(!panelPage)
+  useEffect(() => {
+    if (panelOpened.current || !chatsLoaded || !agentsLoaded) return
+    panelOpened.current = true
+    const last = lastPanelChat()
+    if (last !== null && chats.some((c) => c.id === last)) openChat(last)
+  }, [chatsLoaded, agentsLoaded, chats, openChat])
+  const shownPanelChat = panelPage ? (shownChat?.id ?? null) : null
+  useEffect(() => {
+    if (shownPanelChat !== null) rememberPanelChat(shownPanelChat)
+  }, [shownPanelChat])
+  const newPanelChat = async (agentName: string): Promise<void> => {
+    try {
+      // The panel has no folder picker: the agent's last folder, else a fresh one.
+      const cwd = await api.app.lastFolder(agentName)
+      await newChat(agentName, cwd === null ? 'none' : { cwd })
+    } catch (e) {
+      report(e)
+    }
+  }
+  const [chatGit, reloadChatGit] = useGitStatus(
+    !noApp && !panelPage && openChatMeta && chatPanelId(openChatMeta) !== null ? openChatMeta : null
+  )
   const conflictsByChat = useConflicts(connection === 'connected' && !noApp)
   const chatFiles = useChatFiles(panelChatId, connection === 'connected')
   const sideQuestions = useSideQuestions(panelChatId, connection === 'connected')
-  const todos = useTodos(panelChatId, connection === 'connected')
+  const storedTodos = useTodos(panelChatId, connection === 'connected')
+  // The task board: fetched always, since it feeds the rail badge (the cards that wait on the user) and the Inbox's card
+  // questions as well as the page.
+  const storedBoard = useBoard(connection === 'connected' && !noApp)
+  // Every view reads the lists with the card edits still on their way laid over them, so a change shows at once.
+  const cardEdits = useCardEdits(storedBoard.board, storedTodos.items, () => {
+    storedBoard.refresh()
+    storedTodos.refresh()
+  })
+  const todos = { ...storedTodos, items: cardEdits.items }
+  const board = { ...storedBoard, board: cardEdits.board }
   const whiteboardCount = useWhiteboardCount(panelChatId, connection === 'connected')
   const shownItems = shownChat ? chatViews[shownChat.id]?.items : undefined
   // A search hit's chat is on screen now (its list mounted with the request it had): ask it to scroll to the message.
@@ -2169,7 +2338,7 @@ export default function App() {
   const processes = useProcesses(panelChatId, connection === 'connected')
   // Every chat's running count, for the header's mark (the island popup has no side panel, so it never asks).
   const processCounts = useProcessCounts(connection === 'connected' && !noApp)
-  // Whether shells are possible here and on (the header's >_ button), and which chats have one running (the sidebar's mark).
+  // Whether shells are possible here and on (the side panel's Open Terminal row), and which chats have one running (the sidebar's mark).
   const terminalAvailability = useTerminalAvailability(connection === 'connected' && !noApp).availability
   const terminalCounts = useTerminalCounts(connection === 'connected' && !noApp)
   // Tool calls of the shown chat waiting on an approval card: a subagent's shows on its row in the panel.
@@ -2193,9 +2362,6 @@ export default function App() {
     connection === 'connected' &&
     cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo, agyInfo, ollamaInfo, grokInfo) === null
 
-  // The task board: fetched always, since it feeds the rail badge (the cards that wait on the user) and the Inbox's card
-  // questions as well as the page.
-  const board = useBoard(connection === 'connected' && !noApp)
   // The board's agents include the other servers' a card may go to (hub.md), and the hub's state line.
   const boardAgents = useBoardAgents(agents, connection === 'connected' && !noApp)
   const todosBadge = boardBadge(board.board, chats, approvals)
@@ -2275,6 +2441,8 @@ export default function App() {
     if (connection !== 'connected' || missionRunning === '') return
     for (const id of missionRunning.split(',')) chatsStore.ensureItems(id)
   }, [missionRunning, connection])
+  const timeLeftOn = useTimeLeftOn()
+  const turnEtas = useTurnEtas(connection === 'connected' && timeLeftOn)
   const turnCosts = useTurnCosts(connection === 'connected' && missionOpen)
   // Only the newest page of a chat loads, and a card can sit above it (a room member waits while the others work on):
   // while a chat's own count (its A→B chats' cards taken out) is above the cards its loaded items hold, older pages load,
@@ -2374,6 +2542,10 @@ export default function App() {
     openChatFromNotification,
     openInboxFromNotification: openInboxMessage,
     openTodoFromNotification: openTodoCard,
+    openSettingsFromNotification: (section) => {
+      navigationStore.dismissNavAndMission()
+      openSettings(section)
+    },
     openRunFromNotification: (workflowId, runId) => {
       navigationStore.dismissNavAndMission()
       openWorkflowRun(workflowId, runId)
@@ -2452,6 +2624,20 @@ export default function App() {
   const liveInPanel = panelLive(side, browserInPanel, desktopInPanel)
   const shownSideView = settings === null ? shownSide(side, panelChatId !== null, liveInPanel) : null
   listShown.current = isChatView(shownSideView)
+  // Also while the panel's list shows, for its count: opening the outline from there then asks for nothing more.
+  const outlineChatId = shownSideView === 'menu' || shownSideView === 'outline' ? panelChatId : null
+  const outline = useOutline(
+    outlineChatId !== null ? shownChat : null,
+    shownItems,
+    shownChat ? (chatViews[shownChat.id]?.start ?? null) : null,
+    connection === 'connected'
+  )
+  const outlineJump = useRef(0)
+  // The panel may be closed by then (a phone), so the chat says it.
+  const outlineMissing = (): void => {
+    if (shownSideView === 'outline') outlineStore.missing()
+    else if (shownChat) chatsStore.setSendError(shownChat.id, OUTLINE_GONE)
+  }
   liveBehind.current = liveInPanel
   const closeSideView = (): void => sidePanelStore.close(liveInPanel)
   const shownChatId = panelChatId
@@ -2484,6 +2670,15 @@ export default function App() {
   )
   const closeFilesIfNarrow = (): void => {
     if (window.matchMedia(NARROW_QUERY).matches) closeSideView()
+  }
+  // A loaded message is there to jump to; any other is asked about first, so a jump never walks the history for one that is gone.
+  const jumpFromOutline = async (chatId: string, itemId: string): Promise<void> => {
+    const mine = ++outlineJump.current
+    if (latest.current.chatViews[chatId]?.items.some((i) => i.id === itemId)) outlineStore.clearNote()
+    else if ((await outlineStore.check(itemId)) !== 'there') return
+    if (mine !== outlineJump.current || outlineStore.getState().chatId !== chatId) return
+    sidePanelStore.showFromOutline(chatId, itemId)
+    closeFilesIfNarrow()
   }
   // The panel icon, by what is on screen (a browser moved into a handoff card leaves the slot empty). Closing the panel
   // ends a browser or desktop it holds, shown or behind a chat view: hidden, it would keep capturing.
@@ -2569,6 +2764,15 @@ export default function App() {
     })
   // A card's Open to-do →: its list on the To-dos page with that card open, as the rail's To-dos opens the page.
   const openTodoFromInbox = (todoId: string): void => navigate(() => navigationStore.openTodoCard(todoId))
+  // A Welcome back card line: what it names, through the same guard as the Inbox's links.
+  const openWelcomeTarget = (t: WelcomeTarget): void => {
+    navigationStore.dismissNavAndMission()
+    if (t.kind === 'chat') openFromInbox(t.chatId, null)
+    else if (t.kind === 'card') openTodoFromInbox(t.todoId)
+    else if (t.kind === 'report') openInboxMessage(t.shiftId)
+    else if (t.kind === 'run') openWorkflowRun(t.workflowId, t.runId)
+    else openWatchRoutine(t.routineId)
+  }
   // The main window opens what the island asked for: its chat, and a live view beside it. The island has none of its own,
   // since a desktop stream or the side panel belong to the main window. Nothing else may be showing over the chat.
   const openFromIsland = (chatId: string, ask: LiveAsk | null): void => {
@@ -2852,6 +3056,10 @@ export default function App() {
   const { plain: livePlain, website: liveWebsite } = splitEmbedChats(live)
   // What a to-do card reads: every chat (an archived task chat is still there), the approval counts, and a way to its chat.
   // Memoized so card rows do not redraw on every streamed token; `navigate` reads only refs, so an older one is the same.
+  // A card's link clicked outside the board (a chat's message, a card ask) opens the card over the page, which stays put;
+  // the board's own links keep moving its drawer. Leaving the page closes it.
+  const [cardDialog, setCardDialog] = useState<string | null>(null)
+  useEffect(() => setCardDialog(null), [view, settings, todosPage, inboxPage, mode, archive])
   const todoCardEnv = useMemo<TodoCardEnv>(
     () => ({
       agents: boardAgents.agents,
@@ -2859,10 +3067,11 @@ export default function App() {
       chats,
       approvals,
       board: board.board,
+      edits: cardEdits.edits,
       reminders: reminders.list,
       openChat: (chatId, itemId) => (itemId ? openItem(chatId, itemId) : navigate(() => openChat(chatId)))
     }),
-    [boardAgents.agents, boardAgents.nightAgents, chats, approvals, board.board, reminders.list, openChat, openItem]
+    [boardAgents.agents, boardAgents.nightAgents, chats, approvals, board.board, cardEdits.edits, reminders.list, openChat, openItem]
   )
   // What the `#` list offers: the sidebar's chats (it drops archived ones and the open one itself) and every card on the board.
   const refSource = useMemo(
@@ -2871,6 +3080,24 @@ export default function App() {
   )
   const railActive: RailEntry =
     settings !== null ? 'settings' : inboxPage !== null ? 'inbox' : todosPage !== null ? 'todos' : archive ? 'archived' : mode
+
+  // What opens a panel or a dialog the browser's side panel does not have: said, never a click that does nothing.
+  const notHere = (): void => setError(NOT_IN_PANEL)
+  const notInPanel: Partial<ComponentProps<typeof ChatView>> = {
+    onOpenTodos: notHere,
+    onOpenWhiteboard: notHere,
+    onExportReply: notHere,
+    onXrayReply: notHere,
+    onRevertReply: notHere,
+    onOpenProcesses: notHere,
+    onToggleSide: notHere,
+    onToggleConflicts: notHere,
+    onToggleChanges: notHere,
+    onOpenSide: notHere,
+    onTeleport: notHere,
+    onCloneRoom: notHere,
+    onMakeRepeatable: notHere
+  }
 
   // What a chat's view gets: the open chat and the To-dos page's message box are the same view of the same chat.
   const chatViewProps = (chat: ChatMeta, agent: AgentSummary | null): ComponentProps<typeof ChatView> => {
@@ -2883,6 +3110,7 @@ export default function App() {
       chat,
       agents,
       agent,
+      turnEtas,
       state: chatViews[id] ?? emptyChatView,
       loadingOlder: loadingOlder[id] ?? false,
       onLoadOlder: (until) => chatsStore.loadOlder(id, until),
@@ -2910,6 +3138,8 @@ export default function App() {
       onOpenWhiteboard: () => sidePanelStore.setSide('whiteboard'),
       onOpenCard: (taskId) => (popout ? openOutsidePopout(todosPath(taskId)) : openTodoCard(taskId)),
       onSend: (text, pick, workflowId, how) => void sendFromComposer(id, text, pick, undefined, workflowId, how),
+      heldUntil: heldUntil[id] ?? null,
+      onUndoSend: () => undoSend(id),
       onContinue: () => void sendMessage(id, CONTINUE_TEXT, emptyDraftFiles, undefined, false),
       refs: refSource,
       onAddRef: (ref, title) => addRef(id, ref, title),
@@ -2920,6 +3150,8 @@ export default function App() {
       picks: draftPicks[id] ?? NO_PICKS,
       onPickRole: (pickId: string, role: PickRole) => chatsStore.updatePicks(id, (d) => setRole(d, pickId, role)),
       onRemovePick: (pickId: string) => chatsStore.updatePicks(id, (d) => removePick(d, pickId)),
+      onLocalPick: (pickId: string, patch: { picture?: boolean; text?: boolean }) =>
+        chatsStore.updatePicks(id, (d) => changeLocal(d, pickId, patch)),
       onStop: () => stopChat(id),
       onPause: () => pauseChat(id),
       onResume: () => resumeChat(id),
@@ -2972,16 +3204,14 @@ export default function App() {
       onOpenProcesses: () => sidePanelStore.setSide('processes'),
       git: chat.id === openChatMeta?.id ? chatGit : null,
       conflicts: conflictsByChat[chat.id] ?? NO_CONFLICTS,
-      onOpenConflictFile: (path: string) => sidePanelStore.openChangesAt(id, path, chat.worktree?.base ? 'base' : 'uncommitted'),
-      onPauseChat: (targetId: string) => pauseChat(targetId),
-      onAskRebase: (targetId: string, text: string) => void sendMessage(targetId, text, emptyDraftFiles, undefined, false),
+      conflictsOpen: shownSideView === 'conflicts' && shownChat?.id === chat.id,
+      onToggleConflicts: () => sidePanelStore.toggleConflicts(shownSideView, liveInPanel),
       changesOpen: shownSideView === 'changes' && shownChat?.id === chat.id,
       onToggleChanges: () => sidePanelStore.toggleChanges(shownSideView, liveInPanel),
-      terminalShown: terminalButtonShown(terminalAvailability, chat),
-      terminalOpen: shownSideView === 'terminal' && shownChat?.id === chat.id,
-      onToggleTerminal: () => sidePanelStore.toggleTerminal(chat.id, shownSideView, liveInPanel),
       sides: sideQuestions.list,
       onOpenSide: (sideId) => sidePanelStore.openSide(id, sideId),
+      teleportStep: teleporting[id],
+      onTeleport: (mode) => setTeleportTarget({ chatId: id, mode }),
       onCloneRoom: () => {
         setCloneSource(chat)
       },
@@ -3014,7 +3244,10 @@ export default function App() {
       archived: isArchived(chat),
       onUnarchive: () => archiveChat(id, false),
       showRequest: showRequest?.chatId === id ? showRequest : null,
-      focusRequest: composerFocus
+      ...(outlineChatId === id ? { onReading: outline.onReading } : {}),
+      ...(shownChat?.id === id ? { onShowMissing: outlineMissing } : {}),
+      focusRequest: composerFocus,
+      ...(panelPage ? notInPanel : {})
     }
   }
 
@@ -3110,7 +3343,7 @@ export default function App() {
       }
     }
     return (
-      <AgentBrowserContext.Provider value={browser}>
+      <AgentBrowserContext.Provider value={panelPage ? null : browser}>
         <AgentDesktopContext.Provider value={islandDesktop}>
           <DesktopShowContext.Provider value={show}>
             <AppLinkContext.Provider value={openLink}>
@@ -3191,10 +3424,14 @@ export default function App() {
   }
 
   return (
-    <AgentBrowserContext.Provider value={browser}>
-      <AgentDesktopContext.Provider value={desktop}>
+    <AgentBrowserContext.Provider value={panelPage ? null : browser}>
+      <AgentDesktopContext.Provider value={panelPage ? null : desktop}>
         <DesktopShowContext.Provider value={showOnDesktop}>
-          <MainContexts todoCardEnv={todoCardEnv} openInAgentBrowser={openUrlInBrowser}>
+          <MainContexts
+            todoCardEnv={todoCardEnv}
+            openInAgentBrowser={openUrlInBrowser}
+            openCard={todosPage === null ? setCardDialog : null}
+          >
             <div className={popout ? 'shell popout' : 'shell'}>
               {!popout && (
                 <Rail
@@ -3253,6 +3490,13 @@ export default function App() {
                   pending={pendingElsewhere(approvals, null)}
                   unread={unreadElsewhere(listedChats(live, agents), null)}
                   onSection={fromNav((section) => navigate(() => navigationStore.setSettings({ section, usageChat: null })))}
+                  vps={vps}
+                  onItem={fromNav((item: SettingsItem) =>
+                    navigate(() => {
+                      navigationStore.setSettings({ section: item.section, usageChat: null })
+                      jumpToSetting(item)
+                    })
+                  )}
                   onBack={() => navigate(closeSettings)}
                 />
               ) : inboxPage !== null || todosPage !== null ? null : archive ? (
@@ -3284,6 +3528,7 @@ export default function App() {
                   open={navOpen}
                   onClose={closeNav}
                   snapshot={routines}
+                  layout={routineLayout}
                   agents={agents}
                   chats={chats}
                   now={now}
@@ -3297,6 +3542,7 @@ export default function App() {
                   open={navOpen}
                   onClose={closeNav}
                   snapshot={workflows}
+                  layout={workflowLayout}
                   now={now}
                   selectedId={workflowsRoute.workflowId}
                   selectedRunId={workflowsRoute.runId}
@@ -3363,6 +3609,7 @@ export default function App() {
                   onCloneRoom={fromNav((chat: ChatMeta) => {
                     setCloneSource(chat)
                   })}
+                  onTeleport={fromNav((chat: ChatMeta, mode: TeleportMode) => setTeleportTarget({ chatId: chat.id, mode }))}
                   onContinueChat={fromNav((chat: ChatMeta) => {
                     setCloneSource(chat)
                   })}
@@ -3379,7 +3626,19 @@ export default function App() {
               )}
               {navOpen && <div className="nav-backdrop" data-testid="nav-backdrop" onClick={closeNav} />}
               <main className="main" inert={navOpen || voicePage !== null || missionPage !== null}>
-                {popout ? (
+                <SnowLayer />
+                {panelPage ? (
+                  <PanelHeader
+                    chat={shownChat}
+                    agents={agents}
+                    shell={panelShell}
+                    onBack={() => {
+                      rememberPanelChat(null)
+                      navigationStore.setView({ kind: 'empty' })
+                    }}
+                    onOpenFull={() => openOutsidePopout(shownChat ? pathFor(shownChat.id) : null)}
+                  />
+                ) : popout ? (
                   <PopoutHeader
                     chat={openChatMeta ?? null}
                     agents={agents}
@@ -3457,6 +3716,16 @@ export default function App() {
                             <ChatView key={shownChat.id} {...chatViewProps(shownChat, openChatAgent ?? null)} popout />
                           </RunLinkContext.Provider>
                         </DispatchLinkContext.Provider>
+                      ) : panelPage ? (
+                        <PanelHome
+                          chats={chats}
+                          agents={agents}
+                          loaded={chatsLoaded && agentsLoaded}
+                          waitingOn={(id) => (approvals[id] ?? 0) > 0}
+                          shell={panelShell}
+                          onOpen={openChat}
+                          onNew={(name) => void newPanelChat(name)}
+                        />
                       ) : chatsLoaded ? (
                         <PopoutGone />
                       ) : null
@@ -3472,6 +3741,7 @@ export default function App() {
                         usageChat={settings.usageChat}
                         usageChatTitle={friendlyText(chats.find((c) => c.id === settings.usageChat)?.title ?? '', agents) || null}
                         onClearUsageChat={() => navigationStore.setSettings({ section: 'usage', usageChat: null })}
+                        onOpenWrapped={() => setWrappedOpen(true)}
                         onOpenChat={openRunChat}
                         onOpenItem={openItem}
                         chatTitle={(id) => {
@@ -3572,6 +3842,7 @@ export default function App() {
                     ) : todosPage !== null ? (
                       <TodoBoard
                         board={board.board}
+                        edits={cardEdits.edits}
                         agents={boardAgents.agents}
                         nightAgents={boardAgents.nightAgents}
                         hubNote={boardAgents.hubNote}
@@ -3708,6 +3979,7 @@ export default function App() {
                       offline={connection !== 'connected'}
                       agents={agents}
                       onOpenFiles={() => sidePanelStore.setSide('files')}
+                      onOpenLines={() => sidePanelStore.openLines(shownChat.id, '')}
                       gitChanged={chatGit !== null && !chatGit.removed && shownChat.id === openChatMeta?.id ? chatGit.changed : null}
                       onOpenChanges={() => sidePanelStore.setSide('changes')}
                       onOpenSides={() => sidePanelStore.openSides()}
@@ -3717,6 +3989,8 @@ export default function App() {
                       processesBadge={processesBadge(processes.list ?? [])}
                       onOpenProcesses={() => sidePanelStore.setSide('processes')}
                       onOpenBranches={() => sidePanelStore.setSide('branches')}
+                      outlineCount={outline.rows?.length ?? null}
+                      onOpenOutline={() => sidePanelStore.setSide('outline')}
                       whiteboardCount={whiteboardCount}
                       onOpenWhiteboard={() => sidePanelStore.setSide('whiteboard')}
                       terminalRunning={terminalButtonShown(terminalAvailability, shownChat) ? (terminalCounts[shownChat.id] ?? 0) : null}
@@ -3768,6 +4042,40 @@ export default function App() {
                       onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                     />
+                  ) : shownSideView === 'lines' && shownChat ? (
+                    <LineagePanel
+                      onQuote={(block) => {
+                        chatsStore.updateDraft(shownChat.id, (prev) => withFileQuote(prev ?? '', block))
+                        sidePanelStore.focusComposer()
+                        closeFilesIfNarrow()
+                      }}
+                      onExplain={
+                        canSend
+                          ? (block, member) => {
+                              void sendMessage(shownChat.id, explainFileText(block, member), emptyDraftFiles, undefined, false)
+                              closeFilesIfNarrow()
+                            }
+                          : null
+                      }
+                      key={shownChat.id}
+                      chatId={shownChat.id}
+                      running={shownChat.inFlight}
+                      agents={agents}
+                      focus={linesFocus}
+                      onBack={() => sidePanelStore.setSide('menu')}
+                      onClose={closeSideView}
+                      onShow={(o) => {
+                        openChatInAgents(o.chatId, { chatId: o.chatId, itemId: o.itemId })
+                        closeFilesIfNarrow()
+                      }}
+                      canAsk={(o) => o.writable === true}
+                      onAsk={(o, block) => {
+                        openChatInAgents(o.chatId)
+                        chatsStore.updateDraft(o.chatId, (prev) => withFileQuote(prev ?? '', o.room ? `@${o.agent}\n${block}` : block))
+                        sidePanelStore.focusComposer()
+                        closeFilesIfNarrow()
+                      }}
+                    />
                   ) : shownSideView === 'xray' && shownChat && xrayFocus?.chatId === shownChat.id ? (
                     <XrayPanel
                       chatId={shownChat.id}
@@ -3787,6 +4095,31 @@ export default function App() {
                       connected={connection === 'connected'}
                       focusId={processFocus?.chatId === shownChat.id ? processFocus.id : null}
                       focusRequest={processFocus?.n ?? 0}
+                      onBack={() => sidePanelStore.setSide('menu')}
+                      onClose={closeSideView}
+                    />
+                  ) : shownSideView === 'conflicts' && shownChat ? (
+                    <ConflictsPanel
+                      key={shownChat.id}
+                      chat={shownChat}
+                      conflicts={conflictsByChat[shownChat.id] ?? NO_CONFLICTS}
+                      allChats={chats}
+                      agents={agents}
+                      offline={connection !== 'connected'}
+                      onOpenChat={(target) => navigate(() => openChat(target))}
+                      onOpenFile={(path) =>
+                        sidePanelStore.openChangesAt(shownChat.id, path, shownChat.worktree?.base ? 'base' : 'uncommitted')
+                      }
+                      onPauseChat={(targetId) => pauseChat(targetId)}
+                      onAskRebase={(targetId, text) => void sendMessage(targetId, text, emptyDraftFiles, undefined, false)}
+                      onBack={() => sidePanelStore.setSide('menu')}
+                      onClose={closeSideView}
+                    />
+                  ) : shownSideView === 'outline' && shownChat ? (
+                    <OutlinePanel
+                      key={shownChat.id}
+                      outline={outline}
+                      onJump={(id) => void jumpFromOutline(shownChat.id, id)}
                       onBack={() => sidePanelStore.setSide('menu')}
                       onClose={closeSideView}
                     />
@@ -3953,6 +4286,18 @@ export default function App() {
                   onCreated={(meta) => roomCloned(cloneSource.id, meta)}
                 />
               )}
+              {teleportChat && teleportTarget && (
+                <TeleportDialog
+                  key={`${teleportTarget.chatId}:${teleportTarget.mode}`}
+                  chat={teleportChat}
+                  mode={teleportTarget.mode}
+                  onClose={() => setTeleportTarget(null)}
+                  onOpenPeers={() => {
+                    setTeleportTarget(null)
+                    openSettings('peers')
+                  }}
+                />
+              )}
               {packImport && (
                 <AgentPackImport
                   key={packImport.key}
@@ -3967,6 +4312,7 @@ export default function App() {
                   }}
                 />
               )}
+              {wrappedOpen && <WrappedView onClose={() => setWrappedOpen(false)} />}
               {exportTarget && (
                 <ExportDialog
                   key={`${exportTarget.chat.id}:${exportTarget.item ?? ''}`}
@@ -4017,6 +4363,28 @@ export default function App() {
                   onOpen={openChatFromNotification}
                   onClose={closeMission}
                   onPopOut={() => popOutMission(api.desktop, window.open.bind(window))}
+                />
+              )}
+              {welcomeDigest !== null && !pageMode && (
+                <WelcomeBackCard
+                  digest={welcomeDigest}
+                  onOpen={openWelcomeTarget}
+                  onDismiss={() => void api.welcome.dismiss().catch(() => {})}
+                />
+              )}
+              {cardEdits.failures.length > 0 && (
+                <CardEditToast failure={cardEdits.failures[0]} onOpen={openCardFromPanel} onDismiss={cardEdits.dismiss} />
+              )}
+              {todosPage === null && (
+                <CardDialog taskId={cardDialog} board={board.board} onRefresh={board.refresh} onClose={() => setCardDialog(null)} />
+              )}
+              {shortcutSheet && (
+                <ShortcutSheet
+                  agent={openChatMeta && !isGroup(openChatMeta) ? openChatMeta.agentName : null}
+                  folder={openChatMeta?.cwd ?? null}
+                  runOn={shortcutEngine && isSwitchEngine(shortcutEngine) ? shortcutEngine : undefined}
+                  commands={openChatMeta && !isGroup(openChatMeta) ? (openChatAgent?.commands ?? []) : []}
+                  onClose={() => navigationStore.setShortcutSheet(false)}
                 />
               )}
               {!popout && liveVoiceOpen && (

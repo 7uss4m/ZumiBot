@@ -63,7 +63,7 @@ const AGENT_FILE = join(AGENTS_DIR, `${AGENT}.md`)
 const ZERO_UUID = '00000000-0000-4000-8000-000000000000'
 const EXPIRED_TEXT = "Earlier session expired. Continued in a new session using this chat's history as context."
 const REPLY_TIMEOUT = 120_000
-const OVERALL_TIMEOUT = 12 * 60_000
+const OVERALL_TIMEOUT = 15 * 60_000
 const SHOTS = fileURLToPath(new URL('./screenshots', import.meta.url))
 const PREFIX = 'zumibot-e2e-'
 

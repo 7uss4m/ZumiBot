@@ -1,0 +1,234 @@
+/* The card width, rather than the window, decides where the steps fit. */
+.proof-panel {
+  container-type: inline-size;
+  color: var(--fg);
+}
+.proof-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
+.proof-actions,
+.proof-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.proof-check {
+  margin-right: 12px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
+.proof-check[data-tone='bad'] {
+  color: var(--error);
+}
+.proof-note {
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
+.proof-content {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(140px, 1fr);
+  gap: 16px;
+}
+.proof-player {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.proof-picture {
+  position: relative;
+  /* Its shape comes from the clip's manifest; a tall page must not push the steps off the screen. */
+  max-height: 60vh;
+  width: 100%;
+  background: var(--bg-sidebar);
+}
+.proof-player:fullscreen {
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+}
+.proof-player:fullscreen .proof-picture {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+.proof-picture video,
+.proof-picture > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.proof-overlay {
+  position: absolute;
+  pointer-events: none;
+  overflow: hidden;
+}
+.proof-caption {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  right: 8px;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  padding: 4px 8px;
+  border-radius: 6px;
+  /* Over the film, so the same in both themes. */
+  background: rgb(0 0 0 / 0.72);
+  color: #fff;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.proof-pointer {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  /* The arrow's tip, not its middle, is where the action landed. A fixed black on white: it lies on any page. */
+  transform: translate(-5%, -5%);
+  fill: #000;
+  stroke: #fff;
+  stroke-width: 1.4;
+}
+.proof-ring {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border: 3px solid var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--accent-fg);
+}
+.proof-controls {
+  padding: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.proof-scrubber {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 80px;
+}
+.proof-scrubber input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+/* A line across the bar where the film skips a sign-in; wider than it looks, so it can be hit. */
+.proof-player .proof-skip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  transform: translateX(-50%);
+  background: linear-gradient(var(--fg-muted), var(--fg-muted)) center / 2px 16px no-repeat !important;
+}
+.proof-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.proof-steps button {
+  /* Holds the hidden state word: unanchored, it stretched the drawer and let its header scroll away. */
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+}
+.proof-steps li {
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+.proof-steps p {
+  margin: 4px 0 4px 8px;
+  font-size: 12.5px;
+}
+.proof-steps [data-state='failed'] {
+  color: var(--error);
+}
+.proof-player button,
+.proof-steps button {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 10px;
+  color: inherit;
+  background: var(--bg);
+}
+.proof-player button:hover:not(:disabled),
+.proof-steps button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.proof-steps button:disabled {
+  color: var(--fg-muted);
+  cursor: default;
+}
+.proof-panel :focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.proof-actions {
+  margin: 12px 0;
+}
+.proof-reply {
+  margin: 12px 0;
+}
+.proof-reply > img {
+  display: block;
+  width: 180px;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+.proof-reply label {
+  display: block;
+}
+.proof-reply textarea {
+  display: block;
+  width: 100%;
+  min-height: 80px;
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 7px 10px;
+  color: var(--fg);
+  background: var(--bg);
+}
+@container (max-width: 520px) {
+  .proof-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .proof-ring {
+    transform: translate(-50%, -50%) !important;
+    opacity: 1 !important;
+  }
+}
+/* Easy to hit with a finger, and still the size of the card's other buttons. */
+@media (pointer: coarse) {
+  .proof-panel button,
+  .proof-scrubber input {
+    min-height: 36px;
+  }
+  .proof-panel .btn.small {
+    padding: 3px 14px;
+  }
+}
+/* The text turns white at once: a background still fading from grey left Send unreadable for a moment. */
+.proof-panel .btn.primary {
+  transition: none;
+}

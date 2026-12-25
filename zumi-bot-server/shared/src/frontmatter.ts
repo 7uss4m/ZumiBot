@@ -5,6 +5,7 @@ import { parseCommands, type AgentCommand } from './commands'
 import { parseHooks, parseMcpDef, type AgentExtensions, type AgentOwnServer, type HooksConfig, type McpServerDef } from './extensions'
 import { parseSpendCap } from './spendCaps'
 import { parseProvider, type Provider } from './engine'
+import { parseLocalContext, parseLocalTools, type LocalTools } from './localModels'
 import { parseRecall, type RecallScope } from './recall'
 import { ACP_TEXT, acpLaunchError, parseAcpLaunch, refusedArg, type AcpLaunch } from './acp'
 import { AGUI_TEXT, aguiLaunchError, parseAguiLaunch, type AguiLaunch } from './agui'
@@ -89,6 +90,10 @@ export interface AgentFields {
   acp: AcpLaunch | null
   /** ZumiBot-only endpoint of a remote AG-UI agent. null means absent, or an `agui:` that does not parse (see `ParsedAgent.aguiEditable`). */
   agui: AguiLaunch | null
+  /** ZumiBot-only tools of a Local agent; null means absent or unreadable (= none). */
+  localTools: LocalTools | null
+  /** ZumiBot-only window of a Local agent's model, in tokens, for a server that does not report it; null means absent or unreadable. */
+  localContext: number | null
 }
 
 /** The range the CLI accepts for an auto-compact window. */
@@ -229,7 +234,9 @@ function fieldsOf(doc: YAML.Document.Parsed): AgentFields | null {
     mcpServers: parseOwnServers(data.mcpServers),
     hooks: parseOwnHooks(data.hooks),
     acp: data.acp === undefined || data.acp === null ? null : parseAcpLaunch(data.acp),
-    agui: data.agui === undefined || data.agui === null ? null : parseAguiLaunch(data.agui)
+    agui: data.agui === undefined || data.agui === null ? null : parseAguiLaunch(data.agui),
+    localTools: parseLocalTools(data.localTools),
+    localContext: parseLocalContext(data.localContext)
   }
 }
 
@@ -359,6 +366,8 @@ export function serializeAgent(original: string, fields: AgentFields, body: stri
     same(before.hooks, fields.hooks) &&
     same(before.acp, fields.acp) &&
     same(before.agui, fields.agui) &&
+    before.localTools === fields.localTools &&
+    before.localContext === fields.localContext &&
     sameTools(before.tools, fields.tools) &&
     sameCommands(before.commands, fields.commands)
   ) {
@@ -488,6 +497,12 @@ export function serializeAgent(original: string, fields: AgentFields, body: stri
         doc.createNode({ endpoint, ...(authKey === null ? {} : { authKey }), ...(authHeader === null ? {} : { authHeader }) })
       )
     }
+  }
+
+  for (const key of ['localTools', 'localContext'] as const) {
+    if (before[key] === fields[key]) continue
+    if (fields[key] === null) doc.delete(key)
+    else doc.set(key, fields[key])
   }
 
   const crlf = original.includes('\r\n')

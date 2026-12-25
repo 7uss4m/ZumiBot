@@ -33,6 +33,15 @@ export interface PickBox extends PickRect {
   viewportWidth: number
   viewportHeight: number
 }
+/** The part of a viewport-space rect that is on screen, as whole pixels; null when none of it is. */
+export function visiblePart(rect: PickRect, viewport: { width: number; height: number }): PickRect | null {
+  const left = Math.max(0, Math.floor(rect.x)),
+    top = Math.max(0, Math.floor(rect.y))
+  const right = Math.min(viewport.width, Math.ceil(rect.x + rect.width)),
+    bottom = Math.min(viewport.height, Math.ceil(rect.y + rect.height))
+  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null
+}
+
 export interface PickHover {
   rect: PickRect
   label: string
@@ -53,6 +62,8 @@ export interface PickMark {
   attachmentId?: string
   block?: string
   noImage?: true
+  /** Picked in the user's own Chrome with its picture left out, so `noImage` is their choice and not the agent's limit. */
+  withheld?: true
 }
 export type PickNote = 'byBox' | 'noReload' | 'noWrites' | 'laterTurn' | 'reopened'
 export type PickShotState = 'waiting' | 'shooting' | 'done' | 'failed'
@@ -125,6 +136,9 @@ export interface PickBlockInput {
   html: string
   style: Record<string, string>
   image: string | null
+  /** Picked in the user's own Chrome (docs/architecture/chrome-extension.md). */
+  own?: boolean
+  withheld?: boolean
 }
 
 /** The block's own tag cannot be written by a page: its `<` becomes `‹`, in any case and with spaces inside the tag. */
@@ -140,8 +154,10 @@ const cut = (line: string, max: number): string => (line.length <= max ? line : 
 /** The frozen prompt text of one pick. The HTML line is cut first, then the style line, to stay in PICK_BLOCK_MAX. */
 export function pickBlock(p: PickBlockInput): string {
   const who = p.role === 'target' ? 'Target' : 'Reference'
-  const image = p.image === null ? 'image not sent: this agent cannot take images' : `image: ${p.image}`
-  const head = `${who} ${p.index}: ${pageText(p.label)} on ${pageText(p.page)} (${image})`
+  const none = p.withheld ? 'image left out by the user' : 'image not sent: this agent cannot take images'
+  const image = p.image === null ? none : `image: ${p.image}`
+  const where = p.own ? "in the user's own browser, " : ''
+  const head = `${who} ${p.index}: ${pageText(p.label)} on ${pageText(p.page)} (${where}${image})`
   const [first, ...rest] = p.selectors.map(pageText)
   const selector =
     first === undefined ? 'Selector: none' : rest.length ? `Selector: ${first}   Fallback: ${rest[rest.length - 1]}` : `Selector: ${first}`

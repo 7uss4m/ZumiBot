@@ -1,3 +1,4 @@
+import { chatSource, privateTitle } from '@zumibot/shared/privateChat'
 import type { ChatMeta, ChatPush } from '@zumibot/shared/types'
 import type { ChatStore } from '../store/chatStore'
 import { titleInput, type ChatTitleInput } from './chatTitle'
@@ -23,8 +24,20 @@ export class ChatTitles {
   async idle(chatId: string): Promise<void> {
     try {
       // A call already out (a room's member went idle while another still runs) answers for this idle too.
-      if (this.closed || this.calls.has(chatId) || !(await this.d.enabled())) return
+      if (this.closed || this.calls.has(chatId)) return
       const meta = await this.d.store.get(chatId)
+      if (meta && chatSource(meta) === 'private') {
+        if (meta.titlePending) {
+          const first = (await this.d.store.loadItems(chatId)).find((i) => i.type === 'user')
+          const saved = await this.d.store.patchInPlace(chatId, () => ({
+            title: privateTitle(first?.type === 'user' ? first.text : '') || 'New chat',
+            titlePending: undefined
+          }))
+          if (saved) this.d.push({ chatId, kind: 'meta', meta: saved })
+        }
+        return
+      }
+      if (!(await this.d.enabled())) return
       if (!meta?.titlePending || skipsChat(meta)) return
       const input = titleInput(await this.d.store.loadItems(chatId))
       // Named after the first reply: before it there is only the message the placeholder already shows.
@@ -52,10 +65,11 @@ export class ChatTitles {
   }
 
   /** Rename with AI: names the chat from all it holds now, whatever its title. */
-  async rename(chatId: string): Promise<ChatMeta> {
+  async rename(chatId: string): Promise<ChatMeta | null> {
     if (this.closed) throw new Error('The server is stopping')
     const meta = await this.d.store.get(chatId)
     if (!meta) throw new Error(`Chat not found: ${chatId}`)
+    if (chatSource(meta) === 'private') return null
     const input = titleInput(await this.d.store.loadItems(chatId))
     if (!input) throw new Error('Nothing to name yet: send a message first')
     // The user's ask replaces an automatic call still out, so the two never race to the title.

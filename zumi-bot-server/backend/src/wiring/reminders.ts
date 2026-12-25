@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import type { Reminder } from '@zumibot/shared/reminders'
 import type { NotifyService } from '../core/notify/notifyService'
 import { REMINDERS_FILE, ReminderStore } from '../core/reminders/reminderStore'
 import { ReminderService } from '../core/reminders/reminderService'
+import type { ChatStore } from '../core/store/chatStore'
 import type { WiringContext } from './context'
 
 export interface RemindersNeeds {
   notify: Pick<NotifyService, 'reminder'>
+  chats: Pick<ChatStore, 'get'>
 }
 
 /** `/remind` (docs/architecture/reminders.md): the store, loaded now, and the service. Its timer starts at `recover()`. */
@@ -28,6 +31,7 @@ export async function wireReminders(ctx: Pick<WiringContext, 'dataDir' | 'broadc
   const reminders = new ReminderService({
     store,
     deliver,
+    isPrivate: async (id) => isPrivateChat(await needs.chats.get(id)),
     // An empty payload: a reminder's text never rides an event, the tab asks reminders:list.
     changed: () => ctx.broadcast({ event: 'reminders:changed', payload: {} }),
     now: Date.now,

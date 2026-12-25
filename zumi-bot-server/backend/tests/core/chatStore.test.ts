@@ -4,6 +4,7 @@ import os from 'node:os'
 import { join } from 'node:path'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { NOTICE_TEXT, type ChatItem } from '@zumibot/shared/types'
+import { createItemsFeed } from '../../src/rpc/itemsFeed'
 import { RESUME_TEXT } from '@zumibot/shared/pause'
 import type { Versions } from '../../src/core/chat/versions'
 import type { SideQuestion } from '@zumibot/shared/btw'
@@ -1566,4 +1567,80 @@ describe('held peer replies after a restart', () => {
       { id: 'r2', state: 'sent' }
     ])
   })
+})
+
+it('round-trips a preview offer through disk and the items feed', async () => {
+  const store = mk()
+  const chat = await store.create('dev', '/repo')
+  const offer: ChatItem = { type: 'previewOffer', id: 'offer', ts: 1, processId: 'p_0123456789', previewId: 'pv_0123456789' }
+  await store.appendItem(chat.id, offer)
+  const items = await mk().loadItems(chat.id)
+  const feed = createItemsFeed()
+  expect(feed.wire({ chatId: chat.id, kind: 'items', items, clearStreaming: false })).toMatchObject({ items: [offer] })
+})
+
+it('isolates throwing history observers from each other and the existing listeners', async () => {
+  const s = mk()
+  const chat = await s.create('alpha', '/a')
+  const items = vi.fn(),
+    removed = vi.fn(),
+    observed = vi.fn()
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  s.observeHistory(() => {
+    throw new Error('observer failed')
+  })
+  s.observeHistory(observed)
+  s.setItemsListener(items)
+  s.setRemovedListener(removed)
+  await s.saveItems(chat.id, [])
+  await s.remove(chat.id)
+  expect(items).toHaveBeenCalledWith(chat.id, [])
+  expect(removed).toHaveBeenCalledWith(chat.id)
+  expect(observed).toHaveBeenCalledTimes(2)
+  log.mockRestore()
+})
+
+describe('teleport lock', () => {
+  it('refuses a run even when the same patch clears the mark', async () => {
+    const s = mk()
+    const chat = await s.create('alpha', '/a')
+    await s.update(chat.id, { teleport: { state: 'away', id: 'trip', peer: { id: 'peer', label: 'PC', url: null, dir: 'out' }, at: 1 } })
+    await expect(s.update(chat.id, { inFlight: true, teleport: undefined })).rejects.toThrow(
+      'This chat is moving or lives on another server.'
+    )
+    expect((await s.get(chat.id))?.inFlight).toBe(false)
+  })
+})
+
+describe('importChat', () => {
+  it('replaces every part in one queue step and retains local fields', async () => {
+    const s = mk()
+    const c = await s.create('alpha', '/a')
+    await s.update(c.id, { archivedAt: 123 })
+    const item: ChatItem = { type: 'user', id: 'u', text: 'new', ts: 1 }
+    await s.importChat({ ...c, title: 'incoming' }, { items: [item], versions: {}, side: [], dispatch: { v: 1, entries: [] } })
+    expect(await s.get(c.id)).toMatchObject({ title: 'incoming', archivedAt: 123 })
+    expect(await s.loadItems(c.id)).toEqual([item])
+  })
+  it('drops what the replaced copy had and the incoming chat no longer has', async () => {
+    const s = mk()
+    const c = await s.create('alpha', '/a')
+    const mark = { state: 'away' as const, id: 'trip', peer: { id: 'p', label: 'VPS', url: null, dir: 'out' as const }, at: 1 }
+    await s.update(c.id, { teleport: mark, next: { seed: true }, movedNote: { from: '/x', to: '/y' }, model: 'opus' })
+    const { teleport: _t, next: _n, movedNote: _m, model: _o, ...back } = (await s.get(c.id))!
+    await s.importChat(back, { items: [], versions: {}, side: [], dispatch: { v: 1, entries: [] } })
+    const now = (await mk().get(c.id))!
+    for (const k of ['teleport', 'next', 'movedNote', 'model'] as const) expect(now[k]).toBeUndefined()
+  })
+})
+
+it('private mark survives updates, patches, imports and restart', async () => {
+  const store = mk()
+  const open = await store.create('helper', dir)
+  await store.update(open.id, { private: true })
+  await store.update(open.id, { private: undefined })
+  await store.patchInPlace(open.id, () => ({ private: undefined }))
+  await store.importChat(open, { items: [], versions: {}, side: [], dispatch: { v: 1, entries: [] } })
+  expect((await store.get(open.id))?.private).toBe(true)
+  expect((await mk().get(open.id))?.private).toBe(true)
 })

@@ -17,6 +17,10 @@ export interface SidebarLayout {
   pinned: string[]
 }
 
+/** The two lists with sections of their own, each a SidebarLayout keyed by plain ids (docs/architecture/list-sections.md). */
+export const SECTION_LISTS = ['routines', 'workflows'] as const
+export type SectionList = (typeof SECTION_LISTS)[number]
+
 export const SECTION_NAME_MAX = 60
 const SECTIONS_MAX = 100
 export const SECTION_ID_MAX = 64
@@ -101,6 +105,24 @@ export const pinChat = (l: SidebarLayout, chatId: string): SidebarLayout => ({
 export const unpinChat = (l: SidebarLayout, chatId: string): SidebarLayout => ({
   ...l,
   pinned: l.pinned.filter((id) => id !== chatId)
+})
+
+/** `key` right after `after`, where that one is placed. Unchanged when `after` was never placed. */
+export function placeAfterInLayout(l: SidebarLayout, key: string, after: string): SidebarLayout {
+  const put = (list: readonly string[]): string[] => list.filter((k) => k !== key).flatMap((k) => (k === after ? [k, key] : [k]))
+  const placed = l.unassigned.includes(after) || l.sections.some((s) => s.items.includes(after))
+  if (!placed || key === after) return l
+  return { ...l, sections: l.sections.map((s) => ({ ...s, items: put(s.items) })), unassigned: put(l.unassigned) }
+}
+
+/** `to` takes the place of `from`. */
+export const swapInLayout = (l: SidebarLayout, from: string, to: string): SidebarLayout => mapKeys(l, (k) => (k === from ? to : k))
+
+/** The layout without the items `known` does not hold. */
+export const keepKnown = (l: SidebarLayout, known: ReadonlySet<string>): SidebarLayout => ({
+  ...l,
+  sections: l.sections.map((s) => ({ ...s, items: s.items.filter((k) => known.has(k)) })),
+  unassigned: l.unassigned.filter((k) => known.has(k))
 })
 
 /** `key` taken from wherever it is and put first in the section. Unchanged when no section has that id (deleted since). */

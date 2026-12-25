@@ -123,14 +123,14 @@ export function TodosPanel({
                   )}
                   <ul className="todo-list">
                     {s.items.map((item) => (
-                      <TodoRow key={item.id} item={item} ticked={null} onRemove={() => void actions.remove(item)} />
+                      <TodoRow key={item.id} item={item} ticked={null} onRemove={() => actions.remove(item)} />
                     ))}
                   </ul>
                 </div>
               ))}
             </section>
           ))}
-          <TodoDoneSection done={view.done} room={room} onRemove={(item) => void actions.remove(item)} />
+          <TodoDoneSection done={view.done} room={room} onRemove={(item) => actions.remove(item)} />
         </div>
         <TodoUndoToast actions={actions} />
       </aside>

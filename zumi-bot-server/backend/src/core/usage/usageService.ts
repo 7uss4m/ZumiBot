@@ -20,6 +20,7 @@ import {
   type UsageRecord,
   type UsageSummary
 } from '@zumibot/shared/usageReport'
+import type { WrappedSpend, WrappedTurn } from '@zumibot/shared/wrapped'
 import type { RunCostEvent } from '../chat/chatService'
 import type { ChatStore } from '../store/chatStore'
 import type { EstimateCache } from './estimateCache'
@@ -59,6 +60,8 @@ export const usageAgentLabel = (agent: string): string =>
                 : agent === AUTOSKILL_AGENT
                   ? 'Autoskill'
                   : displayName(agent)
+
+const HOUR_MS = 3_600_000
 
 const yieldLoop = (): Promise<void> => new Promise((r) => setImmediate(r))
 
@@ -465,6 +468,51 @@ export class UsageService {
     }
     for (const b of this.estimates) if (chatIds.has(b.chatId) && b.hour >= from && !skipChats.has(b.chatId)) usd += b.spend.costUsd ?? 0
     return usd
+  }
+
+  /**
+   * Wrapped's usage facts in [from, to] (docs/architecture/wrapped.md): runs with a window are turns (priced exactly or
+   * from the table), records without one and log estimates are spend only, user messages are times. Website visitors' chats are left out: not the owner's work.
+   */
+  wrappedUsage(from: number, to: number): { turns: WrappedTurn[]; spend: WrappedSpend[]; messages: number[] } {
+    const turns: WrappedTurn[] = []
+    const spend: WrappedSpend[] = []
+    const messages: number[] = []
+    for (const r of this.d.store.all()) {
+      if (r.kind === 'msg') {
+        if (r.at >= from && r.at <= to && !this.embedChats.has(r.chatId)) messages.push(r.at)
+        continue
+      }
+      if (r.kind !== 'cost' || wholeSessionCost(r) || this.embedChats.has(r.chatId)) continue
+      const end = r.window ? r.window[1] : r.at
+      if (end < from || end > to) continue
+      let usd = 0
+      for (const m of Object.values(r.models)) usd += m.costUsd ?? 0
+      // `estimated` here prices a real run (ACP, AG-UI from the pricing table): its window is still a turn.
+      if (r.window) turns.push({ agent: r.agent, chatId: r.chatId, start: r.window[0], end: r.window[1], usd })
+      else spend.push({ agent: r.agent, at: end, usd })
+    }
+    for (const b of this.estimates) {
+      if (b.hour < from || b.hour > to || this.embedChats.has(b.chatId)) continue
+      spend.push({ agent: b.agent, at: b.hour, usd: b.spend.costUsd ?? 0 })
+    }
+    return { turns, spend, messages }
+  }
+
+  /**
+   * Everything spent between `from` and `to` (ms), per agent, for the Welcome back card: agentSpend's rules for every
+   * agent (exact v2 records by end, log estimates by hour, an hour counted when it overlaps), website chats left out.
+   */
+  spendBetween(from: number, to: number): Map<string, number> {
+    const out = new Map<string, number>()
+    const add = (agent: string, v: number): void => void out.set(agent, (out.get(agent) ?? 0) + v)
+    for (const r of this.d.store.all()) {
+      if (r.kind !== 'cost' || r.at < from || r.at > to || wholeSessionCost(r) || this.embedChats.has(r.chatId)) continue
+      for (const m of Object.values(r.models)) add(r.agent, m.costUsd ?? 0)
+    }
+    for (const b of this.estimates)
+      if (b.hour + HOUR_MS > from && b.hour <= to && !this.embedChats.has(b.chatId)) add(b.agent, b.spend.costUsd ?? 0)
+    return out
   }
 
   /** Resolves once the records queued so far are written (a turn's exact cost, before the spend caps judge it again). */

@@ -1,3 +1,4 @@
+import { isLocked, TELEPORT_TEXT } from '@zumibot/shared/teleport'
 import { isAsked } from '@zumibot/shared/agentAsk'
 import { engineCaps, type Engine } from '@zumibot/shared/engine'
 import { messageHasRunBlock, RUN_REFUSALS } from '@zumibot/shared/runBlocks'
@@ -18,6 +19,7 @@ export interface RunBlockDeps<T> {
 export async function runBlock<T>(d: RunBlockDeps<T>, chatId: string, messageId: string, command: string): Promise<T> {
   const meta = await d.meta(chatId)
   if (!meta) throw new Error(RUN_REFUSALS.gone)
+  if (isLocked(meta)) throw new Error(TELEPORT_TEXT.locked)
   // An asked chat is read-only for the user (the UI shows no Run there): it answers the agent that asked.
   if (isAsked(meta)) throw new Error(RUN_REFUSALS.asked)
   const item = (await d.items(chatId)).find((i) => i.id === messageId)

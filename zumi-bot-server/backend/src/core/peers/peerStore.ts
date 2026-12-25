@@ -17,6 +17,7 @@ export interface InboundPeer {
   id: string
   label: string
   mine: boolean
+  teleport: boolean
   agents: string[]
   auto: boolean
   sendWithoutOk: boolean
@@ -31,6 +32,7 @@ export interface OutboundPeer {
   label: string
   url: string
   mine: boolean
+  teleport: boolean
   agents: PeerAgent[]
   agentsAt: number | null
   state: OutboundState
@@ -39,7 +41,7 @@ export interface OutboundPeer {
 
 /** `code`: which limit or rule said no. The message is fixed; it never holds a token. */
 export class PeerStoreError extends Error {
-  constructor(readonly code: 'invites' | 'peers' | 'label') {
+  constructor(readonly code: 'invites' | 'peers' | 'label' | 'permission') {
     super(`peer store: ${code}`)
   }
 }
@@ -114,6 +116,7 @@ function readInbound(x: unknown): InboundRec | null {
     label: x.label,
     tokenHash: x.tokenHash,
     mine,
+    teleport: mine && x.teleport === true,
     agents: strings(x.agents),
     auto: x.auto === true,
     sendWithoutOk: typeof x.sendWithoutOk === 'boolean' ? x.sendWithoutOk : mine,
@@ -131,6 +134,7 @@ function readOutbound(x: unknown): OutboundRec | null {
     label: x.label,
     url: x.url,
     mine: x.mine === true,
+    teleport: x.mine === true && x.teleport === true,
     agents: Array.isArray(x.agents) ? (x.agents as PeerAgent[]) : [],
     agentsAt: typeof x.agentsAt === 'number' ? x.agentsAt : null,
     state: STATES.includes(x.state as OutboundState) ? (x.state as OutboundState) : 'ok',
@@ -336,6 +340,7 @@ export class PeerStore {
           label,
           tokenHash: sha256(token).toString('hex'),
           mine: inv.mine,
+          teleport: false,
           agents: inv.agents,
           auto: inv.auto,
           sendWithoutOk: inv.mine,
@@ -394,7 +399,15 @@ export class PeerStore {
   /** False for an unknown peer. */
   updateInbound(
     id: string,
-    patch: Partial<{ label: string; mine: boolean; agents: string[]; auto: boolean; sendWithoutOk: boolean; dailyCap: number }>
+    patch: Partial<{
+      label: string
+      mine: boolean
+      teleport: boolean
+      agents: string[]
+      auto: boolean
+      sendWithoutOk: boolean
+      dailyCap: number
+    }>
   ): Promise<boolean> {
     return this.run(() =>
       this.edit((f) => {
@@ -404,7 +417,10 @@ export class PeerStore {
           if (!isPeerLabel(patch.label) || f.inbound.some((e) => e.id !== id && e.label === patch.label)) throw new PeerStoreError('label')
           p.label = patch.label
         }
+        if (patch.teleport === true && !(patch.mine ?? p.mine)) throw new PeerStoreError('permission')
         if (patch.mine !== undefined) p.mine = patch.mine
+        if (patch.teleport !== undefined) p.teleport = patch.teleport
+        if (!p.mine) p.teleport = false
         if (patch.agents !== undefined) p.agents = [...patch.agents]
         if (patch.auto !== undefined) p.auto = patch.auto
         if (patch.sendWithoutOk !== undefined) p.sendWithoutOk = patch.sendWithoutOk
@@ -457,6 +473,7 @@ export class PeerStore {
           label: o.label,
           url: o.url,
           mine: o.mine,
+          teleport: false,
           agents: o.agents.map((a) => ({ ...a })),
           agentsAt: null,
           state: 'ok',
@@ -493,7 +510,7 @@ export class PeerStore {
   /** False for an unknown peer. */
   updateOutbound(
     id: string,
-    patch: Partial<{ label: string; mine: boolean; agents: PeerAgent[]; agentsAt: number | null; state: OutboundState }>
+    patch: Partial<{ label: string; mine: boolean; teleport: boolean; agents: PeerAgent[]; agentsAt: number | null; state: OutboundState }>
   ): Promise<boolean> {
     return this.run(() =>
       this.edit((f) => {
@@ -503,7 +520,10 @@ export class PeerStore {
           if (!isPeerLabel(patch.label) || f.outbound.some((e) => e.id !== id && e.label === patch.label)) throw new PeerStoreError('label')
           p.label = patch.label
         }
+        if (patch.teleport === true && !(patch.mine ?? p.mine)) throw new PeerStoreError('permission')
         if (patch.mine !== undefined) p.mine = patch.mine
+        if (patch.teleport !== undefined) p.teleport = patch.teleport
+        if (!p.mine) p.teleport = false
         if (patch.agents !== undefined) p.agents = patch.agents.map((a) => ({ ...a }))
         if (patch.agentsAt !== undefined) p.agentsAt = patch.agentsAt
         if (patch.state !== undefined) p.state = patch.state
@@ -592,6 +612,7 @@ export class PeerStore {
           id: p.id,
           label: p.label,
           mine: p.mine,
+          teleport: p.teleport,
           agents: [...p.agents],
           auto: p.auto,
           sendWithoutOk: p.sendWithoutOk,
@@ -603,6 +624,7 @@ export class PeerStore {
           label: p.label,
           url: p.url,
           mine: p.mine,
+          teleport: p.teleport,
           agents: p.agents.map((a) => ({ ...a })),
           agentsAt: p.agentsAt,
           state: p.state

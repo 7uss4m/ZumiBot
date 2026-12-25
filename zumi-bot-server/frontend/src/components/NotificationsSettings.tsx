@@ -22,7 +22,13 @@ const TOGGLES: { name: keyof NotifyToggles; label: string; hint: string; testId:
   { name: 'error', label: 'Reply error', hint: 'A reply ended with an error.', testId: 'error' },
   { name: 'routineFailed', label: 'A routine or workflow failed', hint: 'A routine or workflow run failed.', testId: 'routineFailed' },
   { name: 'nightShift', label: 'Night Shift report', hint: 'The morning report of a Night Shift is ready.', testId: 'nightShift' },
-  { name: 'reminders', label: 'Reminders', hint: 'A reminder you set is due.', testId: 'reminders' }
+  { name: 'reminders', label: 'Reminders', hint: 'A reminder you set is due.', testId: 'reminders' },
+  {
+    name: 'twinReport',
+    label: 'Your twin’s report',
+    hint: 'What your twin answered for you. Pick when in Settings, Your twin.',
+    testId: 'twinReport'
+  }
 ]
 
 const CHANNEL = { push: 'Push', desktop: 'Desktop app' } as const
@@ -193,7 +199,7 @@ export function NotificationsSettings() {
           <span className="set-text">
             <span className="set-label">Follows quiet hours</span>
             <span className="set-hint">
-              Hold this device's notifications during quiet hours. Reminders and workflow messages still arrive.
+              Hold this device's notifications during quiet hours. Reminders, workflow messages and your twin’s report still arrive.
             </span>
           </span>
           <input

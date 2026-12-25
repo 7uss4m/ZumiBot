@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { isRemoteAgent } from '@zumibot/shared/engine'
+import { isUserOnlyAgent } from '@zumibot/shared/engine'
 import {
   PEER_CAPS,
   PEER_V,
@@ -39,6 +39,7 @@ import { serveAttachment } from './attachments'
 import type { Limiter } from '../auth/rateLimit'
 import { PeerLimitError, type PeerAskRegistry } from '../core/peers/peerAsks'
 import type { InboundPeer, PeerStore } from '../core/peers/peerStore'
+import type { createPeerTeleport } from './peerTeleport'
 import { readBody } from './body'
 import { sendJson } from './headers'
 
@@ -52,6 +53,8 @@ export interface PeerHandlerDeps {
   mode: 'vps' | 'local'
   /** Its own instance, never the login one. */
   limiter: Limiter
+  /** Moving chats between two of the user's servers (docs/architecture/teleport.md); absent: those routes are 404. */
+  teleport?: ReturnType<typeof createPeerTeleport>
   now?: () => number
   /** The hub's board for paired servers marked mine (docs/architecture/hub.md); absent: those routes are a 404. */
   hub?: {
@@ -132,6 +135,7 @@ type HubKind =
   | 'nightshiftCall'
 type Route =
   | { kind: 'pair' | 'agents' | 'asks' | 'side' }
+  | { kind: 'teleport'; rest: string }
   | { kind: 'ask' | 'sideOne'; id: string }
   | { kind: HubKind }
   | { kind: 'todosFile'; id: string }
@@ -201,6 +205,7 @@ function routeOf(method: string, path: string): Route | null {
   )
     return hubRouteOf(method, parts)
   const [head, raw] = parts
+  if (head === 'teleport' && parts.length > 1) return { kind: 'teleport', rest: parts.slice(1).join('/') }
   if (parts.length === 1) {
     if (head === 'pair' && method === 'POST') return { kind: 'pair' }
     if (head === 'agents' && method === 'GET') return { kind: 'agents' }
@@ -237,7 +242,11 @@ function agentsFor(peer: InboundPeer, all: readonly AgentSummary[]): PeerAgent[]
   return all
     .filter(
       (a) =>
-        a.error === null && a.name.toLowerCase() !== ZUMI_BOT_NAME && a.name.length <= NAME_MAX && exposed.has(a.name) && !isRemoteAgent(a)
+        a.error === null &&
+        a.name.toLowerCase() !== ZUMI_BOT_NAME &&
+        a.name.length <= NAME_MAX &&
+        exposed.has(a.name) &&
+        !isUserOnlyAgent(a)
     )
     .map((a) => ({ name: a.name, description: firstLine(a.description), color: shortOrNull(a.color), icon: shortOrNull(a.icon) }))
 }
@@ -546,6 +555,10 @@ export function createPeerHandler(d: PeerHandlerDeps): (req: IncomingMessage, re
       return reply(res, 401, ERR.unauthorized)
     }
     if (overBudget(peer.id)) return reply(res, 429, ERR.tooMany)
+
+    // It has a version of its own, so an older server answers 404 and pairing stays as it is.
+    if (route.kind === 'teleport')
+      return d.teleport ? d.teleport(req, res, peer, route.rest, (status, body) => reply(res, status, body)) : reply(res, 404, ERR.notFound)
 
     const url = new URL(req.url ?? '/', 'http://localhost')
     if (HUB_KINDS.has(route.kind)) return hubRoute(req, res, peer, route, url)

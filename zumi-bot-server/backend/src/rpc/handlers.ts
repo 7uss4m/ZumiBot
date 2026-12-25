@@ -20,6 +20,7 @@ import { createConnectorsHandlers } from './handlers/connectorsHandlers'
 import { createDiagnosticsHandlers } from './handlers/diagnosticsHandlers'
 import { createDispatchHandlers } from './handlers/dispatchHandlers'
 import { createExtensionsHandlers } from './handlers/extensionsHandlers'
+import { createLineageHandlers } from './handlers/lineageHandlers'
 import { createFilesHandlers } from './handlers/filesHandlers'
 import { createFsHandlers } from './handlers/fsHandlers'
 import { createGithubHandlers } from './handlers/githubHandlers'
@@ -27,25 +28,33 @@ import { createInboxHandlers } from './handlers/inboxHandlers'
 import { createInvitesHandlers } from './handlers/invitesHandlers'
 import { createIsolationHandlers } from './handlers/isolationHandlers'
 import { createJevHandlers } from './handlers/jevHandlers'
+import { createLocalHandlers } from './handlers/localHandlers'
 import { createMemoryHandlers } from './handlers/memoryHandlers'
 import { createMiniAppsHandlers } from './handlers/miniAppsHandlers'
 import { createNightShiftHandlers } from './handlers/nightShiftHandlers'
 import { createPacksHandlers } from './handlers/packsHandlers'
+import { createTeleportHandlers } from './handlers/teleportHandlers'
 import { createPeersHandlers } from './handlers/peersHandlers'
 import { createPicksHandlers } from './handlers/picksHandlers'
 import { createProcessesHandlers } from './handlers/processesHandlers'
 import { createEmbedsHandlers } from './handlers/embedsHandlers'
 import { createRatingsHandlers } from './handlers/ratingsHandlers'
+import { createTwinHandlers } from './handlers/twinHandlers'
 import { createTerminalHandlers } from './handlers/terminalHandlers'
 import { createRecordingsHandlers } from './handlers/recordingsHandlers'
 import { createRoutinesHandlers } from './handlers/routinesHandlers'
+import { createSectionsHandlers } from './handlers/sectionsHandlers'
 import { createSidebarHandlers } from './handlers/sidebarHandlers'
+import { createProofHandlers } from './handlers/proofHandlers'
 import { createTodosHandlers } from './handlers/todosHandlers'
 import { createUpdateHandlers } from './handlers/updateHandlers'
 import { createUsageHandlers } from './handlers/usageHandlers'
+import { createWrappedHandlers } from './handlers/wrappedHandlers'
 import { createVaultHandlers } from './handlers/vaultHandlers'
 import { createVoiceHandlers } from './handlers/voiceHandlers'
 import { createLiveVoiceHandlers } from './handlers/liveVoiceHandlers'
+import { createWebPickHandlers } from './handlers/webPickHandlers'
+import { createWelcomeHandlers } from './handlers/welcomeHandlers'
 import { createWhiteboardHandlers } from './handlers/whiteboardHandlers'
 import { createWorkflowsHandlers } from './handlers/workflowsHandlers'
 import { createHandlerContext } from './handlers/context'
@@ -93,12 +102,14 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createEmbedsHandlers(d),
     createExtensionsHandlers(d),
     createFilesHandlers(d),
+    createLineageHandlers(d),
     createFsHandlers(d),
     createGithubHandlers(d),
     createInboxHandlers(d),
     createInvitesHandlers(d),
     createIsolationHandlers(d, ctx),
     createJevHandlers(d, ctx),
+    createLocalHandlers(d),
     createMemoryHandlers(d),
     createMiniAppsHandlers(d),
     createNightShiftHandlers(d),
@@ -107,21 +118,28 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createPicksHandlers(d),
     createProcessesHandlers(d),
     createRatingsHandlers(d),
+    createTwinHandlers(d),
     createRecordingsHandlers(d),
     createRememberingHandlers(d),
     createRemindersHandlers(d),
     createAutopilotHandlers(d),
     createRoutinesHandlers(d, ctx),
     createSharesHandlers(d),
+    createSectionsHandlers(d),
     createSidebarHandlers(d),
+    createTeleportHandlers(d),
     createTerminalHandlers(d),
     createTodosHandlers(d, ctx),
+    createProofHandlers(d, ctx),
     createUpdateHandlers(d),
     createUsageHandlers(d),
     createVaultHandlers(d),
     createVoiceHandlers(d),
     createLiveVoiceHandlers(d),
+    createWebPickHandlers(d),
+    createWelcomeHandlers(d),
     createWhiteboardHandlers(d),
-    createWorkflowsHandlers(d, ctx)
+    createWorkflowsHandlers(d, ctx),
+    createWrappedHandlers(d)
   ])
 }

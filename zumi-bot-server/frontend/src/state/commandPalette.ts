@@ -17,9 +17,9 @@ import { chatTitle, folderName } from './sidebarTree'
  * it and App moves.
  */
 
-export type PaletteView = 'agents' | 'routines' | 'workflows' | 'apps' | 'todos' | 'inbox' | 'archived' | 'mission'
+export type PaletteView = 'agents' | 'routines' | 'workflows' | 'apps' | 'todos' | 'inbox' | 'archived' | 'mission' | 'wrapped'
 export type PaletteAction =
-  'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow' | 'new-reminder' | 'show-reminders' | 'teach'
+  'shortcuts' | 'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow' | 'new-reminder' | 'show-reminders' | 'teach'
 
 export type PaletteTarget =
   | { kind: 'view'; view: PaletteView }
@@ -114,10 +114,17 @@ const VIEWS: Array<{ view: PaletteView; label: string; keywords: string; icon: P
     label: 'Mission Control',
     keywords: 'running agents grid live tiles monitor',
     icon: { kind: 'glyph', name: 'rail:mission' }
+  },
+  {
+    view: 'wrapped',
+    label: 'ZumiBot Wrapped',
+    keywords: 'recap year review stats top agents share card spotify',
+    icon: { kind: 'glyph', name: 'sparkles' }
   }
 ]
 
-const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {
+/** Each Settings section's other words and icon; Settings' own search reads the words too. */
+export const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {
   general: { keywords: 'theme dark light easy to read replies keep warm tokens', icon: 'sliders' },
   notifications: { keywords: 'push alerts devices', icon: 'bell' },
   vault: { keywords: 'passwords logins cards api keys secrets 2fa', icon: 'lock' },
@@ -125,13 +132,16 @@ const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {
   connectors: { keywords: 'gmail google calendar drive notion github slack linear claude.ai accounts services connect', icon: 'plug' },
   channels: { keywords: 'telegram slack bot chat phone pair messaging channel', icon: 'messagePlus' },
   peers: { keywords: 'paired servers pair other server ask agents across servers code invite', icon: 'globe' },
+  chrome: { keywords: 'extension browser pick click element point and tell pair my own chrome edge', icon: 'cursor' },
   invites: { keywords: 'guest share link invite revoke access chat with someone', icon: 'users' },
   website: { keywords: 'embed widget chat bubble script tag visitors site public', icon: 'browser' },
   audit: { keywords: 'audit log tool calls approvals denials governance history', icon: 'fileText' },
   voice: { keywords: 'dictation microphone mic speech tts live voice', icon: 'mic' },
   'local-ai': { keywords: 'ollama local models pull unload speech runtime', icon: 'sparkles' },
   memory: { keywords: 'mem0 long-term memory recall remember facts cloudflare access', icon: 'brain' },
+  local: { keywords: 'ollama lm studio offline private self-hosted llm', icon: 'cpu' },
   jev: { keywords: 'decisions openrouter risk', icon: 'sparkles' },
+  twin: { keywords: 'digital twin me agent answers questions for me interruptions learn', icon: 'user' },
   usage: { keywords: 'cost spending tokens limits', icon: 'chart' },
   sync: { keywords: 'server vps switch server', icon: 'sync' },
   backup: { keywords: 'backup restore export import zip move machine download data', icon: 'archive' },
@@ -156,7 +166,18 @@ const firstLine = (s: string): string => s.split('\n', 1)[0].trim()
 
 /** Every place and action the palette offers, before any matching. */
 export function paletteItems(s: PaletteSources): PaletteItem[] {
-  const items: PaletteItem[] = []
+  const items: PaletteItem[] = [
+    {
+      key: 'action:shortcuts',
+      group: 'goto',
+      label: 'Keyboard shortcuts',
+      tag: '?',
+      keywords: 'help keys commands',
+      rank: 0,
+      icon: { kind: 'glyph', name: 'info' },
+      target: { kind: 'action', action: 'shortcuts' }
+    }
+  ]
   for (const v of VIEWS)
     items.push({
       key: `view:${v.view}`,
@@ -300,7 +321,7 @@ function wordScore(word: string, label: string, rest: string): number | null {
 export const queryWords = (query: string): string[] => fold(query).trim().split(/\s+/).filter(Boolean)
 
 /** How well an item matches every word (each must match somewhere); null when one does not. */
-export function itemScore(words: readonly string[], item: PaletteItem): number | null {
+export function itemScore(words: readonly string[], item: Pick<PaletteItem, 'label' | 'detail' | 'tag' | 'keywords'>): number | null {
   const label = fold(item.label)
   const rest = fold(`${item.detail ?? ''} ${item.tag ?? ''} ${item.keywords ?? ''}`)
   let total = 0

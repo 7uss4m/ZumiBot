@@ -1,3 +1,4 @@
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import { displayName } from '@zumibot/shared/agentName'
 import {
@@ -141,6 +142,7 @@ export class AgentCoach {
     const file = await this.d.store.read()
     const ratings = new Map<string, ReplyRating[]>()
     for (const r of (await this.d.ratings.read()).ratings) {
+      if (r.private) continue
       const bucket = ratings.get(r.chatId)
       if (bucket) bucket.push(r)
       else ratings.set(r.chatId, [r])
@@ -187,6 +189,7 @@ export class AgentCoach {
     for (const [chatId, group] of ordered) {
       if (out.length >= COACH_REVIEW_CHATS_MAX) break
       const meta = await this.d.chats.get(chatId)
+      if (isPrivateChat(meta)) continue
       if (meta && SKIPPED.some((k) => meta[k] !== undefined)) continue
       const inChat = meta ? new Set(this.chatAgents(meta)) : null
       const eligible = inChat ? group.list.filter((r) => inChat.has(r.agent)) : group.list
@@ -427,6 +430,7 @@ export class AgentCoach {
     const coached = new Map(list.filter((a) => coachable(a) && coachOn(a)).map((a) => [a.name, a]))
     const ratings = new Map<string, ReplyRating[]>()
     for (const r of (await this.d.ratings.read()).ratings) {
+      if (r.private) continue
       const bucket = ratings.get(r.chatId)
       if (bucket) bucket.push(r)
       else ratings.set(r.chatId, [r])
@@ -439,6 +443,7 @@ export class AgentCoach {
   }
 
   private qualifies(meta: ChatMeta, snap: Snapshot): boolean {
+    if (isPrivateChat(meta)) return false
     if (SKIPPED.some((k) => meta[k] !== undefined)) return false
     if (meta.inFlight || meta.pause || this.d.running(meta.id)) return false
     const now = this.d.now()
@@ -460,7 +465,7 @@ export class AgentCoach {
     snap: Snapshot,
     now: number
   ): { list: CoachCorrection[]; downRatings: ReplyRating[] } {
-    const chatRatings = snap.ratings.get(meta.id) ?? []
+    const chatRatings = (snap.ratings.get(meta.id) ?? []).filter((r) => !r.private)
     const reviewed = snap.file.reviewed ?? {}
     const downByItem = new Map(chatRatings.filter((r) => r.rating === 'down').map((r) => [r.itemId, r]))
     const isReviewedDown = (r: ReplyRating): boolean => reviewed[`${r.chatId}\n${r.itemId}`] === ratedTime(r)

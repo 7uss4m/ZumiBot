@@ -351,6 +351,7 @@ describe('Slack channel', { timeout: 40_000 }, () => {
       routineFailed: false,
       nightShift: false,
       reminders: false,
+      twinReport: false,
       workflow: false
     })
     await c.call('chats:send', web.id, 'hello', [])

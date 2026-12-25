@@ -3,6 +3,10 @@ import { join } from 'node:path'
 import {
   DEFAULT_CLEAN,
   DEFAULT_LOCAL,
+  DEFAULT_SPEECH,
+  isSpeechModel,
+  isSpeechSpeed,
+  isSpeechVoice,
   DEFAULT_TALK,
   LOCAL_STT_MODELS,
   TALK_AGENT_MAX,
@@ -15,10 +19,21 @@ import {
   type VoiceClean,
   type VoiceLocal,
   type VoiceProvider,
+  type VoiceSpeech,
   type VoiceStatus,
   type VoiceTalk
 } from '@zumibot/shared/voice'
 import { writeFileAtomic } from '../fsutil'
+
+export interface VoicePatch {
+  enabled?: boolean
+  provider?: VoiceProvider
+  key?: string | null
+  local?: Partial<VoiceLocal>
+  talk?: Partial<VoiceTalk>
+  clean?: Partial<VoiceClean>
+  speech?: Partial<VoiceSpeech>
+}
 
 interface VoiceFile {
   enabled: boolean
@@ -27,6 +42,7 @@ interface VoiceFile {
   local: VoiceLocal
   talk: VoiceTalk
   clean: VoiceClean
+  speech: VoiceSpeech
 }
 
 const defaults = (): VoiceFile => ({
@@ -35,7 +51,8 @@ const defaults = (): VoiceFile => ({
   key: null,
   local: { ...DEFAULT_LOCAL },
   talk: { ...DEFAULT_TALK, aliases: {} },
-  clean: { ...DEFAULT_CLEAN }
+  clean: { ...DEFAULT_CLEAN },
+  speech: { ...DEFAULT_SPEECH }
 })
 
 function readLocal(raw: unknown): VoiceLocal {
@@ -83,7 +100,18 @@ function readClean(raw: unknown): VoiceClean {
   }
 }
 
-/** voice.json: the OpenRouter key for dictation and its switch. It holds a secret, so it is written 0600. */
+/** Field by field too: a file from before reading aloud, or a voice since dropped from the list, reads as the default for that field. */
+function readSpeech(raw: unknown): VoiceSpeech {
+  const t = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  return {
+    enabled: typeof t.enabled === 'boolean' ? t.enabled : DEFAULT_SPEECH.enabled,
+    voice: isSpeechVoice(t.voice) ? t.voice : DEFAULT_SPEECH.voice,
+    model: isSpeechModel(t.model) ? t.model : DEFAULT_SPEECH.model,
+    speed: isSpeechSpeed(t.speed) ? t.speed : DEFAULT_SPEECH.speed
+  }
+}
+
+/** voice.json: the OpenRouter key for dictation and reading aloud, and their settings. It holds a secret, so it is written 0600. */
 export class VoiceStore {
   private readonly file: string
   private queue: Promise<unknown> = Promise.resolve()
@@ -111,7 +139,8 @@ export class VoiceStore {
         key: typeof raw.key === 'string' && raw.key !== '' ? raw.key : null,
         local: readLocal(raw.local),
         talk: readTalk(raw.talk),
-        clean: readClean(raw.clean)
+        clean: readClean(raw.clean),
+        speech: readSpeech(raw.speech)
       }
     } catch {
       return defaults()
@@ -123,10 +152,10 @@ export class VoiceStore {
     await writeFileAtomic(this.file, JSON.stringify(f, null, 2), 0o600)
   }
 
-  private static status({ enabled, provider, key, local, talk, clean }: VoiceFile): VoiceStatus {
+  private static status({ enabled, provider, key, local, talk, clean, speech }: VoiceFile): VoiceStatus {
     const keySaved = key !== null
     const on = voiceOn({ enabled, provider, keySaved })
-    return { on, enabled, provider, keySaved, local, talk, talkOn: on && talk.enabled, clean }
+    return { on, enabled, provider, keySaved, local, talk, talkOn: on && talk.enabled, clean, speech, speechOn: keySaved && speech.enabled }
   }
 
   status(): Promise<VoiceStatus> {
@@ -148,6 +177,14 @@ export class VoiceStore {
   /** Read per clip, so a switch flipped in one tab applies to the very next one. */
   clean(): Promise<VoiceClean> {
     return this.run(async () => (await this.read()).clean)
+  }
+
+  /** The reading-aloud settings, or null when it is off (no key, or switched off). Read per play, like clean(). */
+  speech(): Promise<VoiceSpeech | null> {
+    return this.run(async () => {
+      const f = await this.read()
+      return f.key !== null && f.speech.enabled ? f.speech : null
+    })
   }
 
   /**
@@ -174,14 +211,7 @@ export class VoiceStore {
   }
 
   /** A talk patch changes only the fields it names (the patch was checked by parseTalkPatch). */
-  set(patch: {
-    enabled?: boolean
-    provider?: VoiceProvider
-    key?: string | null
-    local?: Partial<VoiceLocal>
-    talk?: Partial<VoiceTalk>
-    clean?: Partial<VoiceClean>
-  }): Promise<VoiceStatus> {
+  set(patch: VoicePatch): Promise<VoiceStatus> {
     return this.run(async () => {
       const cur = await this.read()
       const next: VoiceFile = {
@@ -190,7 +220,8 @@ export class VoiceStore {
         key: patch.key === undefined ? cur.key : patch.key,
         local: { ...cur.local, ...patch.local },
         talk: { ...cur.talk, ...patch.talk },
-        clean: { ...cur.clean, ...patch.clean }
+        clean: { ...cur.clean, ...patch.clean },
+        speech: { ...cur.speech, ...patch.speech }
       }
       await this.write(next)
       return VoiceStore.status(next)

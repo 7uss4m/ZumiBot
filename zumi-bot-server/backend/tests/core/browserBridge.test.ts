@@ -25,7 +25,7 @@ afterAll(async () => {
   await rm(artifact, { recursive: true, force: true })
 })
 const owner: BrowserOwner = { profileId: 'p', chatId: 'c', turnId: 't' }
-it('discovers without browser work and routes only scoped validated tools; images are MCP images', async () => {
+it.each([false, true])('discovers only scoped tools (proof enabled: %s); images are MCP images', async (proof) => {
   const calls: BrowserCommand[] = []
   const capabilities = new BrowserCapabilities()
   const service = await serveBrowserIpc({
@@ -49,7 +49,7 @@ it('discovers without browser work and routes only scoped validated tools; image
       }
     }
   })
-  const turn = await service.createBrowserTurn(owner, async () => {})
+  const turn = await service.createBrowserTurn(owner, async () => {}, proof ? { proof: true } : {})
   const config = JSON.parse(turn.args[turn.args.indexOf('--mcp-config') + 1]).mcpServers.zumibot_browser
   expect(config.timeout).toBe(86400000)
   expect(turn.args).toContain('--no-chrome')
@@ -72,6 +72,7 @@ it('discovers without browser work and routes only scoped validated tools; image
     await client.connect(transport)
     const tools = await client.listTools()
     expect(tools.tools.map((t) => t.name)).toContain('browser_request_user_action')
+    expect(tools.tools.some((tool) => tool.name === 'browser_proof_start')).toBe(proof)
     expect(calls).toHaveLength(0)
     const result = await client.callTool({ name: 'browser_observe', arguments: {} })
     expect(JSON.stringify(result).length).toBeLessThan(50000)
@@ -970,4 +971,24 @@ describe('audit tools', () => {
       vi.resetModules()
     }
   })
+})
+
+import { parseBrowserCommand } from '@zumibot/shared/browser'
+import { browserTools, proofTools, browserToolCommand } from '../../src/core/browser/browserTools'
+it('keeps proof tools separate and validates their exact bounded arguments', () => {
+  expect(browserTools.some((tool) => tool.name.startsWith('proof_'))).toBe(false)
+  expect(proofTools.map((tool) => tool.name)).toEqual([
+    'browser_proof_start',
+    'browser_proof_step',
+    'browser_proof_finish',
+    'browser_proof_none'
+  ])
+  expect(browserToolCommand('browser_proof_finish', {})).toEqual({ op: 'proofFinish' })
+  for (const command of [
+    { op: 'proofStart', url: 'http://localhost', steps: Array(9).fill('Step') },
+    { op: 'proofStart', url: 'http://localhost', steps: ['x'.repeat(81)] },
+    { op: 'proofFinish', path: 'anything' },
+    { op: 'proofStep', step: 0, state: 'start' }
+  ])
+    expect(() => parseBrowserCommand(command)).toThrow()
 })
