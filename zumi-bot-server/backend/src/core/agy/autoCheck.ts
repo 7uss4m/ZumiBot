@@ -48,10 +48,17 @@ export function autoCheckArgs(): string[] {
   ]
 }
 
+const callJson = (c: AutoCheckCall): string => JSON.stringify({ tool: c.toolName, input: c.input, cwd: c.cwd, folder: c.folder })
+
+/** False when the prompt would cut the call: the check would judge only its head, so ask instead. */
+export function autoCheckFits(call: AutoCheckCall): boolean {
+  return callJson(call).length <= AUTO_CHECK_INPUT_MAX
+}
+
 export function autoCheckPrompt(c: AutoCheckCall): string {
-  // `<` escaped, so no text in the call can close the fence.
-  const body = (JSON.stringify({ tool: c.toolName, input: c.input }) ?? '').slice(0, AUTO_CHECK_INPUT_MAX).replace(/</g, '\\u003c')
-  return `folder: ${c.folder}\ncwd: ${c.cwd}\n<call>\n${body}\n</call>`
+  // Cut before escaping so no escape is left partial; `<` escaped so no text in the call can close the fence.
+  const body = callJson(c).slice(0, AUTO_CHECK_INPUT_MAX).replace(/</g, '\\u003c')
+  return `<call>\n${body}\n</call>`
 }
 
 export function parseAutoCheck(stdout: string): AutoCheckVerdict | null {
