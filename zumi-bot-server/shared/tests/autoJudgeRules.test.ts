@@ -260,7 +260,23 @@ describe('ruleVerdict: commands', () => {
     ['distrobox enter box -- git push', 'git push'],
     ['nsenter -t 1 -a', 'nsenter'],
     ['toolbox enter', 'toolbox'],
-    ["systemd-run --user sh -c 'git push'", 'sh -c']
+    ["systemd-run --user sh -c 'git push'", 'sh -c'],
+    ["cat <<EOF\nit's\nEOF\ncat <(git push) # it's", 'git push'],
+    ['cat <<EOF\n"\nEOF\ncat <(git push)', 'git push'],
+    ["cat <<EOF\nit's\nEOF\ntee >(git push) # it's", 'git push'],
+    ['systemd-inhibit --what=sleep git push', 'git push'],
+    ['setpriv --reuid=1000 git push', 'git push'],
+    ['prlimit --nofile=1024 git push', 'git push'],
+    ['ltrace -f git push', 'git push'],
+    ['ltrace -o /etc/x ls', '/etc/x'],
+    ['direnv exec . git push', 'git push'],
+    ['direnv exec sub', 'direnv'],
+    ['ssh host ls', 'another machine'],
+    ['ssh -p 22 u@host git push', 'another machine'],
+    ['ssh -v host -t uptime', 'another machine'],
+    ['ssh -o ProxyCommand=./x.sh host', 'ssh option'],
+    ['echo x > .cursor/mcp.json', 'tool config'],
+    ['echo x > .continue/config.json', 'tool config']
   ])('asks for %s', (cmd, word) => {
     const r = bash(cmd)
     expect(r.verdict).toBe('ask')
@@ -380,7 +396,16 @@ describe('ruleVerdict: commands', () => {
     'systemd-run --user ls',
     'flatpak-spawn --host ls',
     'parallel echo ::: a b',
-    'toolbox list'
+    'toolbox list',
+    'systemd-inhibit ls',
+    'setpriv --reuid=1000 ls',
+    'prlimit --nofile=1024 ls',
+    'ltrace ls',
+    'direnv exec . ls',
+    'direnv status',
+    'ssh host',
+    'ssh -p 22 u@host',
+    'ssh -V'
   ])('leaves %s to the check', (cmd) => expect(v(cmd)).toBe('check'))
 
   it('judges a relative redirect against the call cwd', () => {

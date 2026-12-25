@@ -94,13 +94,13 @@ export function substitutions(s: string): string[] {
 }
 
 /**
- * Every `$(…)` and backtick span in the text, quotes ignored: for a command whose heredoc, comment or `$'…'` may hide one
+ * Every `$(…)`, `<(…)`, `>(…)` and backtick span in the text, quotes ignored: for a command whose heredoc, comment or `$'…'` may hide one
  * from `substitutions`. Each backtick is paired with the next, as which one opens cannot be told.
  */
 export function rawSubstitutions(s: string): string[] {
   const out: string[] = []
   for (let i = 0; i < s.length; i++) {
-    if (s[i] === '$' && s[i + 1] === '(') {
+    if ((s[i] === '$' || s[i] === '<' || s[i] === '>') && s[i + 1] === '(') {
       const end = groupEnd(s, i + 1)
       out.push(s.slice(i + 2, s[end - 1] === ')' ? end - 1 : end))
     } else if (s[i] === '`' && s[i - 1] !== '\\') out.push(unescapeTicks(s.slice(i + 1, tickEnd(s, i + 1))))
