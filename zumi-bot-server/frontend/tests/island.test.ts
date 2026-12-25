@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
-import { RECENT_MAX, chatToOpen, islandAgents, islandChats, islandMarks, recentChats, popupAgentOf } from '../src/state/island'
+import { answerableInIsland, askSummary, islandActivity, pendingApproval, RECENT_MAX, chatToOpen, islandAgents, islandChats, islandDot, islandMarks, peekAgent, peekStep, recentChats, popupAgentOf, type IslandMarks } from '../src/state/island'
 
 const baseChat: ChatMeta = { id: '', agentName: '', sessionId: null, cwd: '/w', title: 't', createdAt: 0, updatedAt: 0, inFlight: false }
 const c = (id: string, extra: Partial<ChatMeta> = {}): ChatMeta => ({
@@ -47,10 +47,34 @@ describe('islandChats', () => {
 
 describe('islandMarks', () => {
   it('sums approvals of island chats only, and reads working and unread', () => {
-    expect(islandMarks(chats, 'w', { c1: 2, c3: 4 })).toEqual({ working: true, waiting: 2, unread: true })
+    expect(islandMarks(chats, 'w', { c1: 2, c3: 4 })).toEqual({ working: true, waiting: 2, unread: true, failed: false })
   })
   it('is all quiet with nothing going on', () => {
-    expect(islandMarks([c('c1')], 'w', {})).toEqual({ working: false, waiting: 0, unread: false })
+    expect(islandMarks([c('c1')], 'w', {})).toEqual({ working: false, waiting: 0, unread: false, failed: false })
+  })
+  it('a failed turn the user has not seen is failed; one seen since is not', () => {
+    expect(islandMarks([c('c1', { failedAt: 5, seenAt: 4 })], 'w', {}).failed).toBe(true)
+    expect(islandMarks([c('c1', { failedAt: 5, seenAt: 6 })], 'w', {}).failed).toBe(false)
+  })
+})
+
+describe('islandDot', () => {
+  const m = (x: Partial<IslandMarks>): IslandMarks => ({ working: false, waiting: 0, unread: false, ...x })
+  it('picks the most urgent: waiting, failed, unread, working, idle', () => {
+    expect(islandDot(m({ waiting: 1, failed: true, unread: true, working: true }))).toBe('waiting')
+    expect(islandDot(m({ failed: true, unread: true, working: true }))).toBe('failed')
+    expect(islandDot(m({ unread: true, working: true }))).toBe('unread')
+    expect(islandDot(m({ working: true }))).toBe('working')
+    expect(islandDot(m({}))).toBe('idle')
+  })
+})
+
+describe('peekAgent', () => {
+  it('peeks for the agent whose waiting count rose, never on the first marks or a fall', () => {
+    expect(peekAgent(null, { a: 2 })).toBeNull()
+    expect(peekAgent({ a: 0, b: 1 }, { a: 0, b: 2 })).toBe('b')
+    expect(peekAgent({ a: 1 }, { a: 0 })).toBeNull()
+    expect(peekAgent({}, { c: 1 })).toBe('c')
   })
 })
 
@@ -103,4 +127,45 @@ describe('popupAgentOf', () => {
     expect(popupAgentOf('gone', [], 'gone', agents)).toBeNull()
   })
   it('nothing open is nothing', () => expect(popupAgentOf(null, ['picked'], 'voice-agent', agents)).toBeNull())
+})
+
+describe('peekStep', () => {
+  it('starts a peek only while hidden, ends it when that agent waits no more, else keeps it', () => {
+    expect(peekStep({ a: 0 }, { a: 1 }, null, true)).toEqual({ kind: 'start', agent: 'a' })
+    expect(peekStep({ a: 0 }, { a: 1 }, null, false)).toEqual({ kind: 'keep' })
+    expect(peekStep({ a: 1 }, { a: 0 }, 'a', true)).toEqual({ kind: 'end' })
+    expect(peekStep({ a: 1, b: 0 }, { a: 1, b: 0 }, 'a', true)).toEqual({ kind: 'keep' })
+  })
+})
+
+describe('islandActivity', () => {
+  const m = (x: Partial<IslandMarks>): IslandMarks => ({ working: false, waiting: 0, unread: false, ...x })
+  const agents = [
+    { name: 'a', marks: m({ working: true }) },
+    { name: 'b', marks: m({ waiting: 1 }) }
+  ]
+  it('an ask wins, then expanded, then listening, then work, then rest', () => {
+    expect(islandActivity({ agents, expanded: true, listening: true })).toEqual({ kind: 'ask', agent: 'b' })
+    expect(islandActivity({ agents: [agents[0]!], expanded: true, listening: true })).toEqual({ kind: 'all' })
+    expect(islandActivity({ agents, expanded: false, listening: true })).toEqual({ kind: 'ask', agent: 'b' })
+    expect(islandActivity({ agents: [agents[0]!], expanded: false, listening: true })).toEqual({ kind: 'listening' })
+    expect(islandActivity({ agents: [agents[0]!], expanded: false, listening: false })).toEqual({ kind: 'working', agent: 'a' })
+    expect(islandActivity({ agents: [], expanded: false, listening: false })).toEqual({ kind: 'rest' })
+  })
+})
+
+describe('island asks', () => {
+  const card = (x: Record<string, unknown>) =>
+    ({ type: 'approval', id: 'r', toolUseId: null, toolName: 'Bash', input: {}, description: null, reason: null, status: 'pending', ts: 1, ...x }) as never
+  it('finds the newest pending card', () => {
+    expect(pendingApproval([card({ id: '1' }), card({ id: '2', status: 'denied' })])).toMatchObject({ id: '1' })
+    expect(pendingApproval([card({ status: 'denied' })])).toBeNull()
+  })
+  it('summarizes commands, files and the rest; questions and plans open the chat', () => {
+    expect(askSummary(card({ input: { command: 'npm test\nmore' } }))).toEqual({ verb: 'wants to run', what: 'npm test' })
+    expect(askSummary(card({ toolName: 'Edit', input: { file_path: '/a/b/c.ts' } }))).toEqual({ verb: 'wants to edit', what: 'c.ts' })
+    expect(askSummary(card({ toolName: 'mcp__x__y' }))).toEqual({ verb: 'wants to use', what: 'x__y' })
+    expect(answerableInIsland(card({ toolName: 'AskUserQuestion' }))).toBe(false)
+    expect(answerableInIsland(card({}))).toBe(true)
+  })
 })

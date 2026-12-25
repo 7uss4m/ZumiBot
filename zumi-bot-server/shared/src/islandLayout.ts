@@ -12,6 +12,17 @@ export const POPUP_HEIGHT = 520
 export const POPUP_GAP = 12
 /** The island window's width: the popup, the gap and the strip. */
 export const ISLAND_WIDTH = POPUP_WIDTH + POPUP_GAP + STRIP_WIDTH
+/** A top-docked strip dragged this close to the centre lands on it, and is then saved as centred (`left` null). */
+export const SNAP_PX = 24
+/** The hidden island's bar (an app is maximized under it): one status dot per agent. */
+export const BAR_HEIGHT = 10
+export const BAR_DOT_PITCH = 17
+export const BAR_MIN_WIDTH = 60
+/** The bar while it peeks (an agent started waiting for the user): the agent's icon and a short label. */
+export const PEEK_HEIGHT = 24
+export const PEEK_WIDTH = 240
+/** What the hidden island shows: the dot bar, or the bar grown for a peek. */
+export type IslandBarMode = 'bar' | 'peek'
 
 /** The strip's height; 0 for no icon (a voice-only island has a popup and no strip). */
 export function stripHeight(icons: number): number {
@@ -42,7 +53,9 @@ export type SlidingLayout = IslandLayout & { track: IslandRect }
  */
 export function slideLayout(l: SlidingLayout, pos: number): SlidingLayout {
   if (l.dock === 'top') {
-    const strip = { ...l.strip, x: Math.round(clampLeft(pos, l.strip.width, l.track)) }
+    const centre = l.track.x + (l.track.width - l.strip.width) / 2
+    const at = Math.abs(pos - centre) <= SNAP_PX ? centre : pos
+    const strip = { ...l.strip, x: Math.round(clampLeft(at, l.strip.width, l.track)) }
     const popup = l.popup && {
       ...l.popup,
       x: Math.round(clampLeft(Math.round(strip.x + strip.width / 2 - l.popup.width / 2), l.popup.width, l.track))
@@ -104,4 +117,70 @@ export function islandBounds(o: { area: IslandRect; top: number | null; left?: n
     layout: { ...layout, dock: 'right' },
     top: area.y + layout.strip.y
   }
+}
+
+/** True when a top-docked strip sits on its track's centre (to the pixel slideLayout rounds to). */
+export function stripCentred(l: SlidingLayout): boolean {
+  return Math.abs(l.strip.x - Math.round(l.track.x + (l.track.width - l.strip.width) / 2)) <= 1
+}
+
+/**
+ * Where the hidden island's bar sits, in window coordinates: at the top of the track, centred on the strip. The shell
+ * makes it the only hit area and the page draws the dots in it, so both use this. A peek is wider and taller.
+ */
+export function islandBarRect(l: Pick<SlidingLayout, 'strip' | 'track'>, icons: number, mode: IslandBarMode): IslandRect {
+  const width = mode === 'peek' ? PEEK_WIDTH : Math.max(BAR_MIN_WIDTH, Math.max(1, icons) * BAR_DOT_PITCH + 20)
+  const w = Math.min(width, l.track.width)
+  const centre = l.strip.x + l.strip.width / 2
+  const x = Math.round(Math.max(l.track.x, Math.min(l.track.x + l.track.width - w, centre - w / 2)))
+  return { x, y: l.track.y, width: w, height: mode === 'peek' ? PEEK_HEIGHT : BAR_HEIGHT }
+}
+
+/**
+ * The top dock as a Dynamic Island: a black pill floating FLOAT_GAP below the edge whose size follows what it shows. The page
+ * picks the size (`pillSize`) and sends it with setShape; the shell makes that rect the hit area, and both place it with
+ * `islandPillRect`, centred on the strip (whose position drags and the centre snap keep).
+ */
+export const FLOAT_GAP = 10
+export const PILL_ICON = 34
+export const PILL_ICON_GAP = 10
+export type IslandPillKind = 'rest' | 'working' | 'listening' | 'ask' | 'all'
+export interface IslandSize {
+  width: number
+  height: number
+}
+export const PILL_MAX: IslandSize = { width: 420, height: 64 }
+
+/** The pill's size for what it shows; `icons` counts every button the expanded pill draws (agents and the voice orb). */
+export function pillSize(kind: IslandPillKind, icons: number): IslandSize {
+  const n = Math.max(1, icons)
+  switch (kind) {
+    case 'rest':
+      return { width: Math.max(72, n * 15 + 30), height: 30 }
+    case 'working':
+      return { width: 150, height: 30 }
+    case 'listening':
+      return { width: 190, height: 30 }
+    case 'ask':
+      return { width: 380, height: 52 }
+    case 'all':
+      return { width: n * PILL_ICON + (n - 1) * PILL_ICON_GAP + 20, height: PILL_ICON + 12 }
+  }
+}
+
+/** A size from the page, whole pixels inside PILL_MAX; null when it is not one. */
+export function cleanIslandSize(v: unknown): IslandSize | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const { width, height } = v as Record<string, unknown>
+  if (typeof width !== 'number' || typeof height !== 'number' || !Number.isFinite(width) || !Number.isFinite(height)) return null
+  if (width < 1 || height < 1) return null
+  return { width: Math.round(Math.min(width, PILL_MAX.width)), height: Math.round(Math.min(height, PILL_MAX.height)) }
+}
+
+/** Where the pill of that size sits (window coordinates): FLOAT_GAP below the track's top, centred on the strip, inside the track. */
+export function islandPillRect(l: Pick<SlidingLayout, 'strip' | 'track'>, size: IslandSize): IslandRect {
+  const w = Math.min(size.width, l.track.width)
+  const centre = l.strip.x + l.strip.width / 2
+  const x = Math.round(Math.max(l.track.x, Math.min(l.track.x + l.track.width - w, centre - w / 2)))
+  return { x, y: l.track.y + FLOAT_GAP, width: w, height: size.height }
 }

@@ -90,6 +90,29 @@ export function IslandSettings({ agents }: { agents: AgentSummary[] }) {
             </button>
           </span>
         </div>
+        {saved?.dock === 'top' && saved.centred !== undefined && (
+          <div className="set-row">
+            <span className="set-text">
+              <span className="set-label">Position on the top edge</span>
+              <span className="set-hint">
+                {saved.centred
+                  ? 'Centred. Drag the island to move it; it snaps back when dragged near the centre. On KDE it hides to a thin bar over maximized apps.'
+                  : 'Moved off centre by a drag. On KDE it hides to a thin bar over maximized apps.'}
+              </span>
+            </span>
+            <span className="set-actions">
+              <button
+                type="button"
+                className="btn small"
+                data-testid="island-centre"
+                disabled={locked || saved.centred}
+                onClick={() => void apply({ centre: true })}
+              >
+                Centre
+              </button>
+            </span>
+          </div>
+        )}
       </div>
 
       <h2 className="set-group">Agents on the island</h2>

@@ -57,6 +57,7 @@ import { createDesktopUpdater } from './desktopUpdater'
 import { createAwakeKeeper } from './awakeBlocker'
 import { createDisplayMedia, isWaylandPortal } from './displayMedia'
 import { createIslandHost, effectiveIslandArea, type IslandHost } from './island'
+import { startCoverWatch, type CoverWatch } from './coverWatch'
 import { createMissionHost, parseChatId, type MissionHost } from './mission'
 import { agentsFor, loadIslandPrefs, renameAgentIn, saveIslandPrefs, withAgents } from './islandPrefs'
 import { createLiveListening, type LiveListening } from './liveListening'
@@ -179,6 +180,7 @@ let quitRequested = false
 let exiting = false // the app is really quitting (before-quit let it through): the island window may close
 let tray: Tray | null = null
 let island: IslandHost | null = null // made once the app is ready
+let coverWatch: CoverWatch | null = null
 let popouts: PopoutHost | null = null // chats popped out into windows of their own; made once the app is ready
 let mission: MissionHost | null = null // the Mission Control pop-out, made once the app is ready
 // Agents' name tags on the user's own screen (computer use, My computer); windows are made only when a tag shows.
@@ -430,6 +432,7 @@ const islandSettings = (origin: string): IslandSettings => {
     wakePhrase: p.wakePhrase,
     wakeThreshold: p.wakeThreshold,
     dock: p.dock ?? 'right',
+    centred: p.left === undefined || p.left === null,
     wakeStatus: live?.status() ?? 'off'
   }
 }
@@ -1617,6 +1620,11 @@ function registerIpc(): void {
     if (wakePhrase !== undefined) next = { ...next, wakePhrase }
     if (wakeThreshold !== undefined) next = { ...next, wakeThreshold }
     if (dock !== undefined) next = { ...next, dock }
+    if (p['centre'] !== undefined && p['centre'] !== true) throw new Error('Invalid island position.')
+    if (p['centre'] === true) {
+      const { left: _left, ...centred } = next
+      next = centred
+    }
     // A shortcut another app holds is not saved: the old one comes back and the result says so.
     if (hotkey !== undefined && hotkey !== before.voiceHotkey) {
       if (!voiceHotkey?.set(hotkey).ok) {
@@ -1801,6 +1809,8 @@ async function start(): Promise<void> {
     quitting: () => exiting,
     screenSourceKind: (wc) => displayMedia?.kindFor(wc) ?? 'unknown'
   })
+  // KDE only: hides a top-docked island over maximized apps and keeps its window on the top edge (coverWatch.ts).
+  coverWatch = startCoverWatch((covered) => island?.setCovered(covered), (line) => console.warn(line))
   // Register-time failures (another app holds it, no X11 grab) only lose the shortcut; Settings shows it again on a change.
   voiceHotkey = createVoiceHotkey({
     register: (acc, cb) => globalShortcut.register(acc, cb),
@@ -1975,6 +1985,8 @@ app.on('will-quit', (e) => {
   voiceMuteHotkey = null
   live?.dispose()
   live = null
+  coverWatch?.stop()
+  coverWatch = null
   island?.dispose()
   island = null
   popouts?.closeAll()

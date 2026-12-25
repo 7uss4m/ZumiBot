@@ -287,6 +287,7 @@ export interface ChatMeta {
   effort?: Effort // a single chat's own effort (chatRun.ts); absent = Medium (DEFAULT_EFFORT)
   compacting?: true // a single chat's CLI is compacting its context now
   replyAt?: number // when an agent turn last ended with a reply or an error; absent = none since unread markers
+  failedAt?: number // when a single chat's last turn ended with an error (the island's red dot while newer than seenAt); absent = its last turn did not fail
   seenAt?: number // the user has seen the chat up to here (presence); absent = never marked
   mark?: UnreadMark // the user's "Mark unread"; absent = none
   archivedAt?: number // when the user last archived the chat; absent = never (see archive.ts)

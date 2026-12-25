@@ -238,6 +238,7 @@ export const SETTINGS_ITEMS: Record<SettingsSection, Entry[]> = {
     { label: 'Start at login', keywords: 'autostart boot tray' },
     { label: 'Voice shortcut', keywords: 'hotkey keyboard' },
     { label: 'Dock position', keywords: 'top right edge notch dynamic island' },
+    { label: 'Position on the top edge', keywords: 'centre center middle snap move island position' },
     { label: 'Agents on the island', keywords: 'pick' }
   ],
   account: [

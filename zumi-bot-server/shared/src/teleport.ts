@@ -113,6 +113,7 @@ export const CARRIED_KEYS = [
   'coach',
   'check',
   'replyAt',
+  'failedAt',
   'seenAt',
   'pr'
 ] as const satisfies readonly (keyof ChatMeta)[]

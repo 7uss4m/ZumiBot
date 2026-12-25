@@ -90,6 +90,7 @@ const policy: Record<keyof ChatMeta, 'carried' | 'local' | 'refused'> = {
   effort: 'carried',
   compacting: 'refused',
   replyAt: 'carried',
+  failedAt: 'carried',
   seenAt: 'carried',
   mark: 'local',
   archivedAt: 'local',

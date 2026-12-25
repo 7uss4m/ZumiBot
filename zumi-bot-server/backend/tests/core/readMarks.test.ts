@@ -87,6 +87,14 @@ describe('ReadMarks', () => {
     expect((await store.get(c.id))!.replyAt).toBe(500)
   })
 
+  it('an error sets failedAt for the island red dot, and the next good turn clears it', async () => {
+    const c = await store.create('a', '/a')
+    await marks().turnEnded({ chatId: c.id, agent: 'a', outcome: 'error' })
+    expect((await store.get(c.id))!.failedAt).toBe(500)
+    await marks().turnEnded({ chatId: c.id, agent: 'a', outcome: 'ok' })
+    expect((await store.get(c.id))!.failedAt).toBeUndefined()
+  })
+
   it('a stopped turn changes nothing', async () => {
     const c = await store.create('a', '/a')
     await marks().turnEnded({ chatId: c.id, agent: 'a', outcome: 'stopped' })
