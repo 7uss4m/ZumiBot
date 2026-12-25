@@ -45,7 +45,6 @@ const HAS_LOADOUT: Record<Engine, boolean> = {
   claude: true,
   codex: true,
   agy: true,
-  ollama: true,
   grok: true,
   acp: true,
   'ag-ui': false

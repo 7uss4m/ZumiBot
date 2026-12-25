@@ -32,6 +32,10 @@ In Ollama, set the context length in its settings, or start it with `OLLAMA_CONT
 4. Open an agent in [Agent Studio](/agents/agent-studio/) and set **Engine** to **Local**.
 5. Pick the model, then what the agent can do: **Chat only**, or **Chat and simple cards**. The second gives it file and command tools, and it asks before it uses them.
 
+Lower on the same page, **Ollama server** and **Ollama models** let you start and stop Ollama, pull a recommended or custom model, and unload one from memory, without a terminal. **Local speech runtime** sets up offline speech-to-text and read-aloud for Live Voice.
+
+If an agent file still says `provider: ollama` (from an older version of this fork), it now runs as a Local agent. Open it in Agent Studio and pick one of your installed models.
+
 The address must be on the same machine as the ZumiBot server. The first reply can take a few minutes on a computer without a graphics card, and the chat says that the model is reading until it starts. **Chat only** is faster, because the model has no tool instructions to read.
 
 ## What private means

@@ -13,7 +13,6 @@ import {
   ENGINE_LABEL,
   engineCaps,
   GROK_REFUSALS,
-  OLLAMA_REFUSALS,
   markEngine,
   sessionMark,
   type Engine,
@@ -132,8 +131,6 @@ function missingBaseText(engine: Engine | null): string {
       return CODEX_REFUSALS.notFound
     case 'agy':
       return AGY_REFUSALS.notFound
-    case 'ollama':
-      return OLLAMA_REFUSALS.btw
     case 'grok':
       return GROK_REFUSALS.notFound
     case 'acp':

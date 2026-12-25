@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CommandPick } from '@zumibot/shared/commands'
-import { engineCaps, engineOfAgent, type AgyInfo, type CodexInfo, type GrokInfo, type OllamaInfo } from '@zumibot/shared/engine'
+import { engineCaps, engineOfAgent, type AgyInfo, type CodexInfo, type GrokInfo } from '@zumibot/shared/engine'
 import { isChatMode, isEffort } from '@zumibot/shared/chatRun'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { NO_CHAT_LEARN } from '@zumibot/shared/learn'
@@ -77,8 +77,6 @@ interface Props {
   codexInfo?: CodexInfo
   /** What the Antigravity or Grok CLI reports here; undefined until it answers. */
   agyInfo?: AgyInfo
-  /** What local Ollama reports here; undefined until it answers. */
-  ollamaInfo?: OllamaInfo
   /** What the Grok Build CLI (`grok`) reports here; undefined until it answers. */
   grokInfo?: GrokInfo
   /** The socket is down: sending waits for the reconnect. */
@@ -118,7 +116,6 @@ export function NewChatView({
   claudeFound,
   codexInfo,
   agyInfo,
-  ollamaInfo,
   grokInfo,
   offline,
   onDraftChange,
@@ -160,7 +157,7 @@ export function NewChatView({
   const folderSet = agent?.builtIn === true || draft.cwd !== null
   // The picked agent's engine decides which CLI the first message needs; a room's moderator needs claude, whatever its members run on.
   const engine = group ? 'claude' : engineOfAgent(agent)
-  const missingCli = cliMissing(engine, claudeFound, codexInfo, agyInfo, ollamaInfo, grokInfo)
+  const missingCli = cliMissing(engine, claudeFound, codexInfo, agyInfo, grokInfo)
   const blockedReason = offline
     ? OFFLINE_REASON
     : missingCli !== null
@@ -179,7 +176,6 @@ export function NewChatView({
     : modelPicker(newChatModelSource(draft.model), agent, draft.text, {
         codex: codexInfo?.models,
         agy: agyInfo?.models,
-        ollama: ollamaInfo?.models,
         grok: grokInfo?.models
       })
   // Picks here become the new chat's own before its first message, so a chat can start in Plan mode.
@@ -219,7 +215,6 @@ export function NewChatView({
       modelPicker(newChatModelSource(draft.model), agent, '', {
         codex: codexInfo?.models,
         agy: agyInfo?.models,
-        ollama: ollamaInfo?.models,
         grok: grokInfo?.models
       })?.label
   const narrow = useNarrow()

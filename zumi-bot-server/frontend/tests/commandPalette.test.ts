@@ -95,7 +95,6 @@ describe('paletteItems', () => {
       'settings:audit',
       'settings:voice',
       'settings:memory',
-      'settings:local-ai',
       'settings:local',
       'settings:jev',
       'settings:twin',

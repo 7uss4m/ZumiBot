@@ -393,9 +393,6 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
             break // the Claude base below
           case 'agy':
             return agySideBase(meta, agent)
-          // No side questions for local Ollama agents: no read-only fork to answer from.
-          case 'ollama':
-            return null
           case 'grok':
             return grokSideBase(meta, agent)
           case 'acp':

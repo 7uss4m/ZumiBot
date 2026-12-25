@@ -130,7 +130,6 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
           case 'claude':
           case 'codex':
           case 'agy':
-          case 'ollama':
           case 'grok':
           case 'local':
             steps.push(lt.remove([result.name]))
