@@ -105,8 +105,9 @@ export function outcomeLine(status: ApprovalStatus, here: boolean): string {
     case 'auto-allowed':
     case 'auto-allowed-agent':
     case 'auto-allowed-workflow':
-    case 'auto-allowed-mode':
       return '✓ Allowed by a remembered rule'
+    case 'auto-allowed-mode':
+      return '✓ Allowed by Auto mode'
     case 'denied':
       return `✗ Denied${where}`
     case 'answered':

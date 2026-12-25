@@ -129,5 +129,6 @@ describe('outcomeLine', () => {
     expect(outcomeLine('allowed-agent', false)).toBe('✓ Allowed in ZumiBot')
     expect(outcomeLine('sent-back', true)).toBe('↩ Sent back to keep planning')
     expect(outcomeLine('unanswered', false)).toBe('No longer pending')
+    expect(outcomeLine('auto-allowed-mode', false)).toBe('✓ Allowed by Auto mode')
   })
 })
