@@ -83,6 +83,7 @@ const LINES: Record<Exclude<ApprovalStatus, 'pending'>, string> = {
   'auto-allowed': 'Auto-allowed (earlier "Allow for this chat")',
   'auto-allowed-agent': 'Auto-allowed (remembered for this agent)',
   'auto-allowed-workflow': 'Allowed by the workflow',
+  'auto-allowed-mode': 'Auto-allowed by Auto mode',
   'allowed-step': 'Allowed for this workflow step',
   denied: 'Denied',
   unanswered: 'Not answered',
@@ -94,6 +95,17 @@ const LINES: Record<Exclude<ApprovalStatus, 'pending'>, string> = {
 
 export function approvalLine(status: ApprovalStatus): string | null {
   return status === 'pending' ? null : LINES[status]
+}
+
+/** The done line, naming Auto's reason when it allowed the call. */
+export function approvalLineOf(item: Pick<ApprovalItem, 'status' | 'autoReason'>): string | null {
+  if (item.status === 'auto-allowed-mode' && item.autoReason) return `Auto-allowed: ${item.autoReason}`
+  return approvalLine(item.status)
+}
+
+/** A card Antigravity's Auto raised: one line saying why it asks. */
+export function autoAskLine(item: Pick<ApprovalItem, 'status' | 'autoReason'>): string | null {
+  return item.status !== 'auto-allowed-mode' && item.autoReason ? `Auto mode asks: ${item.autoReason}` : null
 }
 
 export function isActionable(item: ApprovalItem, chatRunning: boolean): boolean {

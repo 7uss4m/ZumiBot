@@ -6,7 +6,7 @@ import { toolSummary } from '@zumibot/shared/toolSummary'
 import type { ApprovalDecision } from '@zumibot/shared/types'
 import { visibleJson, visibleText } from '@zumibot/shared/visibleText'
 import { CONNECTOR_TEXT } from '@zumibot/shared/connectors'
-import { allowScopeNote, approvalChoices, approvalLine, connectorSummary, isActionable, type ApprovalItem } from '../state/approvals'
+import { allowScopeNote, approvalChoices, approvalLineOf, autoAskLine, connectorSummary, isActionable, type ApprovalItem } from '../state/approvals'
 import { inputFields } from '../state/approvalFields'
 import { desktopCardOffer } from '../state/desktopView'
 import { suggestCommandOf } from '../state/ruleSuggest'
@@ -55,7 +55,7 @@ export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer, suggestF
   const offer = actionable ? desktopCardOffer(item.toolName, item.input) : null
   // Only where "Allow always for this agent" is offered: never a step's card, a once-only call or a connector's.
   const suggestCommand = actionable && choices.agent && !stepChoice && suggestFor ? suggestCommandOf(item) : null
-  const line = approvalLine(item.status) ?? 'Not answered'
+  const line = approvalLineOf(item) ?? 'Not answered'
   const muted = item.status === 'denied' || item.status === 'unanswered' || item.status === 'pending'
 
   return (
@@ -82,6 +82,11 @@ export function ApprovalCard({ item, chatRunning, stepChoice, onAnswer, suggestF
         )}
         {summary}
       </button>
+      {autoAskLine(item) && (
+        <div className="approval-auto-reason muted" data-testid="approval-auto-reason">
+          {autoAskLine(item)}
+        </div>
+      )}
       {actionable && (
         <>
           {start && (

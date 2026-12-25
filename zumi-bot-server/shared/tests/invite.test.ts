@@ -445,6 +445,7 @@ describe('forGuest', () => {
       'auto-allowed',
       'auto-allowed-agent',
       'auto-allowed-workflow',
+      'auto-allowed-mode',
       'allowed-step',
       'denied',
       'unanswered',

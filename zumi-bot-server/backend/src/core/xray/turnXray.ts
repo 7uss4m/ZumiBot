@@ -41,7 +41,7 @@ export interface XrayInput {
 }
 
 // Cards Auto mode, a chat rule, an agent rule or a step rule let through as they were made: nothing waited on the user.
-const AUTO_STATUSES = new Set(['auto-allowed', 'auto-allowed-agent', 'auto-allowed-workflow'])
+const AUTO_STATUSES = new Set(['auto-allowed', 'auto-allowed-agent', 'auto-allowed-workflow', 'auto-allowed-mode'])
 const BLOCKED_STATUSES = new Set(['denied', 'skipped', 'sent-back', 'unanswered'])
 
 const zero = (): TokenCounts => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })

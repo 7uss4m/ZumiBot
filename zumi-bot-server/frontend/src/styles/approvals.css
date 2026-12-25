@@ -125,7 +125,8 @@
   font-family: var(--font-mono);
   font-size: 12px;
 }
-.approval-reason {
+.approval-reason,
+.approval-auto-reason {
   color: var(--fg-muted);
   font-size: 12px;
   overflow-wrap: anywhere;

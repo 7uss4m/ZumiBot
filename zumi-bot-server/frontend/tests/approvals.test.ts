@@ -6,6 +6,8 @@ import {
   applyApprovalCount,
   approvalChoices,
   approvalLine,
+  approvalLineOf,
+  autoAskLine,
   connectorSummary,
   isActionable,
   mergeApprovalCounts,
@@ -264,5 +266,18 @@ describe('addRuleCheck', () => {
     expect(addRuleCheck('prefix', 'sh -c x').error).toMatch(/run any command/)
     expect(addRuleCheck('folder', '~/repo').error).toMatch(/absolute/)
     expect(addRuleCheck('folder', '   ')).toEqual({ rule: null, error: null })
+  })
+})
+
+describe("Antigravity Auto's rows", () => {
+  it('an auto-allowed row names why', () => {
+    expect(approvalLineOf({ status: 'auto-allowed-mode', autoReason: 'read-only command' })).toBe('Auto-allowed: read-only command')
+    expect(approvalLineOf({ status: 'auto-allowed-mode' })).toBe('Auto-allowed by Auto mode')
+    expect(approvalLineOf({ status: 'denied' })).toBe('Denied')
+  })
+  it('a card the judge raised says why it asks', () => {
+    expect(autoAskLine({ status: 'pending', autoReason: 'runs rm' })).toBe('Auto mode asks: runs rm')
+    expect(autoAskLine({ status: 'auto-allowed-mode', autoReason: 'x' })).toBeNull()
+    expect(autoAskLine({ status: 'pending' })).toBeNull()
   })
 })

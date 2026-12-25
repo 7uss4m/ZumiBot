@@ -532,6 +532,7 @@ export type ApprovalStatus =
   | 'auto-allowed'
   | 'auto-allowed-agent'
   | 'auto-allowed-workflow' // a Room step's rule let it through
+  | 'auto-allowed-mode' // Antigravity's Auto judged it safe (rules or the Haiku check); autoReason says why
   | 'allowed-step' // the user chose Allow for this workflow step
   | 'denied'
   | 'unanswered'
@@ -709,6 +710,8 @@ export type ChatItem = (
       // Asked every time, Allow once and Deny only, never remembered: an ACP call no rule may hold (an unclassified call, or an
       // edit leaving the chat's folder). The server answers any other choice as Allow once.
       onceOnly?: true
+      // Antigravity's Auto: why it allowed the call (auto-allowed-mode) or why its card asks (any other status).
+      autoReason?: string
       connector?: { id: ConnectorId; tool: string; remember: boolean } // a claude.ai connector's call; remember = that service's Remember switch when the card was made, which picks its buttons
       council?: CouncilStamp
     }
