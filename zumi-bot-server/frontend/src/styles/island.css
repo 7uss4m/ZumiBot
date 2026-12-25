@@ -371,3 +371,290 @@ html.island-page #root {
     background: var(--accent);
   }
 }
+
+/* Hidden over a maximized app: the strip slides up out of the way and a thin bar of status dots stays at the top edge (only
+   the bar takes clicks; the shell shapes the window to it). The pointer at the bar brings the strip back down. */
+.island-strip.island-hidden {
+  transform: translateY(-100%);
+  pointer-events: none;
+}
+.island-strip.dock-top {
+  transition: transform 0.18s ease-out;
+}
+.island-bar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  background: var(--bg);
+  border-radius: 0 0 9px 9px;
+  transition:
+    height 0.18s ease-out,
+    width 0.18s ease-out;
+}
+.island-bar.peek {
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 0 0 12px 12px;
+  animation: island-peek-in 0.22s ease-out;
+}
+.island-bar-peek {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #f0b44c;
+  white-space: nowrap;
+}
+.island-bar-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg-muted);
+  opacity: 0.55;
+}
+.island-bar-dot.dot-working {
+  background: #9b8cff;
+  opacity: 1;
+  animation: island-dot-pulse 1.2s ease-in-out infinite;
+}
+.island-bar-dot.dot-unread {
+  background: #4ea1ff;
+  opacity: 1;
+  box-shadow: 0 0 6px #4ea1ff;
+}
+.island-bar-dot.dot-waiting {
+  background: #f0b44c;
+  opacity: 1;
+  box-shadow: 0 0 8px #f0b44c;
+  animation: island-dot-bounce 0.9s ease-in-out infinite;
+}
+.island-bar-dot.dot-failed {
+  background: var(--error, #ff5d6c);
+  opacity: 1;
+  box-shadow: 0 0 6px var(--error, #ff5d6c);
+}
+@keyframes island-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+@keyframes island-dot-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(1.5px) scale(1.3);
+  }
+}
+@keyframes island-peek-in {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .island-bar-dot,
+  .island-bar.peek,
+  .island-strip.dock-top {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* ---- top dock as a Dynamic Island: one black pill floating under the edge, morphing between what it shows ---- */
+.dyn-island {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #000;
+  color: #f2f3f5;
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 45%);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    left 0.35s cubic-bezier(0.34, 1.4, 0.64, 1),
+    width 0.35s cubic-bezier(0.34, 1.4, 0.64, 1),
+    height 0.35s cubic-bezier(0.34, 1.4, 0.64, 1),
+    border-radius 0.35s ease;
+}
+.dyn-island.kind-ask {
+  border-radius: 26px;
+}
+.dyn-island > * {
+  animation: dyn-in 0.25s ease-out both;
+}
+.dyn-island button {
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.dyn-dots {
+  display: flex;
+  gap: 9px;
+}
+.dyn-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 100%;
+  padding: 0 8px 0 5px;
+}
+.dyn-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgb(155 140 255 / 25%);
+  border-top-color: #9b8cff;
+  animation: spin 0.8s linear infinite;
+}
+.dyn-listen {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.dyn-wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+}
+.dyn-wave i {
+  width: 2.5px;
+  height: 100%;
+  border-radius: 2px;
+  background: #7ee08a;
+  animation: dyn-wave 0.9s ease-in-out infinite;
+}
+.dyn-wave i:nth-child(2) {
+  animation-delay: -0.6s;
+}
+.dyn-wave i:nth-child(3) {
+  animation-delay: -0.3s;
+}
+.dyn-wave i:nth-child(4) {
+  animation-delay: -0.75s;
+}
+.dyn-wave i:nth-child(5) {
+  animation-delay: -0.15s;
+}
+.dyn-ask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0 10px 0 8px;
+}
+.dyn-ask-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+.dyn-ask-lines {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.dyn-ask-lines > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dyn-ask-what {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: #b9bec8;
+}
+.dyn-muted {
+  color: #9aa3b2;
+}
+.dyn-island .dyn-btn {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #2a2d33;
+  color: #e8eaf0;
+}
+.dyn-island .dyn-btn.primary {
+  background: #2b6cff;
+  color: #fff;
+}
+.dyn-island .dyn-btn:hover {
+  filter: brightness(1.15);
+}
+.dyn-all {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dyn-all .island-agent {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+.dyn-all .island-agent > :first-child {
+  transform: scale(0.9);
+}
+.dyn-all .island-agent:hover {
+  background: #22252b;
+}
+.dyn-all .island-voice-orb {
+  margin: 0;
+}
+@keyframes dyn-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes dyn-wave {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dyn-island,
+  .dyn-island > *,
+  .dyn-wave i,
+  .dyn-spinner {
+    animation: none;
+    transition: none;
+  }
+}

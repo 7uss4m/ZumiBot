@@ -119,7 +119,17 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
       ready: () => ipcRenderer.send('island:ready'),
       agents: () => ipcRenderer.invoke('island:agents') as Promise<string[]>,
       onAgents: (cb) => subscribe('island:agents', cleanAgentList, cb),
-      setShape: (icons, open) => ipcRenderer.send('island:shape', icons, open === true),
+      setShape: (icons, open, bar) =>
+        ipcRenderer.send(
+          'island:shape',
+          icons,
+          open === true,
+          bar === 'bar' || bar === 'peek'
+            ? bar
+            : bar && typeof bar === 'object'
+              ? { width: Number(bar.width), height: Number(bar.height) }
+              : null
+        ),
       onLayout: (cb) =>
         subscribe<IslandLayout>(
           'island:layout',
