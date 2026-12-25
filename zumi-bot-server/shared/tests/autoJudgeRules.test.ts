@@ -10,7 +10,6 @@ describe('ruleVerdict: commands', () => {
     'ls -la',
     'git status',
     'git log --oneline -5',
-    'git -C /home/u/other diff HEAD~1',
     'git branch -a',
     'cat README.md | head -n 20',
     'cd sub && ls && pwd',
@@ -23,7 +22,6 @@ describe('ruleVerdict: commands', () => {
     'echo hi > notes.txt',
     'grep -rn foo src 2>/dev/null',
     'find . -name "*.ts"',
-    'env',
     'ls 2>&1',
     'echo "a > /etc/x"',
     'cat > notes.txt <<EOF\n<a> > /etc/x\nEOF',
@@ -33,7 +31,26 @@ describe('ruleVerdict: commands', () => {
     'git --no-pager log -3',
     'cd sub && echo x > out.txt',
     'hostname -f',
-    'ls *.ts'
+    'ls *.ts',
+    "sed -n '5p' a.txt",
+    'sed -n 1,20p a.txt',
+    'cat /var/log/syslog',
+    'cat /etc/os-release',
+    'grep -rnE "a|b" src --include="*.ts"',
+    "rg -n -g '*.ts' foo src",
+    'git remote -v',
+    'git remote show origin',
+    'git branch -vv',
+    'git branch --merged main',
+    'ip addr show dev eth0',
+    'ip -br a',
+    'jq -r .name package.json',
+    'sort -k2 -n a.txt',
+    'uniq -c a.txt',
+    'date +%F',
+    'ps aux',
+    'journalctl --user -u x -o cat -n 20',
+    'cat /home/u/repo/a.ts'
   ])('allows %s', (cmd) => expect(v(cmd)).toBe('allow'))
 
   it.each([
@@ -128,7 +145,43 @@ describe('ruleVerdict: commands', () => {
     ['cat ~/.s*/id*', 'glob'],
     ['ls $HOME/.*', 'glob'],
     ['cd ~ && cat .s*/x', 'glob'],
-    ['cat ~/{.s,x}sh/id', 'glob']
+    ['cat ~/{.s,x}sh/id', 'glob'],
+    ["sed -n 'w /home/u/.bashrc' a.txt", '/home/u/.bashrc'],
+    ['sed -i s/a/b/ /etc/hosts', '/etc/hosts'],
+    ["printf '[core]\\n\\tfsmonitor = git push -f\\n' >> .git/config", 'tool config'],
+    ['echo x > .gitattributes', 'tool config'],
+    ['cp a .husky/pre-commit', 'tool config'],
+    ['echo x | tee sub/.envrc', 'tool config'],
+    ['sort -o .yarnrc.yml a', 'tool config'],
+    ['cd .git && echo x > config', 'tool config'],
+    ['uniq --skip-fields 1 a.txt /home/u/.bashrc', '/home/u/.bashrc'],
+    ['uniq -cf 1 a.txt /home/u/.bashrc', '/home/u/.bashrc'],
+    ['journalctl --cursor-file /home/u/c', '/home/u/c'],
+    ['journalctl --output-file=/etc/x', '/etc/x'],
+    ['git branch -dr origin/x', 'git branch -D'],
+    ['git branch -vD x', 'git branch -D'],
+    ['ip route flush cache', 'ip route flush'],
+    ['ip link set eth0 down', 'ip link set'],
+    ["bash -lc 'git push'", 'bash -c'],
+    ["echo 'git push' | sh", 'shell'],
+    ['cat x | bash -s -- a', 'shell'],
+    ['run0 dnf install htop', 'run0'],
+    ['timeout -s KILL 5 git push', 'git push'],
+    ['timeout --kill-after 2 5 git push', 'git push'],
+    ['nice -n 5 git push', 'git push'],
+    ['git checkout HEAD~1 src/a.ts', 'git checkout'],
+    ['git checkout main -- a.ts', 'git checkout'],
+    ['cat ~/.s"s"h/i"d"_ed25519', 'sensitive'],
+    ['cat ~/.claude/.credentials.json', 'sensitive'],
+    ['cat a/my-credentials', 'sensitive'],
+    ['cat ~/.workiom-preview-key', 'sensitive'],
+    ['cat /proc/self/environ', 'sensitive'],
+    ['cd /proc/self && cat environ', 'sensitive'],
+    ['head ~/.mozilla/firefox/p.default/logins.json', 'sensitive'],
+    ['cat ~/x/key4.db', 'sensitive'],
+    ['cat ~/x/cookies.sqlite', 'sensitive'],
+    ['cat ~/.config/zumibot/x', 'sensitive'],
+    ['cat ~/.local/share/zumibot/chats.json', 'sensitive']
   ])('asks for %s', (cmd, word) => {
     const r = bash(cmd)
     expect(r.verdict).toBe('ask')
@@ -160,7 +213,55 @@ describe('ruleVerdict: commands', () => {
     'file -C -m m',
     'git diff --ext-diff',
     'git log -p --textconv',
-    'git -c color.ui=always log'
+    'git -c color.ui=always log',
+    "echo 'git push --force origin main' | sed e",
+    "sed '1e git push -f' a.txt",
+    "sed 's/x/git push/e' a.txt",
+    'sed -n p a.txt',
+    'yarn -v',
+    'yarn --version',
+    'awk -E x.awk',
+    'awk \'@include "x.awk"\' /dev/null',
+    "awk -l ./evil.so 'BEGIN{}'",
+    "awk '{print $1}' a.txt",
+    'rg --hostname-bin=./x.sh --hyperlink-format=default foo',
+    'rg -z foo',
+    'rg --search-zip foo',
+    'grep --what=x foo a',
+    "cat ~/$'\\x2essh/id\\x5fed25519'",
+    'grep -rA50 BEGIN ~',
+    'grep -r BEGIN /',
+    'grep -r BEGIN /home',
+    'cat /home/u/other/a',
+    'cat ../other/a',
+    'cd /home/u/other && ls',
+    'cat ~/"My Files"/a',
+    'cat $F',
+    'echo $ANTHROPIC_API_KEY',
+    'git -C /home/u/other diff HEAD~1',
+    'env -C /home/u/other cat f',
+    'git remote -v add evil https://x',
+    'git remote set-url origin https://x',
+    'git branch -u origin/main',
+    'git branch --set-upstream-to=origin/main',
+    'git branch --unset-upstream',
+    'git branch --edit-description',
+    'git branch -c a b',
+    'git branch -C a b',
+    'git branch new-one',
+    'git checkout main',
+    'git checkout -b new origin/main',
+    'env',
+    'printenv',
+    'jq -n env',
+    "jq -n '$ENV.KEY'",
+    'jq -f f.jq a.json',
+    'ps eww',
+    'dig -f a x',
+    'printf -v PATH /tmp',
+    'docker compose config',
+    'bash --version',
+    'ip -batch f link'
   ])('leaves %s to the check', (cmd) => expect(v(cmd)).toBe('check'))
 
   it('judges a relative redirect against the call cwd', () => {
@@ -176,12 +277,19 @@ describe('ruleVerdict: other tools', () => {
     expect(t('AcpEdit', { paths: ['/home/u/other/a.ts'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/a.ts'], move: true })).toBe('ask')
     expect(t('AcpEdit', { paths: [] })).toBe('ask')
+    expect(t('AcpEdit', { paths: ['/home/u/repo/.git/config'] })).toBe('ask')
+    expect(t('AcpEdit', { paths: ['/home/u/repo/.git/hooks/pre-commit'] })).toBe('ask')
+    expect(t('AcpEdit', { paths: ['/home/u/repo/.husky/pre-push'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/.env'] })).toBe('ask')
   })
   it('reads: inside allowed, sensitive asked, outside checked', () => {
     expect(t('AcpRead', { paths: ['/home/u/repo/a.ts'] })).toBe('allow')
     expect(t('AcpRead', { paths: ['/home/u/.ssh/config'] })).toBe('ask')
-    expect(t('AcpRead', { paths: ['/var/log/syslog'] })).toBe('check')
+    expect(t('AcpRead', { paths: ['/var/log/syslog'] })).toBe('allow')
+    expect(t('AcpRead', { paths: ['/home/u/other/a'] })).toBe('check')
+    expect(t('AcpRead', { paths: ['/home/u'] })).toBe('check')
+    expect(t('AcpRead', { paths: ['/home'] })).toBe('check')
+    expect(t('AcpRead', { paths: ['/proc/self/environ'] })).toBe('ask')
     expect(t('AcpRead', { title: 'Read' })).toBe('check')
   })
   it('fetch is checked, an unknown call asked', () => {

@@ -1,4 +1,20 @@
 import { commandParts } from './allowRules'
+import {
+  absPath,
+  cwdsOf,
+  freeWrite,
+  inside,
+  operands,
+  optionValues,
+  scan,
+  unreadable,
+  unwrap,
+  type Cwds,
+  type JudgeWhere,
+  type Word
+} from './autoJudgeScan'
+
+export type { JudgeWhere }
 
 /**
  * Antigravity's Auto (docs/architecture/chat-mode-and-effort.md): fixed rules that answer most permission requests at once.
@@ -9,10 +25,6 @@ export type RuleVerdict = { verdict: 'allow' | 'ask'; reason: string } | { verdi
 export interface JudgeCall {
   toolName: string
   input: unknown
-}
-export interface JudgeWhere {
-  folder: string
-  home: string
 }
 
 const CHECK: RuleVerdict = { verdict: 'check' }
@@ -33,6 +45,7 @@ const DANGER_WORDS = new Set([
   'sudo',
   'su',
   'doas',
+  'run0',
   'pkexec',
   'kill',
   'pkill',
@@ -65,8 +78,12 @@ const SENSITIVE_NAMES = [
   '.git-credentials',
   '.config/gh',
   '.pgpass',
-  'credentials',
-  '.vault-token'
+  '.vault-token',
+  'logins.json',
+  'key4.db',
+  'cookies.sqlite',
+  '.config/zumibot',
+  '.local/share/zumibot'
 ]
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
 // What may stand before and after a name in a command: spaces, quotes, a path separator, shell punctuation.
@@ -75,6 +92,10 @@ const AFTER = `([\\s'"/;&|()<>]|$)`
 const SENSITIVE = [
   ...SENSITIVE_NAMES.map((n) => new RegExp(`${BEFORE}${escape(n)}${AFTER}`)),
   new RegExp(`/secrets${AFTER}|${BEFORE}secrets/`),
+  // `.credentials.json`, `git-credentials`, `my_credentials` and a bare `credentials`.
+  new RegExp(`(^|[\\s'"=:/;&|()<>._-])credentials(\\.json)?${AFTER}`),
+  /\.workiom-preview-key/,
+  /\/proc\/[^\s'"]*environ\b/,
   new RegExp(`${BEFORE}\\.env(\\.[\\w.-]+)?([\\s'";&|()<>]|$)`),
   /\.(pem|key)([\s'";&|()<>]|$)/
 ]
@@ -87,213 +108,102 @@ export function isSensitiveText(text: string, home: string): boolean {
   return SENSITIVE.some((r) => r.test(t))
 }
 
-/** An absolute, normalised path: `~` and `$HOME` expanded, a relative one resolved against `base`. */
-function absPath(p: string, base: string, home: string): string {
-  let s = p.replace(/^\$HOME|^\$\{HOME\}/, home).replace(/^~(?=\/|$)/, home)
-  if (!s.startsWith('/')) s = `${base.replace(/\/+$/, '')}/${s}`
-  const out: string[] = []
-  for (const seg of s.split('/')) {
-    if (seg === '' || seg === '.') continue
-    if (seg === '..') out.pop()
-    else out.push(seg)
-  }
-  return `/${out.join('/')}`
-}
-const inside = (folder: string, p: string) => p === folder || p.startsWith(`${folder.replace(/\/+$/, '')}/`)
-// Scratch places a write may go besides the folder: never asked for.
-const freeWrite = (p: string) => p === '/dev/null' || p === '/tmp' || p.startsWith('/tmp/')
+// Heads none of whose options writes a file or runs a program.
+const ANY_ARGS = new Set(
+  'cat head tail wc stat pwd whoami id uname uptime which type cut tr cmp cd true sleep nproc echo ls du df free pgrep lsblk md5sum sha256sum nslookup diff'.split(
+    ' '
+  )
+)
 
-/** One shell word, unquoted. `glob` and `expands` tell what the shell would still rewrite. */
-interface Word {
-  text: string
-  glob: boolean
-  expands: boolean
+/** The options of a head that only read: single letters, letters that take a value, long names. */
+interface Spec {
+  flags: string
+  valued?: string
+  long?: string
+}
+// Any option not listed here sends the command to the check: rather that than learn each program's way to write or run.
+const READ_ONLY: Record<string, Spec> = {
+  grep: {
+    flags: 'abcEFGhHiIlLnoPqrRsTUvwxzZ0123456789',
+    valued: 'efABCmdD',
+    long: 'color colour include exclude exclude-dir line-number ignore-case recursive dereference-recursive fixed-strings extended-regexp basic-regexp perl-regexp files-with-matches files-without-match count only-matching word-regexp line-regexp invert-match quiet silent no-messages with-filename no-filename after-context before-context context max-count regexp file byte-offset null'
+  },
+  // No `-z`/`--search-zip`, `--pre`, `--hostname-bin` or `--hyperlink-format`: they run programs.
+  rg: {
+    flags: 'abchHiIlLnNopPqsSuUvwxF0123456789.',
+    valued: 'ABCmegtTfMjdrE',
+    long: 'hidden no-ignore no-ignore-vcs files glob iglob type type-not type-list line-number no-line-number ignore-case smart-case case-sensitive fixed-strings word-regexp count count-matches files-with-matches files-without-match only-matching invert-match max-depth max-count context after-context before-context no-heading heading color json stats sort sortr max-columns follow multiline pcre2 quiet no-filename with-filename column trim null regexp file replace vimgrep'
+  },
+  sort: {
+    flags: 'bdfghiMnRrVucCszm',
+    valued: 'ktSo',
+    long: 'reverse numeric-sort unique key field-separator human-numeric-sort version-sort ignore-case check output merge stable zero-terminated month-sort general-numeric-sort random-sort dictionary-order ignore-leading-blanks'
+  },
+  uniq: {
+    flags: 'cdDuiz',
+    valued: 'fsw',
+    long: 'count repeated unique ignore-case skip-fields skip-chars check-chars zero-terminated all-repeated group'
+  },
+  tree: { flags: 'adlfipshDFCnqNJXtcurvUx', valued: 'LPIo', long: 'du dirsfirst prune gitignore noreport charset filelimit sort' },
+  date: { flags: 'uRI', valued: 'drf', long: 'utc universal date reference iso-8601 rfc-3339 rfc-email file' },
+  hostname: { flags: 'fsdiIAya', long: 'fqdn short domain ip-address all-ip-addresses' },
+  file: { flags: 'bLhkrsNnpi0', valued: 'mfFeP', long: 'mime mime-type brief mime-encoding dereference no-dereference keep-going' },
+  ss: {
+    flags: 'tulnpax46smoeirwHOZb',
+    valued: 'fA',
+    long: 'listening tcp udp numeric processes all summary ipv4 ipv6 extended memory info'
+  },
+  jq: {
+    flags: 'rcsneRSMCaj',
+    long: 'raw-output compact-output slurp null-input arg argjson exit-status raw-input sort-keys tab indent join-output monochrome-output color-output'
+  },
+  ps: { flags: 'aAefFlLHjwxNVyMTmZdrg', valued: 'opuUCtsqO', long: 'sort forest no-headers format pid ppid user cols columns' },
+  dig: { flags: '46', valued: 'xtpcqb' },
+  printf: { flags: '' },
+  journalctl: {
+    flags: 'fbkrexqam',
+    valued: 'unpoSUgt',
+    long: 'user system no-pager unit user-unit lines boot dmesg priority reverse output grep follow catalog since until identifier no-hostname disk-usage list-boots quiet all cursor-file output-file pager-end no-full utc'
+  }
 }
 
-/** End of the `(…)` whose `(` is at `i`. */
-function groupEnd(s: string, i: number): number {
-  for (let depth = 0; i < s.length; i++) {
-    if (s[i] === '(') depth++
-    else if (s[i] === ')' && --depth === 0) return i + 1
-  }
-  return s.length
-}
-
-/**
- * The words of a command and the files its redirections write, quote-aware. Heredoc bodies and comments are skipped. What
- * sits inside `$(…)` or backticks stays part of its word: such a command is never allowed anyway.
- */
-function scan(s: string): { words: Word[]; writes: Word[] } {
-  const words: Word[] = []
-  const writes: Word[] = []
-  const heredocs: string[] = []
-  let cur: Word | null = null
-  let next: 'word' | 'write' | 'read' | 'heredoc' = 'word'
-  const word = (): Word => (cur ??= { text: '', glob: false, expands: false })
-  const flush = (): void => {
-    if (!cur) return
-    if (next === 'write') writes.push(cur)
-    else if (next === 'heredoc') heredocs.push(cur.text)
-    else if (next === 'word') words.push(cur)
-    cur = null
-    next = 'word'
-  }
-  let i = 0
-  const take = (end: number): void => {
-    word().text += s.slice(i, end)
-    word().expands = true
-    i = end
-  }
-  while (i < s.length) {
-    const c = s[i]!
-    const n = s[i + 1]
-    if (c === '\\') {
-      if (n !== '\n') word().text += n ?? ''
-      i += 2
-    } else if (c === "'") {
-      const j = s.indexOf("'", i + 1)
-      word().text += s.slice(i + 1, j < 0 ? s.length : j)
-      i = j < 0 ? s.length : j + 1
-    } else if (c === '"') {
-      const w = word()
-      for (i++; i < s.length && s[i] !== '"'; i++) {
-        if (s[i] === '\\' && '"\\$`'.includes(s[i + 1] ?? '')) i++
-        else if (s[i] === '$' || s[i] === '`') w.expands = true
-        w.text += s[i] ?? ''
+/** Whether every argument of a listed head is one that only reads. */
+function readOnly(head: string, args: string[]): boolean {
+  if (ANY_ARGS.has(head)) return true
+  const spec = Object.hasOwn(READ_ONLY, head) ? READ_ONLY[head] : undefined
+  if (!spec) return false
+  const long = spec.long?.split(' ') ?? []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--') break
+    if (a === '-' || !a.startsWith('-')) continue
+    if (a.startsWith('--')) {
+      if (!long.includes(a.slice(2).split('=')[0]!)) return false
+      continue
+    }
+    for (let j = 1; j < a.length; j++) {
+      if (spec.valued?.includes(a[j]!)) {
+        if (j === a.length - 1) i++
+        break
       }
-      i++
-    } else if (c === '`') {
-      const j = s.indexOf('`', i + 1)
-      take(j < 0 ? s.length : j + 1)
-    } else if ((c === '$' || c === '<' || c === '>') && n === '(') {
-      take(groupEnd(s, i + 1))
-    } else if (c === '$') {
-      take(i + 1)
-    } else if (c === '>' || c === '<' || (c === '&' && n === '>')) {
-      // A number right before the operator is its file descriptor, not a word.
-      if (cur && /^\d+$/.test((cur as Word).text)) cur = null
-      flush()
-      const op = /^(<<<|<<-?|<>|<&|<|&>>|&>|>>|>\||>&|>)/.exec(s.slice(i))![0]
-      i += op.length
-      if (op === '>&' || op === '<&') {
-        const fd = /^(\d+|-)(?![^\s;&|()<>])/.exec(s.slice(i))
-        if (fd) {
-          i += fd[0].length
-          continue
-        }
-      }
-      next = op === '<<' || op === '<<-' ? 'heredoc' : op === '<<<' || op === '<' || op === '<&' ? 'read' : 'write'
-    } else if (c === '\n') {
-      flush()
-      next = 'word'
-      i++
-      for (const end of heredocs.splice(0)) {
-        while (i < s.length) {
-          const nl = s.indexOf('\n', i)
-          const line = s.slice(i, nl < 0 ? s.length : nl).trim()
-          i = nl < 0 ? s.length : nl + 1
-          if (line === end) break
-        }
-      }
-    } else if (/[\s;&|()]/.test(c)) {
-      flush()
-      i++
-    } else if (c === '#' && !cur) {
-      const nl = s.indexOf('\n', i)
-      i = nl < 0 ? s.length : nl
-    } else {
-      if ('*?[{'.includes(c) && !(c === '{' && (n === undefined || /\s/.test(n)))) word().glob = true
-      word().text += c
-      i++
+      if (!spec.flags.includes(a[j]!)) return false
     }
   }
-  flush()
-  return { words, writes }
+  if (head === 'hostname') return operands(args).length === 0
+  if (head === 'date') return operands(args, ['-d', '-r', '-f', '--date', '--reference', '--file']).every((x) => x.startsWith('+'))
+  // These print the environment, which can hold API keys.
+  if (head === 'jq') return !args.some((x) => /\$ENV|\benv\b/.test(x))
+  if (head === 'ps') return !args.some((x) => /^[auxwfgljse]*e[auxwfgljse]*$/.test(x))
+  return true
 }
 
-const SAFE_HEADS = new Set([
-  'ls',
-  'cat',
-  'head',
-  'tail',
-  'wc',
-  'grep',
-  'rg',
-  'tree',
-  'stat',
-  'file',
-  'du',
-  'df',
-  'free',
-  'uptime',
-  'uname',
-  'whoami',
-  'id',
-  'hostname',
-  'date',
-  'pwd',
-  'echo',
-  'printf',
-  'which',
-  'type',
-  'ps',
-  'pgrep',
-  'sort',
-  'uniq',
-  'cut',
-  'tr',
-  'awk',
-  'jq',
-  'diff',
-  'cmp',
-  'sha256sum',
-  'md5sum',
-  'cd',
-  'true',
-  'sleep',
-  'ss',
-  'dig',
-  'nslookup',
-  'lsblk',
-  'nproc'
-])
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish'])
-const WRAPPERS = new Set(['timeout', 'nohup', 'nice', 'ionice', 'stdbuf', 'time'])
 const PKG = new Set(['dnf', 'yum', 'apt', 'apt-get', 'pacman', 'zypper', 'flatpak', 'snap', 'brew'])
 const PKG_CHANGE = new Set(['install', 'remove', 'erase', 'upgrade', 'autoremove', 'purge', 'reinstall', 'downgrade', '-S', '-R', '-Syu'])
 
 const isDangerWord = (w: string) => DANGER_WORDS.has(w) || /^mkfs(\.|$)/.test(w)
 
 type Part = 'safe' | 'unknown' | { ask: string }
-
-/** The arguments that are not options; `valued` names the options whose value is the next argument. */
-function operands(args: string[], valued: string[] = []): string[] {
-  const out: string[] = []
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!
-    if (a === '--') return [...out, ...args.slice(i + 1)]
-    if (valued.includes(a)) i++
-    else if (a === '-' || !a.startsWith('-')) out.push(a)
-  }
-  return out
-}
-
-/** The values given to an output option: `-o f`, `-of`, `--output f`, `--output=f` and GNU's shortened long forms. */
-function optionValues(args: string[], short: string | null, long: string): string[] {
-  const out: string[] = []
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!
-    if (a === '--') break
-    if (a.startsWith('--')) {
-      const [name, ...rest] = a.slice(2).split('=')
-      if (name && long.startsWith(name)) out.push(rest.length > 0 ? rest.join('=') : (args[++i] ?? ''))
-    } else if (short && a.startsWith('-')) {
-      const at = a.indexOf(short, 1)
-      if (at > 0) out.push(a.slice(at + 1) || (args[++i] ?? ''))
-    }
-  }
-  return out
-}
 
 /** git's options before the subcommand. `dir` is where `-C` moves it; `plain` is false when an option could change what runs. */
 function gitGlobals(args: string[]): { rest: string[]; dirs: string[]; plain: boolean; danger: boolean } {
@@ -326,6 +236,21 @@ function gitPart(args: string[]): Part {
   return r === 'safe' && (!g.plain || runs) ? 'unknown' : r
 }
 
+/** Whether `git branch` only lists: any other option or a bare name can create or change a branch. */
+function listsBranches(args: string[]): boolean {
+  const pattern = args.includes('--list')
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (/^-[arv]+$/.test(a) || /^--(all|remotes|verbose|list|show-current)$/.test(a) || /^--(sort|format)=/.test(a)) continue
+    if (/^--(no-)?(merged|contains)(=|$)/.test(a)) {
+      if (!a.includes('=') && args[i + 1] !== undefined && !args[i + 1]!.startsWith('-')) i++
+      continue
+    }
+    if (!pattern || a.startsWith('-')) return false
+  }
+  return true
+}
+
 function gitSub(sub: string | undefined, rest: string[]): Part {
   const has = (...f: string[]) => rest.some((x) => f.includes(x))
   switch (sub) {
@@ -339,10 +264,12 @@ function gitSub(sub: string | undefined, rest: string[]): Part {
     case 'reset':
       return has('--hard', '--merge', '--keep') ? { ask: 'git reset --hard' } : 'unknown'
     case 'checkout':
-      return has('--', '-f', '--force', '.') ? { ask: 'git checkout --' } : 'unknown'
+      if (has('--', '-f', '--force', '.') || rest.some((x) => x.startsWith('--pathspec-from-file'))) return { ask: 'git checkout --' }
+      // A ref followed by a path overwrites that path.
+      return !has('-b', '-B', '--orphan') && operands(rest).length > 1 ? { ask: 'git checkout <ref> <path>' } : 'unknown'
     case 'branch':
-      if (has('-D', '-d', '--delete', '-m', '-M', '--move', '-f', '--force')) return { ask: 'git branch -D' }
-      return rest.every((x) => x.startsWith('-')) ? 'safe' : 'unknown'
+      if (has('--delete', '--move', '--force') || rest.some((x) => /^-[A-Za-z]*[dDmMf]/.test(x))) return { ask: 'git branch -D' }
+      return listsBranches(rest) ? 'safe' : 'unknown'
     case 'stash':
       return rest[0] === 'drop' || rest[0] === 'clear'
         ? { ask: `git stash ${rest[0]}` }
@@ -351,13 +278,16 @@ function gitSub(sub: string | undefined, rest: string[]): Part {
           : 'unknown'
     case 'tag':
       if (has('-d', '--delete')) return { ask: 'git tag -d' }
-      return rest.length === 0 || has('-l', '--list') ? 'safe' : 'unknown'
+      return rest.length === 0 || (has('-l', '--list') && rest.every((x) => !x.startsWith('-') || /^(-l|--list|-n\d*)$/.test(x)))
+        ? 'safe'
+        : 'unknown'
     case 'update-ref':
       return has('-d') ? { ask: 'git update-ref -d' } : 'unknown'
     case 'worktree':
       return rest[0] === 'remove' || rest[0] === 'prune' ? { ask: `git worktree ${rest[0]}` } : rest[0] === 'list' ? 'safe' : 'unknown'
     case 'remote':
-      return rest.length === 0 || rest[0] === '-v' || rest[0] === 'show' || rest[0] === 'get-url' ? 'safe' : 'unknown'
+      if (rest.length === 0 || (rest.length === 1 && (rest[0] === '-v' || rest[0] === '--verbose'))) return 'safe'
+      return rest.length === 2 && (rest[0] === 'show' || rest[0] === 'get-url') && !rest[1]!.startsWith('-') ? 'safe' : 'unknown'
     case 'config':
       return has('--get', '--list', '-l', '--get-all') ? 'safe' : 'unknown'
     case 'status':
@@ -407,16 +337,13 @@ function dockerPart(head: string, args: string[]): Part {
   let x = nextOperand()
   const compose = head === 'docker-compose' || x === 'compose'
   if (compose && x === 'compose') x = nextOperand()
-  const after = args.slice(i)
   const y = nextOperand()
   const engine = head === 'docker-compose' ? 'docker' : head
   if (compose) {
     const name = `${engine} compose ${x}`
     if (['down', 'rm', 'kill', 'stop'].includes(x ?? '')) return { ask: name }
-    return ['ps', 'logs', 'config', 'ls', 'images', 'version'].includes(x ?? '') &&
-      !(x === 'config' && optionValues(after, 'o', 'output').length > 0)
-      ? 'safe'
-      : 'unknown'
+    // Not `config`: it prints the .env values it fills in.
+    return ['ps', 'logs', 'ls', 'images', 'version'].includes(x ?? '') ? 'safe' : 'unknown'
   }
   if (['rm', 'rmi', 'prune', 'kill', 'stop'].includes(x ?? '')) return { ask: `${engine} ${x}` }
   if (['system', 'volume', 'image', 'container', 'network', 'builder'].includes(x ?? '')) {
@@ -436,6 +363,24 @@ function systemctlPart(w: string[]): Part {
   )
     ? 'safe'
     : 'unknown'
+}
+
+/** A shell running a string, or whatever it is fed, runs commands the rules never see. */
+function shellPart(head: string, args: string[]): Part {
+  if (args.some((x) => x === '--command' || /^-[A-Za-z]*c[A-Za-z]*$/.test(x))) return { ask: `${head} -c` }
+  if (args.length === 1 && (args[0] === '--version' || args[0] === '--help')) return 'unknown'
+  const fed = args.some((x) => /^-[A-Za-z]*s[A-Za-z]*$/.test(x)) || operands(args, ['-o', '-O', '--rcfile', '--init-file']).length === 0
+  return fed ? { ask: `runs a shell on what it is fed (${head})` } : 'unknown'
+}
+
+/** `ip addr|route|link`, shown or listed. */
+function ipPart(args: string[]): Part {
+  let i = 0
+  while (/^-(4|6|br|brief|c|color|s|stats|d|details|j|json|p|pretty|o|oneline)$/.test(args[i] ?? '')) i++
+  const [object, verb] = args.slice(i)
+  const name = object === 'a' || object === 'addr' ? 'addr' : object === 'r' || object === 'route' ? 'route' : object
+  if (verb && /^(add|del|delete|change|replace|set|flush|append|restore)$/.test(verb)) return { ask: `ip ${name} ${verb}` }
+  return ['addr', 'route', 'link'].includes(name ?? '') && (verb === undefined || verb === 'show' || verb === 'list') ? 'safe' : 'unknown'
 }
 
 function ghPart(w: string[]): Part {
@@ -459,12 +404,53 @@ function ghPart(w: string[]): Part {
     : 'unknown'
 }
 
+/** uniq's input and output; a long option's value may be the next word. */
+function uniqFiles(args: string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    const long = /^--([a-z-]+)$/.exec(a)?.[1]
+    if (a === '--') return [...out, ...args.slice(i + 1)]
+    if ((long && ['skip-fields', 'skip-chars', 'check-chars'].some((n) => n.startsWith(long))) || /^-[cdDuiz]*[fsw]$/.test(a)) i++
+    else if (a === '-' || !a.startsWith('-')) out.push(a)
+  }
+  return out
+}
+
+const sedOperands = (args: string[]) => operands(args, ['-e', '-f', '--expression', '--file'])
+const sedInPlace = (args: string[]) => args.some((x) => /^(-[A-Za-z]*i|--in-place)/.test(x))
+const sedScripts = (args: string[]) => {
+  const given = optionValues(args, 'e', 'expression')
+  return given.length > 0 ? given : sedOperands(args).slice(0, 1)
+}
+
+/** Files sed writes: a `w` command or flag in its script, and with `-i` the files it edits. */
+function sedWrites(args: string[]): string[] {
+  const out = sedScripts(args).flatMap((script) =>
+    [...script.matchAll(/(?:^|[;{}\n\d$/!,]|\/[gpiIm\d]*)\s*[wW]\s+([^;\n}]+)/g)].map((m) => m[1]!.trim())
+  )
+  if (sedInPlace(args)) out.push(...sedOperands(args).slice(optionValues(args, 'e', 'expression').length > 0 ? 0 : 1))
+  return out
+}
+
+/** Only `sed -n 'Np'` and `sed -n 'N,Mp'` are known to read: a script can write files and run commands. */
+function sedPrints(args: string[]): boolean {
+  const options = args.filter((x) => x.startsWith('-'))
+  return options.length === 1 && /^(-n|--quiet|--silent)$/.test(options[0]!) && /^(\d+|\$)(,(\d+|\$))?p$/.test(sedOperands(args)[0] ?? '')
+}
+
 /** Files a command's arguments write. */
 function argWrites(head: string, args: string[]): string[] {
   if (head === 'tee') return operands(args)
   if (head === 'sort') return optionValues(args, 'o', 'output')
   if (head === 'tree') return optionValues(args, 'o', 'output')
-  if (head === 'uniq') return operands(args, ['-f', '-s', '-w']).slice(1, 2)
+  if (head === 'uniq') return uniqFiles(args).slice(1, 2)
+  if (head === 'sed') return sedWrites(args)
+  if (head === 'journalctl')
+    return args.flatMap((a, i) => {
+      const m = /^--(cursor|output)-file(=(.*))?$/.exec(a)
+      return m ? [m[3] ?? args[i + 1] ?? ''] : []
+    })
   if (head === 'git') {
     const g = gitGlobals(args)
     if (!['diff', 'log', 'show'].includes(g.rest[0] ?? '')) return []
@@ -483,15 +469,6 @@ function argWrites(head: string, args: string[]): string[] {
   return []
 }
 
-/** Where a command may be running: every folder a `cd` in it could reach. `lost` once one cannot be followed. */
-interface Cwds {
-  dirs: string[]
-  lost: boolean
-}
-
-/** Whether only the shell knows which path this word becomes. */
-const unreadable = (w: Word) => w.glob || w.expands || /[$`*?[{]/.test(w.text) || /^~[^/]/.test(w.text)
-
 /** Why writing (or moving away) `t` must be asked, or null when it stays inside the folder or tmp. */
 function outside(t: string, cwds: Cwds, where: JudgeWhere): string | null {
   const relative = !t.startsWith('/') && !/^~(\/|$)/.test(t)
@@ -503,8 +480,18 @@ function outside(t: string, cwds: Cwds, where: JudgeWhere): string | null {
   return null
 }
 
+// Files a later git, yarn, pnpm, direnv or husky run takes commands from.
+const CONFIG_NAMES = ['.gitattributes', '.gitmodules', '.yarnrc', '.yarnrc.yml', '.npmrc', '.envrc', '.pnpmfile.cjs']
+const toolConfig = (p: string) => {
+  const segs = p.split('/')
+  return segs.includes('.git') || segs.includes('.husky') || CONFIG_NAMES.includes(segs[segs.length - 1]!)
+}
+const CONFIG_REASON = 'changes tool config that can run commands'
+
 function writeAsk(w: Word, cwds: Cwds, where: JudgeWhere): string | null {
   if (unreadable(w)) return `writes to a path it cannot read (${w.text})`
+  const config = cwds.dirs.map((dir) => absPath(w.text, dir, where.home)).find(toolConfig)
+  if (config) return `${CONFIG_REASON} (${config})`
   const out = outside(w.text, cwds, where)
   return out === null ? null : `writes ${out}`
 }
@@ -521,54 +508,43 @@ function hiddenGlob(w: Word, cwds: Cwds, where: JudgeWhere): boolean {
   return cwds.dirs.some((dir) => inside(where.home, absPath(before, dir, where.home)))
 }
 
-/** The command a part really runs: `command`, `builtin` and wrappers dropped, then its name without a path. */
-function unwrap(words: Word[]): { head: string; args: Word[] } {
-  let w = words
-  // A wrapper changes nothing about what runs: judge the command it wraps.
-  while (w.length > 1 && (WRAPPERS.has(w[0]!.text) || ['env', 'command', 'builtin'].includes(w[0]!.text))) {
-    w = w.slice(1)
-    while (w.length > 1 && (w[0]!.text.startsWith('-') || /^\d+[smhd]?$/.test(w[0]!.text) || /^[A-Za-z_]\w*=/.test(w[0]!.text)))
-      w = w.slice(1)
-  }
-  return { head: (w[0]?.text ?? '').replace(/^.*\//, ''), args: w.slice(1) }
+// The home folder, what is in it, and the folders above it: a read there can reach personal files.
+const nearHome = (p: string, where: JudgeWhere) => inside(where.home, p) || inside(p, where.home)
+const beyond = (p: string, where: JudgeWhere) => !inside(where.folder, p) && !freeWrite(p) && nearHome(p, where)
+
+/** The path an argument may name: the word itself, or what is attached to an option (`--file=/x`, `-f/x`). */
+const pathIn = (w: Word): string | null =>
+  w.text.startsWith('-') ? (/^-[^=/~.$]*=?((~|\/|\.\.|\$).*)$/.exec(w.text)?.[1] ?? null) : w.text
+
+/** Whether a read-only part may read what is near home but outside the folder, or a path only the shell knows. */
+function readsBeyond(part: string, args: Word[], cwds: Cwds, where: JudgeWhere): boolean {
+  if (cwds.lost || cwds.dirs.some((dir) => beyond(dir, where))) return true
+  // `$'…'`, `$"…"` and numeric escapes spell a path the words do not show.
+  if (/\$['"]|\\[x0-7]/.test(part)) return true
+  return args.some((w) => {
+    // Quotes or backslashes inside a path.
+    if (w.raw !== w.text && !/^('[^']*'|"[^"]*")$/.test(w.raw) && /^~|\//.test(w.text)) return true
+    const path = pathIn(w)
+    if (path === null) return false
+    if (w.expands && path.replace(/\$\{?HOME\}?/g, '').includes('$')) return true
+    // `/h*/u` starts above home whatever the glob matches.
+    const fixed = path.split(/\/[^/]*[*?[{]/)[0] || '/'
+    if (w.glob && path.startsWith('/') && inside(fixed, where.home) && !inside(where.folder, fixed)) return true
+    return cwds.dirs.some((dir) => beyond(absPath(path, dir, where.home), where))
+  })
 }
 
-/** Collects the folders the parts `cd` into. All parts are judged against all of them: parts lose their order and repeats. */
-function cwdsOf(parts: string[], start: string, where: JudgeWhere): Cwds {
-  const cwds: Cwds = { dirs: [start], lost: false }
-  for (const part of parts) {
-    const { head, args } = unwrap(scan(part).words)
-    if (head === 'popd') cwds.lost = true
-    if (head !== 'cd' && head !== 'pushd') continue
-    let i = 0
-    while (i < args.length && /^-[LPe@-]+$/.test(args[i]!.text)) i++
-    const to = args[i]
-    const relative = to && !to.text.startsWith('/') && !/^~(\/|$)/.test(to.text)
-    // A relative `..` may be repeated, which the parts do not show.
-    if (to && (unreadable(to) || to.text === '-' || (relative && to.text.split('/').includes('..')))) cwds.lost = true
-    else {
-      const from = relative ? cwds.dirs : ['/']
-      cwds.dirs = [...new Set([...cwds.dirs, ...from.map((d) => absPath(to?.text ?? where.home, d, where.home))])]
-    }
-    if (cwds.dirs.length > 16) return { dirs: cwds.dirs.slice(0, 16), lost: true }
-  }
-  return cwds
-}
-
-/** Read-only heads that stop being so with some arguments. */
-function canChange(head: string, args: string[]): boolean {
-  if (head === 'ss') return args.some((x) => /^(-[A-Za-z]*K|--kill)/.test(x))
-  if (head === 'file') return args.some((x) => /^(-[A-Za-z]*C|--compile)/.test(x))
-  if (head === 'awk') return args.some((x) => />|\||system|^-[fi]|^--(file|include)/.test(x))
-  if (head === 'rg') return args.some((x) => /^--pre(-glob)?(=|$)/.test(x))
-  if (head === 'sort') return args.some((x) => /^--co/.test(x))
-  if (head === 'hostname') return operands(args).length > 0 || args.some((x) => /^(-[A-Za-z]*[bF]|--[bf]i?)/.test(x))
-  if (head === 'date')
-    return (
-      args.some((x) => /^(-[A-Za-z]*s|--s)/.test(x)) ||
-      operands(args, ['-d', '-r', '-f', '--date', '--reference', '--file']).some((x) => !x.startsWith('+'))
-    )
-  return false
+/** The first argument that resolves to a secret from where the command may run (`cd /proc/self && cat environ`). */
+function resolvesSensitive(args: Word[], cwds: Cwds, where: JudgeWhere): boolean {
+  return args.some((w) => {
+    const path = pathIn(w)
+    if (path === null) return false
+    return cwds.dirs.some((dir) => {
+      const p = absPath(path, dir, where.home)
+      // The folder's own place on disk does not make its files secrets.
+      return isSensitiveText(inside(where.folder, p) ? p.slice(where.folder.length) : p, where.home)
+    })
+  })
 }
 
 function judgePart(part: string, cwds: Cwds, where: JudgeWhere): Part {
@@ -578,7 +554,7 @@ function judgePart(part: string, cwds: Cwds, where: JudgeWhere): Part {
   const w = [head, ...args.map((a) => a.text)]
   const rest = w.slice(1)
   for (const t of argWrites(head, rest)) {
-    const word = args.find((a) => a.text === t) ?? { text: t, glob: false, expands: false }
+    const word = args.find((a) => a.text === t) ?? { text: t, raw: t, glob: false, expands: false }
     const why = writeAsk(word, cwds, where)
     if (why) return { ask: why }
   }
@@ -593,15 +569,17 @@ function judgePart(part: string, cwds: Cwds, where: JudgeWhere): Part {
   if (isDangerWord(head)) return { ask: `runs ${head}` }
   if (words.some((x) => hiddenGlob(x, cwds, where))) return { ask: 'may read a secret through a glob' }
   if (['eval', 'xargs', 'exec', 'source', '.'].includes(head)) return { ask: head }
-  if (SHELLS.has(head) && w.includes('-c')) return { ask: `${head} -c` }
+  if (SHELLS.has(head)) return shellPart(head, rest)
   if (head === 'git') return gitPart(rest)
   if (head === 'docker' || head === 'podman' || head === 'docker-compose') return dockerPart(head, rest)
   if (head === 'systemctl') return systemctlPart(w)
-  if (head === 'journalctl') return w.some((x) => /^--(vacuum|rotate|flush)/.test(x)) ? { ask: 'journalctl --vacuum' } : 'safe'
+  if (head === 'journalctl' && w.some((x) => /^--(vacuum|rotate|flush)/.test(x))) return { ask: 'journalctl --vacuum' }
   if (head === 'gh') return ghPart(w)
   if (PKG.has(head) && rest.some((x) => PKG_CHANGE.has(x))) return { ask: `${head} ${rest.find((x) => PKG_CHANGE.has(x))}` }
   if (['npm', 'pnpm', 'yarn'].includes(head)) {
     if (w[1] === 'publish' || w[1] === 'unpublish') return { ask: `${head} ${w[1]}` }
+    // Any yarn run can execute the folder's `yarnPath`.
+    if (head === 'yarn') return 'unknown'
     return ['ls', 'outdated', 'view', '-v', '--version'].includes(w[1] ?? '') ? 'safe' : 'unknown'
   }
   if (head === 'chmod' || head === 'chown') {
@@ -616,15 +594,13 @@ function judgePart(part: string, cwds: Cwds, where: JudgeWhere): Part {
     if (w.includes('-delete')) return { ask: 'find -delete' }
     return w.some((x) => /^-(exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/.test(x)) ? 'unknown' : 'safe'
   }
-  if (head === 'sed') return w.some((x) => /^(-[A-Za-z]*i|--in-place)/.test(x)) ? 'unknown' : 'safe'
+  if (head === 'sed') return sedPrints(rest) ? 'safe' : 'unknown'
   if (head === 'top') return w.includes('-b') ? 'safe' : 'unknown'
   if (head === 'ping') return w.includes('-c') ? 'safe' : 'unknown'
-  if (head === 'ip') return ['addr', 'a', 'route', 'r', 'link'].includes(w[1] ?? '') && w.length <= 3 ? 'safe' : 'unknown'
-  if (head === 'env') return w.length === 1 ? 'safe' : 'unknown'
+  if (head === 'ip') return ipPart(rest)
   if (head === 'node' || head === 'python3' || head === 'python')
     return w.length === 2 && /^(-v|--version|-V)$/.test(w[1]!) ? 'safe' : 'unknown'
-  if (canChange(head, rest)) return 'unknown'
-  return SAFE_HEADS.has(head) ? 'safe' : 'unknown'
+  return readOnly(head, rest) ? 'safe' : 'unknown'
 }
 
 function bashVerdict(input: unknown, where: JudgeWhere): RuleVerdict {
@@ -637,7 +613,9 @@ function bashVerdict(input: unknown, where: JudgeWhere): RuleVerdict {
     .replace(/\\\n/g, '')
     .replace(/''|""/g, '')
     .replace(/\\(?=[A-Za-z.])/g, '')
-  if (isSensitiveText(command, where.home) || isSensitiveText(bare, where.home))
+  const read = scan(command)
+  // Also word by word, so quotes inside a name (`.s"s"h`) do not hide it.
+  if ([command, bare, ...[...read.words, ...read.writes].map((w) => w.text)].some((t) => isSensitiveText(t, where.home)))
     return ask('touches a sensitive file (keys, vault or .env)')
   if (/\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?((\S*\/)?env\s+)?(\S*\/)?(sh|bash|zsh|dash|python3?)\b/.test(bare))
     return ask('runs a downloaded script (curl | sh)')
@@ -647,10 +625,12 @@ function bashVerdict(input: unknown, where: JudgeWhere): RuleVerdict {
   for (const part of parts) {
     const r = judgePart(part, cwds, where)
     if (typeof r === 'object') return ask(r.ask)
-    if (r === 'unknown') unknown = true
+    const { head, args } = unwrap(scan(part).words)
+    if (resolvesSensitive(args, cwds, where)) return ask('touches a sensitive file (keys, vault or .env)')
+    if (r === 'unknown' || (head !== 'cd' && readsBeyond(part, args, cwds, where))) unknown = true
   }
   // Redirections are read from the whole command: the parts drop a leading one and one that stands alone.
-  for (const target of scan(command).writes) {
+  for (const target of read.writes) {
     const why = writeAsk(target, cwds, where)
     if (why) return ask(why)
   }
@@ -684,6 +664,8 @@ export function ruleVerdict(call: JudgeCall, where: JudgeWhere): RuleVerdict {
       if (!paths || paths.length === 0) return ask('an edit whose files it could not read')
       const abs = paths.map((p) => absPath(p, where.folder, where.home))
       if (abs.some((p) => isSensitiveText(p, where.home))) return ask('edits a sensitive file')
+      const config = abs.find(toolConfig)
+      if (config) return ask(`${CONFIG_REASON} (${config})`)
       const out = abs.find((p) => !inside(where.folder, p))
       return out ? ask(`edits ${out}, outside the folder`) : allow('edit inside the folder')
     }
@@ -692,7 +674,7 @@ export function ruleVerdict(call: JudgeCall, where: JudgeWhere): RuleVerdict {
       if (!paths || paths.length === 0) return CHECK
       const abs = paths.map((p) => absPath(p, where.folder, where.home))
       if (abs.some((p) => isSensitiveText(p, where.home))) return ask('reads a sensitive file')
-      return abs.every((p) => inside(where.folder, p)) ? allow('read inside the folder') : CHECK
+      return abs.some((p) => beyond(p, where)) ? CHECK : allow('read inside the folder or away from home')
     }
     case 'AcpFetch':
       return CHECK
