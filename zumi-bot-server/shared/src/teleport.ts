@@ -89,6 +89,7 @@ export function teleportRefusal(m: ChatMeta): string | null {
   return null
 }
 export const CARRIED_KEYS = [
+  'private',
   'agentName',
   'title',
   'titlePending',

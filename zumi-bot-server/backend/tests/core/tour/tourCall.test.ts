@@ -31,7 +31,7 @@ const input = { chat: '<user id="u1">Do it</user>', diff: diff.text, leftOut: di
 
 test.skipIf(process.platform === 'win32')('a run answers with stops that validate, and reports its cost', async () => {
   const onCost = vi.fn()
-  const raw = await runTour({ bin: await bin(), cwd: dir, input, signal: new AbortController().signal, onCost })
+  const raw = await runTour({ source: 'open', bin: await bin(), cwd: dir, input, signal: new AbortController().signal, onCost })
   const got = validateTour(raw, { hunks: diff.hunks, messages: ['u1'] })!
   expect(got.stops.map((s) => [s.layer, s.why])).toEqual([
     ['core', 'The first message asks for it.'],
@@ -44,9 +44,11 @@ test.skipIf(process.platform === 'win32')('a run answers with stops that validat
 test.skipIf(process.platform === 'win32')('a failed answer is null, and an abort ends the wait at once', async () => {
   const claude = await bin()
   const env = (over: Record<string, string>): NodeJS.ProcessEnv => ({ ...process.env, ...over })
-  expect(await runTour({ bin: claude, cwd: dir, env: env({ FAKE_TOUR: 'fail' }), input, signal: new AbortController().signal })).toBeNull()
+  expect(
+    await runTour({ source: 'open', bin: claude, cwd: dir, env: env({ FAKE_TOUR: 'fail' }), input, signal: new AbortController().signal })
+  ).toBeNull()
   const ctl = new AbortController()
-  const slow = runTour({ bin: claude, cwd: dir, env: env({ FAKE_TOUR_MS: '60000' }), input, signal: ctl.signal })
+  const slow = runTour({ source: 'open', bin: claude, cwd: dir, env: env({ FAKE_TOUR_MS: '60000' }), input, signal: ctl.signal })
   setTimeout(() => ctl.abort(), 100)
   expect(await slow).toBeNull()
 })

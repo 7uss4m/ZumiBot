@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import type { ChatStore } from '../store/chatStore'
 import { catchUpInput, type CatchUpInput } from './catchUp'
 
@@ -25,7 +26,7 @@ export class CatchUps {
   async get(chatId: string, since: number): Promise<string | null> {
     if (this.closed) return null
     const meta = await this.d.store.get(chatId)
-    if (!meta) return null
+    if (!meta || chatSource(meta) === 'private') return null
     const input = catchUpInput(meta, await this.d.store.loadItems(chatId), since)
     if (!input || this.closed) return null
     const key = `${chatId}\n${since}\n${input.last}`

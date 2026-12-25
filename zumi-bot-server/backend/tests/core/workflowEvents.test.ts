@@ -315,3 +315,13 @@ describe('emit', () => {
     expect(logs).toHaveLength(1)
   })
 })
+
+it('private reply triggers leave private text out and keep ordinary replies', async () => {
+  workflows = [wf('a', { kind: 'reply', filters: [] })]
+  meta.c1 = chatMeta({ private: true })
+  await d.emit(reply({ reply: 'private-trigger-secret' }))
+  meta.c1 = chatMeta()
+  await d.emit(reply({ reply: 'ordinary-trigger-text' }))
+  expect(JSON.stringify(started)).not.toContain('private-trigger-secret')
+  expect(JSON.stringify(started)).toContain('ordinary-trigger-text')
+})

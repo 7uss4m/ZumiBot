@@ -3,6 +3,7 @@ import { displayName } from '@zumibot/shared/frontmatter'
 import type { AgentSummary } from '@zumibot/shared/types'
 import {
   SPEECH_MODELS,
+  SPEECH_PREVIEW_TEXT,
   SPEECH_SPEEDS,
   SPEECH_VOICES,
   TALK_PHRASES_MAX,
@@ -37,7 +38,7 @@ const MODEL_COPY: Record<SpeechModel, string> = {
   'elevenlabs/eleven-multilingual-v2': 'Multilingual v2: more natural, $80 per million characters'
 }
 const PREVIEW_ID = 'settings-speech-preview'
-const PREVIEW_TEXT = 'Hi, this is how your agents will sound when a reply is read aloud. مرحبا، هكذا ستبدو الردود.'
+const PREVIEW_TEXT = SPEECH_PREVIEW_TEXT
 const voiceName = (v: string): string => v.charAt(0).toUpperCase() + v.slice(1)
 
 const CHECK_COPY: Record<Exclude<VoiceCheck, { ok: true }>['reason'], string> = {

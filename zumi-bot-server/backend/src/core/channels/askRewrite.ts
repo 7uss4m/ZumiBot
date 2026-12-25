@@ -217,6 +217,7 @@ export function checkAsk(a: AskAnswer, o: { request: string; link: string; agent
 }
 
 export function runAsk(o: {
+  source: 'private' | 'open'
   bin: string
   cwd: string
   env?: NodeJS.ProcessEnv
@@ -224,6 +225,7 @@ export function runAsk(o: {
   signal: AbortSignal
   onCost?(c: RunCost, id: string | null): void
 }): Promise<AskAnswer | null> {
+  if (o.source === 'private') return Promise.resolve(null)
   return runJsonCall({
     ...o,
     args: askArgs(o.input.agents.map((a) => a.name)),

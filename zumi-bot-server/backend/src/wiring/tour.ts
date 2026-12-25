@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import type { GitChangesService } from '../core/git/changes'
 import type { ItemsFeed } from '../rpc/itemsFeed'
 import type { ChatStore } from '../core/store/chatStore'
@@ -32,6 +33,7 @@ export function wireTour(ctx: Pick<WiringContext, 'home' | 'broadcast' | 'now'>,
       await runEnv.ready()
       // No tools and no session: the home folder is only where the call starts.
       return runTour({
+        source: chatSource(await needs.chats.get(chatId)),
         bin,
         cwd: ctx.home,
         env: runEnv.env(),

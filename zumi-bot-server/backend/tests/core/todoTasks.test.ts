@@ -26,7 +26,7 @@ import {
   type CardAsk,
   type TodoComment
 } from '@zumibot/shared/todos'
-import { bridgeRefusal, commentAskRefusal, engineCaps } from '@zumibot/shared/engine'
+import { LOCAL_REFUSALS, bridgeRefusal, commentAskRefusal, engineCaps } from '@zumibot/shared/engine'
 import { CommentAsks, finalReply, type CommentAsksDeps } from '../../src/core/todos/commentAsks'
 import type { RouteInput, RoutedAsk } from '../../src/core/todos/commentRouting'
 import { parseTodoCall } from '../../src/core/todos/todoTools'
@@ -494,6 +494,31 @@ describe('TaskCards', () => {
     })
     await expect(capped.assign(id, 'builder', '/w')).rejects.toThrow(bridgeRefusal('claude', 'builder'))
     agents.splice(-2, 2)
+  })
+
+  it('a Local agent takes a card only once it has the simple card tools', async () => {
+    const id = await newCard()
+    const loc: AgentSummary = {
+      filePath: '/a/loc.md',
+      name: 'loc',
+      description: '',
+      color: null,
+      icon: null,
+      error: null,
+      builtIn: false,
+      provider: 'local'
+    }
+    agents.push(loc)
+    try {
+      await expect(cards.assign(id, 'loc', '/w')).rejects.toThrow(LOCAL_REFUSALS.card)
+      expect((await item(id)).assignee).toBeUndefined()
+      agents[agents.length - 1] = { ...loc, localTools: 'core' }
+      await cards.assign(id, 'loc', '/w')
+      expect((await item(id)).assignee).toBe('loc')
+      await expect(cards.setNightAttempts(id, ['builder', 'loc'], '/w')).rejects.toThrow(LOCAL_REFUSALS.userOnly('loc'))
+    } finally {
+      agents.pop()
+    }
   })
 
   it('a card whose agent moved to such an engine since is refused at To do, before a chat is made', async () => {
@@ -1032,6 +1057,21 @@ describe('CommentAsks', () => {
     return (await svc.list(null)).items.at(-1)!.id
   }
 
+  it('private comment replies stay off the shared board while ordinary replies arrive', async () => {
+    const privateId = await card()
+    await store.create('work-assistant', '/a', { private: true, cardComments: { todoId: privateId } })
+    // The user's own comment is kept; the private chat is not asked.
+    await asks.comment(privateId, '@work-assistant PRIVATE_COMMENT', null)
+    expect((await item(privateId)).comments?.some((c) => c.text.includes('PRIVATE_COMMENT'))).toBe(true)
+    await svc.userAdd('Ordinary comment card', listChat)
+    const openId = (await svc.list(null)).items.at(-1)!.id
+    replyWith = 'OPEN_COMMENT'
+    await asks.comment(openId, '@work-assistant ordinary', null)
+    await vi.waitFor(async () => expect((await item(openId)).comments?.some((c) => c.text.includes('OPEN_COMMENT'))).toBe(true))
+    expect(JSON.stringify(sent)).not.toContain('PRIVATE_COMMENT')
+    expect(JSON.stringify(await item(openId))).toContain('OPEN_COMMENT')
+  })
+
   describe('routing', () => {
     const writer: AgentSummary = {
       filePath: '/a/writer.md',
@@ -1069,6 +1109,14 @@ describe('CommentAsks', () => {
       return { answer: () => gate, go }
     }
     const routingOf = async (id: string, n = 0) => (await item(id)).comments![n]!.routing
+
+    it('a private card is never routed: the agents it names are asked as they are', async () => {
+      const id = await card()
+      await store.create('work-assistant', '/a', { private: true, cardComments: { todoId: id } })
+      await routed(() => []).comment(id, '@writer look', null)
+      expect(inputs).toEqual([])
+      expect((await item(id)).comments![0]).toMatchObject({ asked: ['writer'] })
+    })
 
     it('stores the comment at once, picking, and fills in who it asks when the routing call answers', async () => {
       const id = await card()
@@ -1274,6 +1322,28 @@ describe('CommentAsks', () => {
     expect(sent).toEqual([])
     await asks.comment(id, '@gem please look', null)
     await vi.waitFor(async () => expect((await item(id)).comments).toHaveLength(2))
+  })
+
+  it('refuses a mention of a Local agent, whatever its tools: its chat is private and the board is not', async () => {
+    agents.push({
+      filePath: '/a/loc.md',
+      name: 'loc',
+      description: '',
+      color: null,
+      icon: null,
+      error: null,
+      builtIn: false,
+      provider: 'local',
+      localTools: 'core'
+    })
+    try {
+      const id = await card()
+      await expect(asks.comment(id, '@loc please look', null)).rejects.toThrow(commentAskRefusal('local', 'loc'))
+      expect((await item(id)).comments ?? []).toEqual([])
+      expect(sent).toEqual([])
+    } finally {
+      agents.pop()
+    }
   })
 
   it("a reply with no mention goes on with the thread's agent; one that names another asks only that one", async () => {

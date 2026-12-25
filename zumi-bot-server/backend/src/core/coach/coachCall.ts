@@ -183,6 +183,7 @@ export function parseCoach(stdout: string): CoachLesson[] | null {
 }
 
 export function runCoach(o: {
+  source: 'private' | 'open'
   bin: string
   cwd: string
   env?: NodeJS.ProcessEnv
@@ -190,6 +191,7 @@ export function runCoach(o: {
   signal: AbortSignal
   onCost?(cost: RunCost, id: string | null): void
 }): Promise<CoachLesson[] | null> {
+  if (o.source === 'private') return Promise.resolve(null)
   return runJsonCall({
     ...o,
     args: coachArgs(),

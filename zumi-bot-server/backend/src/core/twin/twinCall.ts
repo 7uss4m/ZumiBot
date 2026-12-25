@@ -27,6 +27,7 @@ export function twinArgs(): string[] {
 
 /** One twin decision: no tools, no session; the home folder is only where the call starts. */
 export function runTwin(o: {
+  source: 'private' | 'open'
   bin: string
   cwd: string
   env?: NodeJS.ProcessEnv
@@ -34,7 +35,9 @@ export function runTwin(o: {
   signal: AbortSignal
   onCost?(cost: RunCost, id: string | null): void
 }): Promise<TwinVerdict | null> {
+  if (o.source === 'private') return Promise.resolve(null)
   return runJsonCall({
+    source: o.source,
     bin: o.bin,
     cwd: o.cwd,
     env: o.env,

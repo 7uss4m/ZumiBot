@@ -4,8 +4,10 @@ import {
   forgetChatInLayout,
   parseLayout,
   pinChat,
+  placeAfterInLayout,
   placeFirstInSection,
   renameAgentInLayout,
+  swapInLayout,
   unpinChat
 } from '../src/sidebarLayout'
 
@@ -98,5 +100,27 @@ describe('layout edits the server makes', () => {
 
   it('placeFirstInSection leaves the layout as it is when the section is gone', () => {
     expect(placeFirstInSection(l, 'deleted', 'group:new')).toBe(l)
+  })
+})
+
+describe('placeAfterInLayout and swapInLayout', () => {
+  const l = {
+    sections: [{ id: 's1', name: 'Work', collapsed: false, items: ['a', 'b'] }],
+    unassigned: ['c', 'd'],
+    pinned: []
+  }
+
+  it('puts a copy right after its source, in a section or outside', () => {
+    expect(placeAfterInLayout(l, 'a2', 'a').sections[0].items).toEqual(['a', 'a2', 'b'])
+    expect(placeAfterInLayout(l, 'c2', 'c').unassigned).toEqual(['c', 'c2', 'd'])
+  })
+
+  it('changes nothing when the source was never placed', () => {
+    expect(placeAfterInLayout(l, 'x2', 'x')).toEqual(l)
+  })
+
+  it('swaps an id for another in place', () => {
+    expect(swapInLayout(l, 'b', 'z').sections[0].items).toEqual(['a', 'z'])
+    expect(swapInLayout(l, 'x', 'z')).toEqual(l)
   })
 })

@@ -1,3 +1,5 @@
+import { LOCAL_TEXT, type LocalTools } from '@zumibot/shared/localModels'
+import { chatSource, isPrivateChat, privateRefusal, privateTitle } from '@zumibot/shared/privateChat'
 import { movedNoteText } from '@zumibot/shared/teleport'
 import type {
   AgentRule,
@@ -93,6 +95,7 @@ import { acpRememberable } from '../acp/acpTools'
 import type { LaunchCheck } from '../acp/launchTrust'
 import { ACP_TEXT, refusedArg, type AcpLaunch, type AcpSessionOffer } from '@zumibot/shared/acp'
 import { aguiEngine, type AguiEngine } from '../engines/aguiEngine'
+import { localEngine, type LocalEngineDeps, type LocalTurnConfig } from '../engines/localEngine'
 import type { AguiRunOptions } from '../agui/aguiRunner'
 import { checkUrl } from '../agui/aguiEndpoint'
 import { aguiMessages, foreignHistory, type AguiMessage } from '../agui/aguiMessages'
@@ -571,6 +574,9 @@ export interface ChatServiceDeps {
     run(o: AguiRunOptions): RunHandle
     thread: { load(chatId: string): Promise<AguiThread | null>; save(chatId: string, t: AguiThread): Promise<void> }
   }
+  // Local agents' runs (local-models.md): the Claude CLI on a model of this machine. definitionOf reads the agent file per attempt,
+  // null once it is no longer a Local agent's. Absent: a Local agent never runs, and never falls back to a Claude run.
+  local?: Omit<LocalEngineDeps, 'caps'> & { definitionOf(agent: string): Promise<LocalDefinition | null> }
 }
 
 /** Shown when a cut run's `init` reports the session it resumed: the CLI ignored --fork-session. A Codex run says CODEX_REFUSALS.forkIgnored. */
@@ -659,12 +665,22 @@ function windowOf(windows: Record<string, number>, model: string | null): number
   return all.length === 1 ? all[0][1] : undefined
 }
 
+/** What a Local run takes from its agent's file. */
+export interface LocalDefinition {
+  description: string
+  body: string
+  model: string | null
+  tools: LocalTools
+  context: number | null
+}
+
 const CLI_NOT_FOUND = 'Claude CLI not found. Set its path in the banner at the top of the window.'
 // Each engine's own fixed sentences, so a new engine must write its own rather than inherit Claude's. The ACP sentence names the
 // agent's own command, since every ACP agent has one.
 function notFoundText(engine: Engine, command: string): string {
   switch (engine) {
     case 'claude':
+    case 'local': // the same CLI
       return CLI_NOT_FOUND
     case 'codex':
       return CODEX_REFUSALS.notFound
@@ -688,7 +704,8 @@ export const FORK_IGNORED_TEXT: Record<Engine, (version: string | undefined) => 
   agy: () => ACP_TEXT.forkIgnored,
   grok: () => ACP_TEXT.forkIgnored,
   acp: () => ACP_TEXT.forkIgnored,
-  'ag-ui': () => AGUI_TEXT.forkIgnored
+  'ag-ui': () => AGUI_TEXT.forkIgnored,
+  local: FORK_IGNORED
 }
 /**
  * Whether a planned reseed (Edit, Resend, Fork, a version switch, a `seed` next) is news the chat tells (`expired`). A remote
@@ -696,7 +713,7 @@ export const FORK_IGNORED_TEXT: Record<Engine, (version: string | undefined) => 
  * server's own: the new thread starts with state `{}` and nothing open (Rulings 3), so a server that kept state or history per
  * thread starts over, which the chat cannot show either way. A Record, so a new engine decides.
  */
-const RESEED_IS_NEWS: Record<Engine, boolean> = { claude: true, codex: true, agy: true, grok: true, acp: true, 'ag-ui': false }
+const RESEED_IS_NEWS: Record<Engine, boolean> = { claude: true, codex: true, agy: true, grok: true, acp: true, 'ag-ui': false, local: true }
 /**
  * How each engine compacts: Claude and Codex have native compaction (`/compact`, `thread/compact/start`); Antigravity,
  * Grok, ACP and AG-UI emulate it with a summarization turn whose summary seeds the next session.
@@ -707,7 +724,8 @@ const COMPACT_MODE: Record<Engine, 'native' | 'emulated'> = {
   agy: 'emulated',
   grok: 'emulated',
   acp: 'emulated',
-  'ag-ui': 'emulated'
+  'ag-ui': 'emulated',
+  local: 'native'
 }
 export const isEmulatedCompact = (engine: Engine): boolean => COMPACT_MODE[engine] === 'emulated'
 /**
@@ -725,7 +743,8 @@ const PAUSE_CANCELS: Record<Engine, boolean> = {
   agy: true,
   grok: true,
   acp: true,
-  'ag-ui': true
+  'ag-ui': true,
+  local: false
 }
 
 const keptCompact = (compact: CompactSummary | undefined, items: readonly ChatItem[]): CompactSummary | undefined =>
@@ -985,6 +1004,7 @@ export class ChatService {
   private readonly grok: GrokEngine | null
   private readonly acp: AcpEngine | null
   private readonly agui: AguiEngine | null
+  private readonly local: EngineAdapter<LocalTurnConfig> | null
 
   constructor(private d: ChatServiceDeps) {
     const claudeBase = { caps: () => this.caps('claude'), locate: () => d.locate() }
@@ -1042,6 +1062,7 @@ export class ChatService {
           run: (o) => agui.run({ ...o, allowLocal: agui.allowLocal })
         })
       : null
+    this.local = d.local ? localEngine({ ...d.local, caps: () => this.caps('local') }) : null
   }
 
   /**
@@ -1073,6 +1094,12 @@ export class ChatService {
     if (def.provider !== 'acp' || acp.trust(agent, def.launch) !== 'ok') return { error: ACP_TEXT.untrusted }
     const bin = await acp.locate(def.launch.command).catch(() => null)
     return bin ? { bin, launch: def.launch, body: def.body } : { error: notFoundText('acp', def.launch.command) }
+  }
+
+  /** Whether a Local chat gets ZumiBot's to-do tools, the only bridge it ever has: a card's chat whose agent may use tools. */
+  private async localTodos(meta: Pick<ChatMeta, 'agentName' | 'task'>): Promise<boolean> {
+    if (!meta.task) return false
+    return (await this.d.local?.definitionOf(meta.agentName).catch(() => null))?.tools === 'core'
   }
 
   private engineOf(agent: string): Promise<Engine> {
@@ -1121,6 +1148,7 @@ export class ChatService {
   private pauseReady(engine: Engine): boolean {
     switch (engine) {
       case 'claude':
+      case 'local':
         return !!this.d.tmp && !!this.d.pauseHook
       case 'codex':
         return !!this.d.tmp && !!this.d.codexPauseHook && this.caps('codex').pause
@@ -2407,7 +2435,9 @@ export class ChatService {
     // A Run's result never titles the chat: the user did not write it.
     const title =
       meta.title === '' && !run
-        ? { title: makeTitle(text.trim() ? text : titleFallback(attachments, picks)), titlePending: true as const }
+        ? meta.private
+          ? { title: privateTitle(text) || makeTitle(titleFallback(attachments, picks)) || 'New chat', titlePending: undefined }
+          : { title: makeTitle(text.trim() ? text : titleFallback(attachments, picks)), titlePending: true as const }
         : {}
     await this.runTurn(chatId, r, meta, {
       history,
@@ -2501,6 +2531,8 @@ export class ChatService {
     if (isGroup(loaded)) throw new Error('A group room compacts a member through the room')
     let meta: ChatMeta = (await this.returnToClaude(chatId, loaded)) ?? loaded
     const engine = await this.chatEngineOf(meta)
+    const refusal = privateRefusal(meta, engine)
+    if (refusal) throw new Error(refusal)
     const caps = this.caps(engine)
     if (!caps.compact) throw new Error(capRefusal(engine, 'compact'))
     // A session the other engine made is nothing this CLI can compact.
@@ -2653,7 +2685,9 @@ export class ChatService {
         }
         throw e
       })
-      const bridges = this.caps(engine).bridges
+      const refusal = privateRefusal(meta, engine)
+      if (refusal) throw new Error(refusal)
+      const bridges = engine === 'local' ? await this.localTodos(meta) : this.caps(engine).bridges
       // The one place every path (send, edit, resend, routine, workflow step) goes through: an agent without ZumiBot's to-do
       // tools is never asked for to-dos. Thrown here, it is this turn's error item and nothing runs.
       if (asksTodos(user) && !bridges) throw new Error(todoRefusal(engine, meta.agentName))
@@ -2674,6 +2708,14 @@ export class ChatService {
         const skill = await this.d.codexSkill?.(meta.cwd, meta.agentName, user.command.name)
         if (!skill) throw new Error(`Codex has no $${user.command.name} skill any more`)
         skills = [skill]
+      }
+      // For good, and before anything of this turn is stored or read: from here no hosted model sees the chat (private chats,
+      // local-models.md). A mark that can't be written ends the turn.
+      if (engine === 'local' && !isPrivateChat(meta)) {
+        const marked = await store.patchInPlace(chatId, () => ({ private: true }))
+        if (!marked) throw new Error(`Chat not found: ${chatId}`)
+        meta = marked
+        push({ chatId, kind: 'meta', meta })
       }
       // A Claude command reads as one only at the start of the message, so a reply's quote goes after it (messagePrompt).
       const { noted, blocks } = await messagePrompt(user, history, meta.agentName, bridges, pathOf)
@@ -2697,7 +2739,7 @@ export class ChatService {
       pushItems(false)
       // Only for a message the user typed (an edit and a resend too), never a routine's, a workflow's or another agent's ask.
       // Never for a website visitor: the call costs money outside the embed's own cap (website-embed.md).
-      const acknowledge = meta.embed ? undefined : this.d.acknowledge
+      const acknowledge = meta.embed || meta.private ? undefined : this.d.acknowledge
       if (acknowledge && !t.extra?.auto && user.from === undefined && !user.run) {
         const userId = user.id
         acknowledge({
@@ -2749,6 +2791,12 @@ export class ChatService {
         // A hand pick only: a command's Claude model is not one this agent advertised.
         case 'acp': {
           const pick = engineChatModel('acp', meta)
+          model = pick !== undefined ? { run: pick } : {}
+          break
+        }
+        // Nor a Local agent's: a model picked by hand, else the agent file's.
+        case 'local': {
+          const pick = engineChatModel('local', meta)
           model = pick !== undefined ? { run: pick } : {}
           break
         }
@@ -2876,14 +2924,25 @@ export class ChatService {
   async agentTurn(chatId: string, r: Running, spec: TurnSpec, ref: ItemsRef): Promise<TurnResult> {
     const { store, push, now, newId } = this.d
     const engine: Engine = spec.engine ?? 'claude'
+    const current = await store.get(chatId)
+    if (current) {
+      const refusal = privateRefusal(current, engine)
+      if (refusal) throw new Error(refusal)
+    }
     // A visitor's chat runs on the embed spec alone; anything short of a full spec on a Claude agent refuses the turn.
     const embedRun = await this.embedRunOf(chatId, engine)
     const embed = embedRun.spec
     const embedRefusal = embedRun.refusal
+    // The two engines that run the Claude CLI, for what depends on the CLI itself: its session log, hooks, temp folder and flags.
+    const claudeCli = engine === 'claude' || engine === 'local'
     // None of ZumiBot's bridges, desktop, processes, memory, file tracking or keep-warm pings reach a visitor's run.
     const caps = embed
       ? { ...this.caps(engine), bridges: false, desktop: false, processes: false, memory: false, files: false, keepWarm: false }
-      : this.caps(engine)
+      : engine === 'local'
+        ? { ...this.caps(engine), bridges: false }
+        : this.caps(engine)
+    // The to-do bridge apart from the others: it is the one a Local chat may have.
+    const todos = engine === 'local' ? current !== null && (await this.localTodos(current)) : caps.bridges
     // The embed's agent as it is now, not the one the chat was made under (the owner may have changed it since).
     if (embed) spec = { ...spec, agentName: embed.agent, extraArgs: embed.extraArgs, disallowedTools: embed.disallowedTools }
     // Without rewinds (ACP has no fork at a point) a cut point starts a fresh session from the history instead, as in Phase 1:
@@ -3024,7 +3083,7 @@ export class ChatService {
         if (steersClosed || forkIgnored !== undefined || r.reason !== null) return false
         if (needsAttachmentDir(task.attachments) && !hasDir) return false
         const user = steeredItem(task, task.ts)
-        const { noted, blocks } = await messagePrompt(user, ref.get(), spec.agentName, caps.bridges, (a) => this.d.files.pathOf(chatId, a))
+        const { noted, blocks } = await messagePrompt(user, ref.get(), spec.agentName, todos, (a) => this.d.files.pathOf(chatId, a))
         const content = withImages(noted, blocks)
         if (steersClosed || r.reason !== null) return false
         // Stored before it is written: the CLI may echo it back before this resolves.
@@ -3529,7 +3588,14 @@ export class ChatService {
         tap?.decided(requestId, twin ? { kind: 'answeredByTwin' } : { kind: 'approvedByUser', scope: 'once' }, { answers })
         spec.onAnswered?.()
         // Only the user's own answers teach the twin, never its own.
-        if (!twin) this.d.twin?.learn(ruleAgent(), p.input, answers)
+        if (!twin) {
+          void store
+            .get(chatId)
+            .then((meta) => {
+              if (chatSource(meta) === 'open') this.d.twin?.learn(ruleAgent(), p.input, answers)
+            })
+            .catch(() => {})
+        }
       } else if (twin) {
         // The CLI is gone: nothing was sent, so the twin's answer never counted.
         if (twin.state === 'answered') this.d.twin?.dropped(twin.entry, 'The reply ended before the answer was sent.')
@@ -3605,7 +3671,7 @@ export class ChatService {
     // agent has read a single block, and it must still get to write its status.
     // Claude's hook is a --settings; Codex's a hook on the app-server's argv (codexHooks below), so only while its cap is on.
     const claudePause =
-      !spec.compact && !embed && engine === 'claude' && this.d.pauseHook && this.d.tmp
+      !spec.compact && !embed && claudeCli && this.d.pauseHook && this.d.tmp
         ? { settings: this.d.pauseHook.settings, flag: this.d.tmp.pauseFlagOf(chatId) }
         : null
     const codexPause =
@@ -3621,7 +3687,7 @@ export class ChatService {
     let round: { message: string | null; sawResult: boolean; blocked: boolean } | null = null
     let blockedNow = false // this event was a call the hook blocked: the only event that may reach the cap
     // Every main run, not a Compact (it runs no tools); the CLI keeps only the last --settings, so buildArgs merges them into one.
-    const vaultGuard = !spec.compact && engine === 'claude' ? this.d.vaultGuard : undefined
+    const vaultGuard = !spec.compact && claudeCli ? this.d.vaultGuard : undefined
     // Codex's: the same main runs, as hooks on the app-server's argv. Codex skips an untrusted hook silently, so the runner ends a
     // run before any thread unless codex lists them trusted; only then may the agent's API keys be in its env.
     const codexVault =
@@ -3747,13 +3813,18 @@ export class ChatService {
         saveAndPush(false)
         pushApprovals(isHostDesktopTool(req.toolName))
         if (this.d.approvalRisk && !desktopTool(req.toolName)) {
-          this.d
-            .approvalRisk(chatId, {
-              toolName: req.toolName,
-              input: riskInput(req.toolName, shownInput),
-              description: null,
-              reason: null
-            })
+          store
+            .get(chatId)
+            .then((meta) =>
+              isPrivateChat(meta)
+                ? null
+                : this.d.approvalRisk!(chatId, {
+                    toolName: req.toolName,
+                    input: riskInput(req.toolName, shownInput),
+                    description: null,
+                    reason: null
+                  })
+            )
             .then(
               (risk) => {
                 if (!risk || !slot.pending.has(requestId)) return
@@ -3877,7 +3948,9 @@ export class ChatService {
           // Never on Codex: its one entry is the turn's own id, sent as the turn ends, so the turn's end stamp is its only cut point.
           addAssistant(
             e.text,
-            engine === 'claude' && typeof wantedSession === 'string' && tip !== null ? { session: wantedSession, at: tip } : undefined
+            claudeCli && typeof wantedSession === 'string' && tip !== null
+              ? { session: wantedSession, at: tip, ...engineField(engine) }
+              : undefined
           )
           saveAndPush(true)
           break
@@ -4202,13 +4275,18 @@ export class ChatService {
             // A question or a plan runs nothing, so it has no risk to guess; a delete's card already names exactly what goes.
             if (this.d.approvalRisk && !askEveryTime && !browserTool(e.toolName)) {
               const { requestId } = e
-              this.d
-                .approvalRisk(chatId, {
-                  toolName: e.toolName,
-                  input: riskInput(e.toolName, shownInput),
-                  description: shownText(e.description),
-                  reason: shownText(e.reason)
-                })
+              store
+                .get(chatId)
+                .then((meta) =>
+                  isPrivateChat(meta)
+                    ? null
+                    : this.d.approvalRisk!(chatId, {
+                        toolName: e.toolName,
+                        input: riskInput(e.toolName, shownInput),
+                        description: shownText(e.description),
+                        reason: shownText(e.reason)
+                      })
+                )
                 .then(
                   (risk) => {
                     // Too late once answered: the guess only helps while the user decides.
@@ -4322,7 +4400,7 @@ export class ChatService {
         case 'compacted':
           // Codex never reports the size after a compaction (and the one before is 0 in a compaction's own process), so its
           // meter names none rather than "0 → 0".
-          saveContext({ used: null, window, ...(engine === 'claude' ? { compacted: { pre: e.pre, post: e.post } } : {}), at: now() })
+          saveContext({ used: null, window, ...(claudeCli ? { compacted: { pre: e.pre, post: e.post } } : {}), at: now() })
           break
         case 'compacting':
           if (spec.setCompacting) later(() => spec.setCompacting!(e.on))
@@ -4599,6 +4677,9 @@ export class ChatService {
           }
         }
         if (r.reason) return { exitCode: null, signal: null, stderr: '', spawnError: null, result: null, stopped: true }
+        const localOwn = engine === 'local' ? ((await this.d.local?.definitionOf(spec.agentName).catch(() => null)) ?? null) : null
+        if (engine === 'local' && localOwn === null)
+          return { exitCode: null, signal: null, stderr: '', spawnError: LOCAL_TEXT.failed, result: null, stopped: false }
         // An ACP agent's launch, read and checked on every attempt (a reseed too), so an edit outside Agent Studio between two
         // attempts is refused as well. Its refusal ends the attempt before anything is spawned.
         let acpOwn: { bin: string; launch: AcpLaunch; body: string } | null = null
@@ -4635,14 +4716,13 @@ export class ChatService {
             ? await this.runConfigOf(spec.agentName)
             : NO_RUN_CONFIG
         const ownMcp: OwnMcpSpecs =
-          !embed && !spec.compact && !emulatedCompact && engine !== 'claude' && engine !== 'ag-ui'
-            ? await this.ownMcpOf(spec.agentName)
-            : NO_OWN_MCP
+          !embed && !spec.compact && !emulatedCompact && !claudeCli && engine !== 'ag-ui' ? await this.ownMcpOf(spec.agentName) : NO_OWN_MCP
         const ownEnv = Object.keys(own.env).length > 0 ? own.env : undefined
         // The rules the user granted after Auto's classifier refused a call, read per attempt so a grant applies from the next turn.
         // Main runs only (a Compact runs no tools; side runs build from the base, not from this spawn). The agent is the room member's.
         // A visitor's run always asks, and ZumiBot denies every ask: never the server's Auto or a chat's own mode.
-        const runModeNow = embed ? 'manual' : runMode(this.d.permissionMode, spec.permissionMode)
+        // A Local run always asks too: Auto's classifier is a hosted model, and a small model's calls need an eye on them.
+        const runModeNow = embed || engine === 'local' ? 'manual' : runMode(this.d.permissionMode, spec.permissionMode)
         const allowArgs =
           engine === 'claude' && !spec.compact && !embed
             ? allowSettingsArgs(
@@ -4657,7 +4737,7 @@ export class ChatService {
         // On every attempt, used or not: tools that come and go between turns would change the cached prompt prefix.
         // The owner's agent is read per call, so a room member renamed mid-turn acts under its new name.
         // None for an engine without `bridges` (remote) or an emulated compaction (tool-less, fresh session afterward).
-        if (caps.bridges && !emulatedCompact) todo = this.todoTurn({ chatId, agent: ruleAgent, turn: todoKey, label: turnLabel })
+        if (todos && !emulatedCompact) todo = this.todoTurn({ chatId, agent: ruleAgent, turn: todoKey, label: turnLabel })
         todoBridged = todo !== null
         for (const value of [todo?.env.ZUMIBOT_TODOS_CAPABILITY, todo?.env.ZUMIBOT_TODOS_IPC])
           if (value) privateValues.set(value, '[private browser value]')
@@ -4801,6 +4881,9 @@ export class ChatService {
             case 'ag-ui':
               keyEnv = undefined
               break
+            case 'local':
+              keyEnv = undefined
+              break
             default:
               keyEnv = assertNever(engine)
           }
@@ -4808,11 +4891,11 @@ export class ChatService {
         attemptStart = now()
         // An unreadable log keeps the CLI's totals: too much is better than a run that cost nothing.
         // A Codex result's cost is the turn's own already.
-        baseline = resumeId !== null && engine === 'claude' && this.d.costBaseline ? this.d.costBaseline(resumeId).catch(() => null) : null
+        baseline = resumeId !== null && claudeCli && this.d.costBaseline ? this.d.costBaseline(resumeId).catch(() => null) : null
         // Made on every attempt: the folder may have been removed since the last one. A failure costs the run only the folder.
         let tmpDir: string | null = null
         // Codex gets one only when sandboxed: the profile leaves /tmp out.
-        if (this.d.tmp && (engine === 'claude' || (engine === 'codex' && isolationOf() === 'sandbox'))) {
+        if (this.d.tmp && (claudeCli || (engine === 'codex' && isolationOf() === 'sandbox'))) {
           try {
             tmpDir = await this.d.tmp.ensure(chatId)
           } catch (err) {
@@ -4973,6 +5056,9 @@ export class ChatService {
           // No side questions for a remote agent (`btw` off): AG-UI tools run remotely and cannot be stopped by ZumiBot.
           case 'ag-ui':
             break
+          // Nor for a Local one (`btw` off).
+          case 'local':
+            break
           default:
             assertNever(engine)
         }
@@ -5056,6 +5142,7 @@ export class ChatService {
           ...(container ? { wrap: container.wrap } : {}),
           start: sessionStart,
           action,
+          ...(engine !== 'local' && isPrivateChat(current) ? { privateChat: true as const } : {}),
           onEvent
         })
         // The same order as the Claude run's --mcp-config flags. Automations never apply: Zumi Bot is a Claude agent.
@@ -5111,38 +5198,47 @@ export class ChatService {
             }
           })
         }
-        const claudeRun = (): RunHandle =>
-          this.claude.start(turnOf(env), {
-            agentName: spec.agentName,
-            model: spec.model,
-            effort: spec.effort,
-            permissionMode: runModeNow,
-            // Several --mcp-config flags all load. The browser's stays first, then to-dos, vault, asks, screen and Zumi Bot's automations: the
-            // order sideBrowser joins them in for side runs; the desktop's server goes after them. buildArgs merges the automations' and
-            // the desktop's ask rules and the pause hook into one --settings. Those go in the spawn only, never the side base: side
-            // runs keep their own settings. The agent's own parts (its settings and servers) go before every bridge, in the base too.
-            disallowedTools: [...spec.disallowedTools, ...own.disallowedTools],
-            extraArgs: [
-              ...spec.extraArgs,
-              ...own.extraArgs,
-              ...(browser?.args ?? []),
-              ...(todo?.args ?? []),
-              ...(vault?.args ?? []),
-              ...(ask?.args ?? []),
-              ...(screen?.args ?? []),
-              ...(automation?.args ?? []),
-              ...(proc?.args ?? []),
-              ...(recall?.args ?? []),
-              ...(miniApp?.args ?? []),
-              ...(desktop?.args ?? []),
-              ...(claudePause ? ['--settings', claudePause.settings] : []),
-              ...allowArgs,
-              ...(vaultGuard ? ['--settings', vaultGuard] : []),
-              ...(sandboxSettings ? ['--settings', sandboxSettings] : [])
-            ],
-            appendSystemPrompt: [system, browser?.prompt, desktop?.prompt].filter(Boolean).join('\n\n'),
-            thinking,
-            ...(steering ? { replayUser: true } : {})
+        const claudeConfig = (): ClaudeTurnConfig => ({
+          agentName: spec.agentName,
+          model: spec.model,
+          effort: spec.effort,
+          permissionMode: runModeNow,
+          // Several --mcp-config flags all load. The browser's stays first, then to-dos, vault, asks, screen and Zumi Bot's automations: the
+          // order sideBrowser joins them in for side runs; the desktop's server goes after them. buildArgs merges the automations' and
+          // the desktop's ask rules and the pause hook into one --settings. Those go in the spawn only, never the side base: side
+          // runs keep their own settings. The agent's own parts (its settings and servers) go before every bridge, in the base too.
+          disallowedTools: [...spec.disallowedTools, ...own.disallowedTools],
+          extraArgs: [
+            ...spec.extraArgs,
+            ...own.extraArgs,
+            ...(browser?.args ?? []),
+            ...(todo?.args ?? []),
+            ...(vault?.args ?? []),
+            ...(ask?.args ?? []),
+            ...(screen?.args ?? []),
+            ...(automation?.args ?? []),
+            ...(proc?.args ?? []),
+            ...(recall?.args ?? []),
+            ...(miniApp?.args ?? []),
+            ...(desktop?.args ?? []),
+            ...(claudePause ? ['--settings', claudePause.settings] : []),
+            ...allowArgs,
+            ...(vaultGuard ? ['--settings', vaultGuard] : []),
+            ...(sandboxSettings ? ['--settings', sandboxSettings] : [])
+          ],
+          appendSystemPrompt: [system, browser?.prompt, desktop?.prompt].filter(Boolean).join('\n\n'),
+          thinking,
+          ...(steering ? { replayUser: true } : {})
+        })
+        const claudeRun = (): RunHandle => this.claude.start(turnOf(env), claudeConfig())
+        // The same run on this machine's model; the agent file is read here, since the run loads no agents folder.
+        const localRun = (own: LocalDefinition): RunHandle =>
+          this.local!.start(turnOf(env), {
+            ...claudeConfig(),
+            model: spec.model ?? own.model ?? undefined,
+            agent: { name: spec.agentName, description: own.description, body: own.body },
+            tools: own.tools,
+            contextOverride: own.context
           })
         // Turbo only for an attended native chat (agyTurnMode), never during Compact. The meta is read only in Auto, the one mode it changes.
         const agyMeta =
@@ -5261,6 +5357,9 @@ export class ChatService {
           case 'ag-ui':
             handle = aguiRun(aguiOwn!)
             break
+          case 'local':
+            handle = localRun(localOwn!)
+            break
           default:
             handle = assertNever(engine)
         }
@@ -5319,6 +5418,7 @@ export class ChatService {
         let promptReached: boolean
         switch (engine) {
           case 'claude':
+          case 'local':
             promptReached = true
             break
           case 'codex':
@@ -5513,6 +5613,10 @@ export class ChatService {
           bin = await this.claude.locate()
           missing = notFoundText(engine, '')
           break
+        case 'local':
+          bin = (await this.local?.locate()) ?? null
+          missing = notFoundText(engine, '')
+          break
         case 'codex':
           bin = (await this.codex?.locate()) ?? null
           missing = notFoundText(engine, '')
@@ -5574,13 +5678,11 @@ export class ChatService {
                 spec.handoff ? chatHandoffSection(spec.handoff) : '',
                 style,
                 memoryNote,
-                this.d.todoTurns && caps.bridges ? TODO_SYSTEM : '',
+                this.d.todoTurns && todos ? TODO_SYSTEM : '',
                 this.d.vaultTurns && caps.bridges && !guestTurn ? VAULT_SYSTEM : '',
                 this.d.processTurns && caps.processes && caps.bridges && isolationOf() === 'off' && !guestTurn ? PROCESS_SYSTEM : '',
                 recallScope !== null ? recallSystem(recallScope) : '',
-                !caps.remote ? RUN_SYSTEM : '',
-                !caps.remote ? MINIAPP_SYSTEM : '',
-                !caps.remote ? WHITEBOARD_SYSTEM : '',
+                ...(caps.remote || engine === 'local' ? [] : [RUN_SYSTEM, MINIAPP_SYSTEM, WHITEBOARD_SYSTEM]),
                 asks,
                 screenable ? SCREEN_SYSTEM : '',
                 inputable() ? INPUT_SYSTEM : ''
@@ -5591,7 +5693,7 @@ export class ChatService {
         // Not without the bridges (remote): the note names the to-do tools, which such a run does not have. A proof turn gets
         // none either: the note asks for a review summary, and the card already has the work's own.
         const withTodoNote = async (content: UserContent, force: boolean): Promise<UserContent> => {
-          if (!this.d.todos || spec.compact || spec.proof !== undefined || !caps.bridges) return content
+          if (!this.d.todos || spec.compact || spec.proof !== undefined || !todos) return content
           todoReadRev = undefined // a reseed's read replaces the first attempt's
           try {
             const note = await this.d.todos.note(chatId, ruleAgent(), { force, asked: spec.todoAsked === true })
@@ -5636,6 +5738,7 @@ export class ChatService {
         const sessionGone = (o: RunOutcome): boolean => {
           switch (engine) {
             case 'claude':
+            case 'local':
               return isMissingSession(resumeId !== null, spec.resumeAt === undefined ? o.result : null, o.stderr) || isCutRefused(o.stderr)
             case 'codex':
               return o.missingSession === true
@@ -5677,7 +5780,10 @@ export class ChatService {
         } else if (outcome.spawnError) addError(outcome.spawnError)
         else if (!outcome.result || outcome.result.isError) {
           addError(
-            outcome.stderr.trim() || `${ENGINE_LABEL[engine]} exited with code ${outcome.exitCode ?? outcome.signal}`,
+            // Fixed text for a Local run: the CLI's own may quote the server, or the chat.
+            engine === 'local'
+              ? LOCAL_TEXT.failed
+              : outcome.stderr.trim() || `${ENGINE_LABEL[engine]} exited with code ${outcome.exitCode ?? outcome.signal}`,
             limitResets === undefined || spec.proof
               ? undefined
               : {

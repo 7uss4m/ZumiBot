@@ -1,8 +1,9 @@
+import { chatSource, isPrivateChat, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { isCommandModel } from '@zumibot/shared/chatModel'
 import type { AgentCommand, SentCommand } from '@zumibot/shared/commands'
 import { commentCommands } from '@zumibot/shared/commentCommands'
-import { commentAskRefusal, engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import { commentAskRefusal, engineCaps, engineOfAgent, isLocalAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import { findMentions } from '@zumibot/shared/mentions'
 import {
   TODO_COMMENT_ASKS_MAX,
@@ -93,8 +94,14 @@ export class CommentAsks {
 
   /** `files`: staged images, moved onto the card with the comment. */
   async comment(todoId: string, text: string, replyTo: string | null, files: string[] = []): Promise<void> {
+    const card = await this.d.todos.card(todoId)
+    const chats = await this.d.store.list()
+    // The routing call would send a private chat's card to a hosted model: every agent the comment names is asked instead.
+    const secret = chats.some((c) => (c.cardComments?.todoId === todoId || c.id === card?.task?.chatId) && isPrivateChat(c))
+    // The same for a card given to a Local agent that has not started yet.
+    const held = card !== undefined && isLocalAgent((await this.d.agents()).find((a) => a.name === card.assignee))
     const candidates = await this.asked(todoId, text, replyTo)
-    const routing = candidates.length > 0 && this.d.route !== undefined
+    const routing = candidates.length > 0 && !secret && !held && this.d.route !== undefined
     // Stored at once: while the routing call picks who it asks, the comment shows it is picking ("ask @b" leaves @b alone).
     const { item, comment } = await this.d.todos.userComment(todoId, text, {
       ...(replyTo ? { replyTo } : {}),
@@ -146,13 +153,14 @@ export class CommentAsks {
    * with the agents already in its thread, so answering an agent needs no second @.
    * Only an agent with `bridges` answers: a mention of an ACP or remote agent refuses the comment before it is stored (its chat
    * for the card would lack the to-do tools the message points it at, and a remote agent would take the card off this machine),
+   * A Local agent's chat is private and could not post its answer to the shared board, so it never answers a comment either;
    * and a thread agent that has lost the cap since (moved to ACP or a remote server) is left out, never asked.
    */
   private async asked(todoId: string, text: string, replyTo: string | null): Promise<string[]> {
     const loadable = (await this.d.agents()).filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME)
     const names = loadable.map((a) => a.name)
     const engineOf = (name: string): Engine => engineOfAgent(loadable.find((a) => a.name === name))
-    const answers = (name: string): boolean => (this.d.caps ?? engineCaps)(engineOf(name)).bridges
+    const answers = (name: string): boolean => engineOf(name) !== 'local' && (this.d.caps ?? engineCaps)(engineOf(name)).bridges
     const mentioned = findMentions(text, names)
     if (mentioned.length > 0 || replyTo === null) {
       const asked = mentioned.slice(0, TODO_COMMENT_ASKS_MAX)
@@ -168,6 +176,7 @@ export class CommentAsks {
   private async ask(item: TodoItem, comment: TodoComment, agent: string, line?: string, record?: (chatId: string) => void): Promise<void> {
     const { d } = this
     const chat = await this.chatFor(item, agent)
+    if (chatSource(chat) === 'private') throw new Error(PRIVATE_REFUSAL)
     record?.(chat.id)
     const messageId = d.newId()
     // A broken agent file just has no commands; it must not stop the answer.
@@ -191,6 +200,7 @@ export class CommentAsks {
       // In progress. Stopped or failed: the answer was never acted on, so the questions still wait, Blocked again.
       if (answering && reply === null) await d.todos.commentStep(item.id, 'progress', 'blocked')
     }
+    if (chatSource(await d.store.get(chat.id)) === 'private') return
     if (reply === null) return // stopped or failed: the comment's link to the chat shows what happened
     await d.todos.agentReply(item.id, agent, comment.id, reply)
   }

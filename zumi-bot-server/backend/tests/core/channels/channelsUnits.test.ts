@@ -754,3 +754,18 @@ describe('ChannelService and a website visitor chat', () => {
     expect((await svc.eligibleChats(s)).map((c) => c.id)).toEqual(['p1'])
   })
 })
+
+it('private channel choices omit private titles and retain ordinary titles', async () => {
+  const metas = [
+    { id: 'p', agentName: 'alpha', title: 'private-channel-secret', private: true },
+    { id: 'o', agentName: 'alpha', title: 'ordinary-channel-title' }
+  ]
+  const svc = new ChannelService({
+    platform: 'telegram',
+    chats: { get: async (id: string) => metas.find((m) => m.id === id), list: async () => metas },
+    agents: async () => [{ name: 'alpha', error: null }]
+  } as unknown as ChannelServiceDeps) as unknown as { eligibleChats(s: unknown): Promise<unknown[]> }
+  const listed = await svc.eligibleChats({ agents: ['alpha'] })
+  expect(JSON.stringify(listed)).not.toContain('private-channel-secret')
+  expect(JSON.stringify(listed)).toContain('ordinary-channel-title')
+})

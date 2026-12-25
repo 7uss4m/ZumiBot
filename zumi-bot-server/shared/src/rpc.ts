@@ -4,8 +4,9 @@ import type { TurnCost } from './missionControl'
 import type { TurnEta } from './turnEta'
 import type { NotifyClear, NotifyPayload } from './notify'
 import type { PeersView } from './peers'
+import type { WebPickView } from './webPick'
 import type { RoutinesSnapshot } from './routines'
-import type { SidebarLayout } from './sidebarLayout'
+import type { SectionList, SidebarLayout } from './sidebarLayout'
 import type { TerminalInfo } from './terminals'
 import type { UpdateStatus } from './update'
 import type { GuestPush } from './invite'
@@ -28,6 +29,7 @@ export type RpcEvent =
   | { event: 'chats:tour'; payload: { chatId: string } } // a diff tour started or ended: an open Changes panel refetches
   | { event: 'agents:changed'; payload: AgentRename[] }
   | { event: 'sidebar:changed'; payload: SidebarLayout }
+  | { event: 'sections:changed'; payload: { list: SectionList; layout: SidebarLayout } } // the Routines or Workflows column's sections
   | { event: 'welcome:changed'; payload: { digest: import('./welcomeBack').WelcomeDigest | null } } // the Welcome back card was made or dismissed: every tab shows or drops it
   | { event: 'app:suggestedReplies'; payload: { on: boolean } } // the Suggested replies switch changed: every tab shows or hides them at once
   | { event: 'approvals:changed'; payload: { agent: string } }
@@ -62,6 +64,7 @@ export type RpcEvent =
   | { event: 'connectors:changed'; payload: null } // a switch, the switch-over or the catalog's servers changed: refetch
   | { event: 'channels:changed'; payload: null } // a channel's token, pairing, state or switches changed: Settings › Channels refetches
   | { event: 'teleport:progress'; payload: import('./teleport').TeleportProgress } // a chat on its way to or from a paired server
+  | { event: 'webpick:changed'; payload: WebPickView } // a Chrome was paired or removed: no token, hash or code in it
   | { event: 'peers:changed'; payload: PeersView } // a paired server was added, changed or removed: no token, hash or code in it
   | { event: 'nightShift:changed'; payload: Record<string, never> } // the switches, a shift or its queue changed: the panel refetches
   | { event: 'miniapps:changed'; payload: Record<string, never> } // pinned apps changed: open tabs refetch miniapps:list

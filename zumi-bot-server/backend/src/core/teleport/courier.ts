@@ -1,3 +1,4 @@
+import { chatSource, isPrivateChat, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { cp, lstat, mkdir, realpath, rm, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -130,6 +131,7 @@ export class Courier {
   async chat(chatId: string): Promise<ChatMeta> {
     const meta = await this.d.store.get(chatId)
     if (!meta) throw new TeleportError('notThere')
+    if (isPrivateChat(meta)) throw new TeleportError('refused', PRIVATE_REFUSAL)
     return meta
   }
 
@@ -269,6 +271,7 @@ export class Courier {
   /** Writes the locked chat's package. A file the user ticked must still be one of those offered: never any path a peer names. */
   async pack(t: Transfer, p: Packed, haves: readonly string[]): Promise<{ sha256: string; bytes: number }> {
     const { meta, capture } = p
+    if (chatSource(await this.d.store.get(meta.id)) === 'private') throw new TeleportError('refused', PRIVATE_REFUSAL)
     const [items, versions, side, dispatch] = [
       await this.d.store.loadItems(meta.id),
       await this.d.store.loadVersions(meta.id),

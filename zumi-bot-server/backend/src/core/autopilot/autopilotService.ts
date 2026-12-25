@@ -39,6 +39,7 @@ import {
 } from '@zumibot/shared/autopilot'
 import { leadingCommand, type SentCommand } from '@zumibot/shared/commands'
 import type { TurnEnd } from '@zumibot/shared/notify'
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import { isGroup, type ChatMeta } from '@zumibot/shared/types'
 import { isInside, writeFileAtomic } from '../fsutil'
 import type { AutopilotStore } from './autopilotStore'
@@ -50,6 +51,8 @@ import { AutopilotRunner, type RunnerDeps } from './autopilotRunner'
 export interface AutopilotDeps {
   store: AutopilotStore
   chat(id: string): Promise<ChatMeta | null>
+  /** Whether this agent runs on a local model: its words must not reach the hosted planner and reviewer. */
+  local(agent: string): Promise<boolean>
   /** Sends into the chat as the user's own message with a built-in command; resolves when its turn ends. */
   submit(chatId: string, text: string, command: SentCommand): Promise<unknown>
   stop(chatId: string): Promise<void>
@@ -180,6 +183,8 @@ export class AutopilotService {
     if (isGroup(meta)) throw new Error(AUTOPILOT_REFUSALS.room)
     if (meta.asked) throw new Error(AUTOPILOT_REFUSALS.asked)
     if (meta.workflow) throw new Error(AUTOPILOT_REFUSALS.workflow)
+    if (isPrivateChat(meta) || (await this.d.local(meta.agentName)) || (o.agent !== undefined && (await this.d.local(o.agent))))
+      throw new Error(AUTOPILOT_REFUSALS.local)
     if (this.openIn(chatId)) throw new Error(AUTOPILOT_REFUSALS.busy)
     const cwd = resolve(meta.cwd)
     const now = this.d.now()

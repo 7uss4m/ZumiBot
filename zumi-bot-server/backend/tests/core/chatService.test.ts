@@ -1,3 +1,4 @@
+import { LaterSends } from '../../src/core/chat/laterSends'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -275,6 +276,88 @@ const hangUntilReady = (events?: RunEvent[]) => new Promise<void>((ready) => scr
 const itemsOf = async (id: string) => store.loadItems(id)
 
 describe('ChatService', () => {
+  const privateQueue = () =>
+    new TaskQueue({
+      store,
+      chats: svc,
+      groups: { send: async () => {}, rerun: async () => {}, compact: async () => {}, requestPause: () => false, resume: async () => {} },
+      files: { commit: async () => [], removeFiles: async () => {} },
+      push: () => {},
+      now: () => 5000,
+      newId: () => `q${++n}`
+    })
+  it('a private queued message is consumed once without running or guessing risk', async () => {
+    const risk = vi.fn(async () => null)
+    svc = makeService({ approvalRisk: risk })
+    const c = await store.create('helper', dir)
+    await store.update(c.id, { held: true, pause: 'paused' })
+    const queue = privateQueue()
+    await queue.submit(c.id, 'secret', [], undefined, undefined, undefined, undefined, 'routine')
+    await store.update(c.id, { private: true, held: undefined, pause: undefined })
+    await queue.resume()
+    for (let i = 0; i < 10; i++) await tick()
+    expect(calls).toHaveLength(0)
+    expect(risk).not.toHaveBeenCalled()
+    expect((await store.get(c.id))?.tasks ?? []).toHaveLength(0)
+    expect((await itemsOf(c.id)).filter((i) => i.type === 'error')).toHaveLength(1)
+    queue.shutdown()
+  })
+  it('a due private /later message is consumed once without running', async () => {
+    const c = await store.create('helper', dir)
+    const queue = privateQueue()
+    const timers: (() => void)[] = []
+    const later = new LaterSends({
+      store,
+      push: () => {},
+      now: () => 5000,
+      newId: () => `l${++n}`,
+      setTimer: (fn) => {
+        timers.push(fn)
+        return { clear: () => {} }
+      },
+      send: async (id, text, at, messageId) => {
+        await queue.submit(id, text, [], undefined, messageId, undefined, undefined, 'later', undefined, { later: at })
+      }
+    })
+    await later.add(c.id, 65000, 'secret')
+    await store.update(c.id, { private: true })
+    timers[0]()
+    for (let i = 0; i < 10; i++) await tick()
+    expect(calls).toHaveLength(0)
+    expect((await store.get(c.id))?.later).toBeUndefined()
+    expect((await itemsOf(c.id)).filter((i) => i.type === 'error')).toHaveLength(1)
+    later.stop()
+    queue.shutdown()
+  })
+  it('private edits and resends leave the original message unchanged', async () => {
+    const c = await store.create('helper', dir)
+    await svc.send(c.id, 'before')
+    const user = (await itemsOf(c.id))[0]
+    calls.length = 0
+    await store.update(c.id, { private: true })
+    await svc.rerun(c.id, user.id, 'secret')
+    await svc.rerun(c.id, user.id, null)
+    expect((await itemsOf(c.id))[0]).toEqual(user)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('private direct member turns and compact cannot bypass the send guard', async () => {
+    const c = await store.create('helper', dir)
+    await store.update(c.id, { private: true, sessionId: 'existing' })
+    await expect(svc.agentTurn(c.id, {} as never, { engine: 'claude' } as never, {} as never)).rejects.toThrow('This chat is private')
+    await expect(svc.compact(c.id, '')).rejects.toThrow('This chat is private')
+    expect(calls).toHaveLength(0)
+  })
+  it('refuses a private chat on Claude before storing a user message', async () => {
+    const c = await store.create('helper', dir)
+    await store.update(c.id, { private: true })
+    await svc.send(c.id, 'secret')
+    expect(await itemsOf(c.id)).toEqual([
+      expect.objectContaining({ type: 'error', text: 'This chat is private to your local model. Start a new chat to use another engine.' })
+    ])
+    expect(calls).toHaveLength(0)
+  })
+
   it('send carries auto into the turn spec only when told to', async () => {
     const c = await store.create('helper', dir)
     const turn = vi.spyOn(svc, 'agentTurn')
@@ -2819,7 +2902,7 @@ describe('ChatService', () => {
         d.resolve({ answers: { 'Pick?': 'B' }, mark: answered })
         await new Promise((r) => setTimeout(r, 10))
         expect(sent).toEqual([allowResponse('r1', { ...q, answers: { 'Pick?': 'A' } })])
-        expect(learn).toHaveBeenCalledWith('helper', q, { 'Pick?': 'A' })
+        await vi.waitFor(() => expect(learn).toHaveBeenCalledWith('helper', q, { 'Pick?': 'A' }))
         expect(signal!.aborted).toBe(true)
         expect(dropped).toHaveBeenCalledWith('e1', 'You answered first, or the reply ended.')
         await vi.waitFor(async () => expect((await approvals(c.id))[0].twin).toBeUndefined())

@@ -76,7 +76,7 @@ describe('fetchSpeech', () => {
     const f = vi.fn().mockResolvedValue(new Response(new Uint8Array([1, 2]), { status: 200, headers: { 'content-type': 'audio/mpeg' } }))
     const r = await fetchSpeech(f, 'hello', signal)
     expect(r.ok).toBe(true)
-    expect(JSON.parse(f.mock.calls[0][1].body)).toEqual({ text: 'hello' })
+    expect(JSON.parse(f.mock.calls[0][1].body)).toEqual({ text: 'hello', preview: true })
     if (r.ok) expect(r.audio.size).toBe(2)
   })
 

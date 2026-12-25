@@ -34,7 +34,7 @@ import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { ZUMI_LEARN_COMMAND } from '@zumibot/shared/learn'
 import { ZUMI_TEACH_COMMAND } from '@zumibot/shared/teach'
 import type { PickChip, PickRole } from '@zumibot/shared/picks'
-import { addPick, pickRefs, removePick, setRole } from './state/draftPicks'
+import { addPick, removePick, setRole, changeLocal, isLocal, keepPicks } from './state/draftPicks'
 import { AgentDesktopContext, DesktopShowContext, useAgentDesktop } from './useAgentDesktop'
 import { BrowserPanel } from './components/BrowserPanel'
 import { LinkMenuContext } from './components/LinkMenu'
@@ -124,7 +124,7 @@ import { VoiceTalkView } from './components/VoiceTalkView'
 import { askableAgents } from './state/agentAsk'
 import { chatToOpen, islandAgents, islandMarks, popupAgentOf, type IslandTarget } from './state/island'
 import { islandOpenAsk, islandTargetOf, recentRows } from './state/islandView'
-import { useSidebarLayout } from './useSidebarLayout'
+import { useListLayout, useSidebarLayout } from './useSidebarLayout'
 import {
   appStatusStore,
   changeAccent,
@@ -215,6 +215,10 @@ import { islandBridge } from './net/island'
 import { SplitPane } from './components/SplitPane'
 import { loadSplitChat, saveSplitChat, splitStillValid } from './state/splitView'
 import { openChatWindow, popoutBridge, popoutChatId } from './net/popout'
+import { panelPage } from './net/panel'
+import { NOT_IN_PANEL, lastPanelChat, rememberPanelChat } from './state/panel'
+import { usePanelShell } from './usePanelShell'
+import { PanelHeader, PanelHome } from './components/PanelPage'
 import { canPopOutMission, openChatFromMessage, openFromPopout, popOutMission } from './net/missionWindow'
 import { onBeforeSignedOut } from './net/signedOut'
 import type { ApprovalReply } from './state/approvals'
@@ -302,7 +306,8 @@ const testOpenFile = (): string | null => new URLSearchParams(location.search).g
 const hasIsland = api.desktop?.island !== undefined
 
 // A chat popped out into a window of its own (`/chat/<id>?popout=1`): that one chat, no rail, sidebar, palette or history.
-const popout = popoutChatId !== null
+// Chrome's side panel (`/panel`) is laid out as one, but moves between chats and its own list.
+const popout = popoutChatId !== null || panelPage
 
 // Every page mode: the island, a chat popout and the Mission Control pop-out. None is the notification device or walks
 // the history, and none draws the palette; what only the main window owns stays with it.
@@ -502,6 +507,8 @@ export default function App() {
   const pendingTestOpen = useRef(testOpenFile())
 
   const sidebarLayout = useSidebarLayout(quiet)
+  const routineLayout = useListLayout('routines', quiet)
+  const workflowLayout = useListLayout('workflows', quiet)
   // Read when a clone lands, which can be minutes after its dialog opened: the agents and layout may have changed.
   const placing = useRef({ agents, layout: sidebarLayout.layout })
   placing.current = { agents, layout: sidebarLayout.layout }
@@ -1580,13 +1587,29 @@ export default function App() {
       ts: Date.now(),
       ...(attachments.length > 0 ? { attachments } : {}),
       // What the server freezes at send, less its prompt block and crop: the push replaces this with the stored mark.
-      ...(picks.length > 0 ? { picks: picks.map(({ id, role, label, page }) => ({ id, role, label, page })) } : {}),
+      ...(picks.length > 0
+        ? {
+            picks: picks.map((p) => ({
+              id: p.id,
+              role: p.role,
+              label: p.label,
+              page: p.page,
+              ...(isLocal(p) ? { withheld: true as const } : {})
+            }))
+          }
+        : {}),
       ...(replyTo === undefined ? {} : { replyTo })
     }
+    let undoPicks = async (): Promise<void> => undefined
     chatsStore.beginSend(chatId, { asTask, text, item, fromComposer, clearPicks: picks.length > 0, boxCleared })
     const ids = attachments.map((a) => a.id)
     const drop = (list: PendingSend[]) => list.filter((p) => p.item.id !== item.id)
     try {
+      const kept = await keepPicks(picks, {
+        record: (e) => api.webPick.record(chatId, e),
+        discard: (gone) => api.webPick.discard(chatId, gone)
+      })
+      undoPicks = kept.undo
       // Either way the bubble goes: 'queued' means one drawn in a race became a task, which its row now shows.
       // The picks need the message's id: the server ties each frozen block to it.
       await api.chats.send(
@@ -1597,7 +1620,7 @@ export default function App() {
         item.id,
         command,
         how === 'steer' ? true : undefined,
-        picks.length > 0 ? pickRefs(picks) : undefined
+        kept.refs.length > 0 ? kept.refs : undefined
       )
       chatsStore.updatePending(chatId, drop)
     } catch (e) {
@@ -1612,6 +1635,7 @@ export default function App() {
       }
       // Stored: the message went through and the turn failed after it.
       const stored = where === 'stored'
+      if (!stored) void undoPicks()
       const restore = fromComposer && !stored && shouldRestoreDraft(items, startIndex, text, ds[chatId] ?? '')
       if (restore) chatsStore.restoreSendDraft(chatId, { text, replyTo, files, picks })
       if (stored) {
@@ -2079,7 +2103,7 @@ export default function App() {
     chatsStore.setNaming(chatId, true)
     try {
       const meta = await api.chats.renameWithAi(chatId)
-      chatsStore.upsertChat(meta)
+      if (meta) chatsStore.upsertChat(meta)
     } catch (e) {
       report(e)
     } finally {
@@ -2151,8 +2175,33 @@ export default function App() {
   const narrowScreen = useNarrow()
   // The open chat's branch and uncommitted count: its git chip and the side panel's Changes row both show it.
   // A website visitor's chat has no side panel and no panel reads: the server refuses them (embedGuard.ts), so none is asked.
-  const panelChatId = chatPanelId(shownChat)
-  const [chatGit, reloadChatGit] = useGitStatus(!noApp && openChatMeta && chatPanelId(openChatMeta) !== null ? openChatMeta : null)
+  // Nor has the browser's side panel one inside it.
+  const panelChatId = panelPage ? null : chatPanelId(shownChat)
+  const panelShell = usePanelShell(shownChat?.id ?? null, onPicked)
+  // Chrome's side panel opens on the chat it was left on, once.
+  const panelOpened = useRef(!panelPage)
+  useEffect(() => {
+    if (panelOpened.current || !chatsLoaded || !agentsLoaded) return
+    panelOpened.current = true
+    const last = lastPanelChat()
+    if (last !== null && chats.some((c) => c.id === last)) openChat(last)
+  }, [chatsLoaded, agentsLoaded, chats, openChat])
+  const shownPanelChat = panelPage ? (shownChat?.id ?? null) : null
+  useEffect(() => {
+    if (shownPanelChat !== null) rememberPanelChat(shownPanelChat)
+  }, [shownPanelChat])
+  const newPanelChat = async (agentName: string): Promise<void> => {
+    try {
+      // The panel has no folder picker: the agent's last folder, else a fresh one.
+      const cwd = await api.app.lastFolder(agentName)
+      await newChat(agentName, cwd === null ? 'none' : { cwd })
+    } catch (e) {
+      report(e)
+    }
+  }
+  const [chatGit, reloadChatGit] = useGitStatus(
+    !noApp && !panelPage && openChatMeta && chatPanelId(openChatMeta) !== null ? openChatMeta : null
+  )
   const conflictsByChat = useConflicts(connection === 'connected' && !noApp)
   const chatFiles = useChatFiles(panelChatId, connection === 'connected')
   const sideQuestions = useSideQuestions(panelChatId, connection === 'connected')
@@ -2927,6 +2976,24 @@ export default function App() {
   const railActive: RailEntry =
     settings !== null ? 'settings' : inboxPage !== null ? 'inbox' : todosPage !== null ? 'todos' : archive ? 'archived' : mode
 
+  // What opens a panel or a dialog the browser's side panel does not have: said, never a click that does nothing.
+  const notHere = (): void => setError(NOT_IN_PANEL)
+  const notInPanel: Partial<ComponentProps<typeof ChatView>> = {
+    onOpenTodos: notHere,
+    onOpenWhiteboard: notHere,
+    onExportReply: notHere,
+    onXrayReply: notHere,
+    onRevertReply: notHere,
+    onOpenProcesses: notHere,
+    onToggleSide: notHere,
+    onToggleConflicts: notHere,
+    onToggleChanges: notHere,
+    onOpenSide: notHere,
+    onTeleport: notHere,
+    onCloneRoom: notHere,
+    onMakeRepeatable: notHere
+  }
+
   // What a chat's view gets: the open chat and the To-dos page's message box are the same view of the same chat.
   const chatViewProps = (chat: ChatMeta, agent: AgentSummary | null): ComponentProps<typeof ChatView> => {
     const id = chat.id
@@ -2977,6 +3044,8 @@ export default function App() {
       picks: draftPicks[id] ?? NO_PICKS,
       onPickRole: (pickId: string, role: PickRole) => chatsStore.updatePicks(id, (d) => setRole(d, pickId, role)),
       onRemovePick: (pickId: string) => chatsStore.updatePicks(id, (d) => removePick(d, pickId)),
+      onLocalPick: (pickId: string, patch: { picture?: boolean; text?: boolean }) =>
+        chatsStore.updatePicks(id, (d) => changeLocal(d, pickId, patch)),
       onStop: () => stopChat(id),
       onPause: () => pauseChat(id),
       onResume: () => resumeChat(id),
@@ -3071,7 +3140,8 @@ export default function App() {
       showRequest: showRequest?.chatId === id ? showRequest : null,
       ...(outlineChatId === id ? { onReading: outline.onReading } : {}),
       ...(shownChat?.id === id ? { onShowMissing: outlineMissing } : {}),
-      focusRequest: composerFocus
+      focusRequest: composerFocus,
+      ...(panelPage ? notInPanel : {})
     }
   }
 
@@ -3167,7 +3237,7 @@ export default function App() {
       }
     }
     return (
-      <AgentBrowserContext.Provider value={browser}>
+      <AgentBrowserContext.Provider value={panelPage ? null : browser}>
         <AgentDesktopContext.Provider value={islandDesktop}>
           <DesktopShowContext.Provider value={show}>
             <AppLinkContext.Provider value={openLink}>
@@ -3225,8 +3295,8 @@ export default function App() {
   }
 
   return (
-    <AgentBrowserContext.Provider value={browser}>
-      <AgentDesktopContext.Provider value={desktop}>
+    <AgentBrowserContext.Provider value={panelPage ? null : browser}>
+      <AgentDesktopContext.Provider value={panelPage ? null : desktop}>
         <DesktopShowContext.Provider value={showOnDesktop}>
           <MainContexts
             todoCardEnv={todoCardEnv}
@@ -3324,6 +3394,7 @@ export default function App() {
                   open={navOpen}
                   onClose={closeNav}
                   snapshot={routines}
+                  layout={routineLayout}
                   agents={agents}
                   chats={chats}
                   now={now}
@@ -3337,6 +3408,7 @@ export default function App() {
                   open={navOpen}
                   onClose={closeNav}
                   snapshot={workflows}
+                  layout={workflowLayout}
                   now={now}
                   selectedId={workflowsRoute.workflowId}
                   selectedRunId={workflowsRoute.runId}
@@ -3421,7 +3493,18 @@ export default function App() {
               {navOpen && <div className="nav-backdrop" data-testid="nav-backdrop" onClick={closeNav} />}
               <main className="main" inert={navOpen || voicePage !== null || missionPage !== null}>
                 <SnowLayer />
-                {popout ? (
+                {panelPage ? (
+                  <PanelHeader
+                    chat={shownChat}
+                    agents={agents}
+                    shell={panelShell}
+                    onBack={() => {
+                      rememberPanelChat(null)
+                      navigationStore.setView({ kind: 'empty' })
+                    }}
+                    onOpenFull={() => openOutsidePopout(shownChat ? pathFor(shownChat.id) : null)}
+                  />
+                ) : popout ? (
                   <PopoutHeader
                     chat={openChatMeta ?? null}
                     agents={agents}
@@ -3498,6 +3581,16 @@ export default function App() {
                             <ChatView key={shownChat.id} {...chatViewProps(shownChat, openChatAgent ?? null)} popout />
                           </RunLinkContext.Provider>
                         </DispatchLinkContext.Provider>
+                      ) : panelPage ? (
+                        <PanelHome
+                          chats={chats}
+                          agents={agents}
+                          loaded={chatsLoaded && agentsLoaded}
+                          waitingOn={(id) => (approvals[id] ?? 0) > 0}
+                          shell={panelShell}
+                          onOpen={openChat}
+                          onNew={(name) => void newPanelChat(name)}
+                        />
                       ) : chatsLoaded ? (
                         <PopoutGone />
                       ) : null

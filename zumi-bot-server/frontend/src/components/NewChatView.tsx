@@ -292,6 +292,7 @@ export function NewChatView({
         blockedReason={blockedReason}
         mentionMembers={group ? loadable : askable}
         everyone={group}
+        noVoice={!group && engine === 'local'}
         commandAgents={group ? loadable : singleAgents}
         engineCommands={engineCommands}
         btw={engineCaps(engine).btw}

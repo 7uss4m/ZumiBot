@@ -14,13 +14,13 @@ let stopped: string[]
 
 const meta = (id: string): ChatMeta => ({ id, agentName: 'coder', cwd: '/x', title: `T ${id}`, inFlight: false, updatedAt: 1 }) as ChatMeta
 
-const wire = async (opts: { agents?: unknown[]; mode?: 'manual' | 'auto' } = {}) => {
+const wire = async (opts: { agents?: unknown[]; mode?: 'manual' | 'auto'; private?: true } = {}) => {
   const undo = createUndo()
   const w = await wireInvites(
     { config: { mode: 'vps' } as Config, dataDir: dir, home: dir, broadcast: (e) => void told.push(e), undo },
     {
       chats: {
-        get: async (id) => (id === 'c1' ? meta('c1') : null),
+        get: async (id) => (id === 'c1' ? { ...meta('c1'), private: opts.private } : null),
         list: async () => [meta('c1')],
         create: async () => meta('c2'),
         update: async () => meta('c2'),
@@ -151,6 +151,14 @@ describe('capRefusalOf', () => {
   })
 })
 
+it('makes no invite for a Local agent: a guest would write to a private chat', async () => {
+  const w = await wire({ agents: [{ name: 'loc', provider: 'local', error: null }] })
+  await expect(
+    w.invites.create({ scope: { kind: 'agent', agent: 'loc' }, guestName: 'Sam', ttl: '1d', spendCapUsd: null, allowPlans: false })
+  ).rejects.toThrow()
+  await w.undo.unwind()
+})
+
 describe('guestRefusal (the queue re-reads it when a waiting guest message starts)', () => {
   const agents = [
     { name: 'coder', error: null },
@@ -188,4 +196,20 @@ describe('turboRefusalOf', () => {
     expect(turboRefusalOf(agents, room, 'auto')).toBe(TURBO_REFUSAL)
     expect(turboRefusalOf(agents, room, 'manual')).toBeNull()
   })
+})
+
+it('private invites refuse sharing while ordinary invites retain their title', async () => {
+  const w = await wire({ private: true })
+  const input = {
+    scope: { kind: 'chat' as const, chatId: 'c1' },
+    guestName: 'Sam',
+    ttl: '1d' as const,
+    spendCapUsd: null,
+    allowPlans: false
+  }
+  await expect(w.invites.create(input)).rejects.toThrow("Private chats can't be shared")
+  await w.undo.unwind()
+  const ordinary = await wire()
+  expect(JSON.stringify(await ordinary.invites.create(input))).toContain('T c1')
+  await ordinary.undo.unwind()
 })

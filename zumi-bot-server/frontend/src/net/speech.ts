@@ -11,14 +11,15 @@ export async function fetchSpeech(
   fetchImpl: typeof fetch,
   text: string,
   signal: AbortSignal,
-  onSignedOut: () => void = redirectToLogin
+  onSignedOut: () => void = redirectToLogin,
+  chatId?: string
 ): Promise<SpeechResult> {
   let res: Response
   try {
     res = await fetchImpl(SPEECH_ROUTE, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify(chatId ? { text, chatId } : { text, preview: true }),
       signal
     })
   } catch (e) {

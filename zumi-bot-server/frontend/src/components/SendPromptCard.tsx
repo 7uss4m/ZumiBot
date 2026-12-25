@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState, type RefObject } from 'react'
 import { isAsked } from '@zumibot/shared/agentAsk'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { ROUTINE_CHAT_TITLE_MAX, defaultRunTitle } from '@zumibot/shared/routines'
+import { isLocalAgent } from '@zumibot/shared/engine'
 import type { SidebarSection } from '@zumibot/shared/sidebarLayout'
 import { ROLE_MAX_CHARS, isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
@@ -43,7 +44,7 @@ export function SendPromptCard({ draft, agents, chats, sections, edit, fields, i
   const folderRequest = useRef(0)
 
   const group = draft.targetKind === 'group'
-  const pickable = agents.filter((a) => a.error === null)
+  const pickable = agents.filter((a) => a.error === null && !isLocalAgent(a))
   const agent = agents.find((a) => a.name === draft.agent)
   const existing = draft.chatChoice !== 'new'
   const agentChats = chats.filter((c) => !isGroup(c) && !isAsked(c) && c.agentName === draft.agent).sort(byRecent)

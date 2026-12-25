@@ -1,6 +1,6 @@
 // Peer asks: agents on one server asking agents on another paired server. The wire shapes both sides check, the handle
 // parser and the Settings view types. Validators take untyped JSON and return a fresh, typed copy or null.
-import { isRemoteAgent } from './engine'
+import { isUserOnlyAgent } from './engine'
 import type { AgentSummary } from './types'
 import { ZUMI_BOT_NAME } from './zumiBot'
 import { ASK_MAX_HOPS, ASK_MESSAGE_MAX, ASK_REPLY_MAX, ASK_SIDE_QUESTION_MAX } from './agentAsk'
@@ -124,7 +124,7 @@ export interface PeerOutboundView {
  * machine again). The server filters every list with this; the page only offers it.
  */
 export const exposableAgentNames = (agents: readonly AgentSummary[]): string[] =>
-  agents.filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && a.name.length <= NAME_MAX && !isRemoteAgent(a)).map((a) => a.name)
+  agents.filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && a.name.length <= NAME_MAX && !isUserOnlyAgent(a)).map((a) => a.name)
 
 /** What Settings may change on an inbound peer; the server checks every key. */
 export interface PeerInboundPatch {

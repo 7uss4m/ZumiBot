@@ -77,6 +77,7 @@
 //   `failed` and the call runs, as the real one fails open. FAKE_CODEX_HOOKS_LIST=off answers hooks/list with -32601 (an
 //   older codex), `empty` lists no hooks, `hang` never answers it. FAKE_CODEX_HOOKS_OUT appends {id, tool, agentId, blocked} per
 //   exec, mcpCall, spawn or collab start.
+// mcpServerStatus/list and skills/list answer empty lists in the shapes codex 0.164.0 sends.
 // FAKE_CODEX_PIDS: appends {pid, role: 'app-server'} for this process at start, and {pid, role: 'exec', id, threadId} for each
 //   held exec's process, so a test can see what is left running.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -475,6 +476,13 @@ async function handle(msg) {
       const listed = process.env.FAKE_CODEX_HOOKS_LIST === 'empty' ? [] : HOOKS.map(hookEntry)
       const cwds = Array.isArray(params?.cwds) ? params.cwds : [process.cwd()]
       return reply({ data: cwds.map((cwd) => ({ cwd, hooks: listed, warnings: [], errors: [] })) })
+    }
+    // No servers and no skills, so the `/` menu's probe (extensions/probe.ts) succeeds and its answer is cached.
+    case 'mcpServerStatus/list':
+      return reply({ data: [], nextCursor: null })
+    case 'skills/list': {
+      const cwds = Array.isArray(params?.cwds) ? params.cwds : [process.cwd()]
+      return reply({ data: cwds.map((cwd) => ({ cwd, skills: [], errors: [] })) })
     }
     case 'model/list': {
       // FAKE_CODEX_MODELS_HANG: never answers. FAKE_CODEX_MODELS_PAGED: two pages. Real shape: data[].model/hidden, nextCursor.

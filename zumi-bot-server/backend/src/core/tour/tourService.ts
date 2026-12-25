@@ -1,3 +1,4 @@
+import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { coverageOf, skipReason, validateTour, type DiffTour, type TourView } from '@zumibot/shared/diffTour'
 import type { ChatItem, ChatMeta, GitDiffScope } from '@zumibot/shared/types'
 import type { GitChangesService } from '../git/changes'
@@ -73,6 +74,7 @@ export class DiffTours {
     try {
       meta = await this.d.chat(chatId)
       if (!meta) throw new Error(`Chat not found: ${chatId}`)
+      if (chatSource(meta) === 'private') throw new Error(PRIVATE_REFUSAL)
       if (meta.inFlight) throw new Error(TOUR_BUSY)
     } catch (err) {
       if (this.runs.get(chatId) === run) this.runs.delete(chatId)

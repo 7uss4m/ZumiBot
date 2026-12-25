@@ -58,6 +58,7 @@ describe('teleport', () => {
 })
 
 const policy: Record<keyof ChatMeta, 'carried' | 'local' | 'refused'> = {
+  private: 'carried',
   teleport: 'local',
   teleportId: 'local',
   proofTurn: 'local',

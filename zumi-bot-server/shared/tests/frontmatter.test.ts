@@ -8,7 +8,17 @@ import { NO_EXTENSIONS } from '@zumibot/shared/extensions'
 
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url))
 const fx = (n: string) => readFileSync(`${fixtures}agents/${n}.md`, 'utf8')
-const NO_EXT_FIELDS = { serversOff: null, skillsOff: null, plugins: null, mcpServers: null, hooks: null, acp: null, agui: null }
+const NO_EXT_FIELDS = {
+  serversOff: null,
+  skillsOff: null,
+  plugins: null,
+  mcpServers: null,
+  hooks: null,
+  acp: null,
+  agui: null,
+  localTools: null,
+  localContext: null
+}
 const unchanged = (raw: string) => {
   const p = parseAgent(raw)
   if (!p.ok) throw new Error(p.error)

@@ -187,6 +187,7 @@ export const NO_CHAT_AREAS: ReadonlySet<string> = new Set([
   'inbox',
   'isolation',
   'jev',
+  'local',
   'memory',
   'nightShift',
   'packs',
@@ -196,11 +197,13 @@ export const NO_CHAT_AREAS: ReadonlySet<string> = new Set([
   'remembering',
   'reminders',
   'routines',
+  'sections',
   'sidebar',
   'twin',
   'update',
   'usage',
   'voice',
+  'webpick',
   'welcome',
   'wrapped'
 ])
@@ -340,7 +343,7 @@ const ownerReply =
     return 'sent'
   }
 
-function chatIdOf(args: unknown[], at: ChatArg): string | null {
+export function chatIdOf(args: unknown[], at: ChatArg): string | null {
   const v = args[at.arg]
   if (at.prop === undefined) return typeof v === 'string' ? v : null
   let at1: unknown = v

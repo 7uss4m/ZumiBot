@@ -1,3 +1,4 @@
+import { isLocalAgent } from '@zumibot/shared/engine'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { agentBlurb } from '@zumibot/shared/zumiBot'
 import { ViewerHost } from './FileViewer'
@@ -361,6 +362,7 @@ export function IslandNewChat({
         inFlight={false}
         cliFound={cliFound}
         blockedReason={blockedReason}
+        noVoice={isLocalAgent(agent)}
         mentionMembers={askable}
         everyone={false}
         commandAgents={commandAgents}

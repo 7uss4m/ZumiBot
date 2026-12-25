@@ -1,3 +1,5 @@
+import { LOCAL_TEXT } from '@zumibot/shared/localModels'
+import { isLocalAgent } from '@zumibot/shared/engine'
 import { twinPercent } from '../state/twin'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -36,6 +38,7 @@ import {
   cardHints,
   cardState,
   givableAgents,
+  openGivableAgents,
   quickFolder,
   statusTone
 } from '../state/todoCard'
@@ -417,6 +420,11 @@ function CardFields({
             )}
           </AssigneeMenu>
         )}
+        {isLocalAgent(env.agents.find((a) => a.name === item.assignee)) && (
+          <span className="todo-card-hint" data-testid="todo-card-local">
+            {LOCAL_TEXT.board}
+          </span>
+        )}
         <PriorityMenu item={item} hero buttonTestId="todo-card-priority" disabled={busy} onPick={(p) => env.edits.setPriority(item, p)} />
         {item.done === null && item.removed === null && (
           <CardReminder cardId={item.id} title={item.text} reminder={cardReminder(env.reminders ?? [], item.id)} disabled={busy} />
@@ -736,7 +744,7 @@ function CardComments({
   const topPending = shown.filter((p) => p.replyTo === null)
   const count = liveComments(item).length + shown.length
   // The agents an @ offers: the ones a card can be given (with `bridges`), since only those answer a comment; the server refuses the rest.
-  const members = useMemo(() => givableAgents(env.agents), [env.agents])
+  const members = useMemo(() => openGivableAgents(env.agents), [env.agents])
   const scope = useMemo(
     () => ({ members: env.agents.filter((a) => a.name !== ZUMI_BOT_NAME).map((a) => a.name), agents: env.agents }),
     [env.agents]
@@ -829,7 +837,7 @@ function CardComments({
 
 /** The box for a new comment: under the comments, or at the drawer's foot in its one-column layout. */
 function CommentBox({ item, env, busy, posting }: { item: TodoItem; env: TodoCardEnv; busy: boolean; posting: Posting }) {
-  const members = useMemo(() => givableAgents(env.agents), [env.agents])
+  const members = useMemo(() => openGivableAgents(env.agents), [env.agents])
   return (
     <TodoCommentBox
       members={members}
@@ -1538,6 +1546,11 @@ function AssignForm({
           </option>
         ))}
       </SearchSelect>
+      {isLocalAgent(agents.find((a) => a.name === value)) && (
+        <p className="todo-card-hint" data-testid="todo-give-local">
+          {LOCAL_TEXT.board}
+        </p>
+      )}
       {isAgent && (
         <div className="todo-give-folder">
           <span className="todo-give-path" data-testid="todo-give-folder" data-tip={folder ?? ''}>

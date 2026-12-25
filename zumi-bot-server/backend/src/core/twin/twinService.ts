@@ -1,3 +1,4 @@
+import { chatSource, isPrivateChat } from '@zumibot/shared/privateChat'
 import {
   exampleGuarded,
   rankExamples,
@@ -22,7 +23,7 @@ import {
   type TwinWhere
 } from '@zumibot/shared/twin'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
-import { cardExamples, harvestChat } from './twinHarvest'
+import { cardExamples, harvestsChat, harvestChat } from './twinHarvest'
 import type { TwinStore } from './twinStore'
 
 /** Rating notes the twin reads with each question: the newest, so recent taste wins. */
@@ -238,7 +239,11 @@ export class TwinService {
       const found: TwinExample[] = []
       for (const meta of await this.d.chats.list()) {
         try {
-          found.push(...harvestChat(meta, await this.d.chats.loadItems(meta.id), () => this.d.newId()))
+          if (isPrivateChat(meta) || !harvestsChat(meta)) continue
+          if (chatSource((await this.d.chats.list()).find((m) => m.id === meta.id)) === 'private') continue
+          const items = await this.d.chats.loadItems(meta.id)
+          if (chatSource((await this.d.chats.list()).find((m) => m.id === meta.id)) === 'private') continue
+          found.push(...harvestChat(meta, items, () => this.d.newId()))
         } catch {
           // A chat that cannot be read is skipped: the rest still teach.
         }

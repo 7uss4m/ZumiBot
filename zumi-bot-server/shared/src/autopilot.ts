@@ -627,6 +627,7 @@ export const AUTOPILOT_REFUSALS = {
   room: 'Autopilot runs from a chat with one agent',
   asked: 'Autopilot cannot run in a chat another agent asked',
   workflow: 'Autopilot cannot run in a workflow step’s chat',
+  local: 'Autopilot plans and reviews on Claude, so it can’t use an agent on a local model',
   busy: 'This chat already has an Autopilot run; cancel it first',
   noChat: 'Open a chat in the repo folder first, then type /autopilot',
   gone: 'That Autopilot run is over',

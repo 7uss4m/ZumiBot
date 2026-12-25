@@ -398,6 +398,7 @@ export function UserMessageActions({ text, onEdit, onResend, onFork, resendBusy,
 }
 
 interface Props {
+  speechChat?: { id: string; private?: true }
   /** The message's item id: the read-aloud button keys its audio by it. Absent = no read-aloud button. */
   itemId?: string
   /** The message's text, as the agent wrote it (markdown). */
@@ -427,6 +428,7 @@ interface Props {
 
 /** The buttons beside an agent message, shown while it is hovered: reply, copy, read aloud, rate, remind, mark unread, then More (react, resend, fork, revert, X-ray, export, send to board). */
 export function MessageActions({
+  speechChat,
   itemId,
   text,
   onReply,
@@ -493,7 +495,9 @@ export function MessageActions({
         <ReplyIcon />
       </button>
       <CopyButton text={text} />
-      {itemId !== undefined && <SpeakButton id={itemId} text={text} onActiveChange={setSpeaking} />}
+      {itemId !== undefined && speechChat && !speechChat.private && (
+        <SpeakButton chatId={speechChat.id} id={itemId} text={text} onActiveChange={setSpeaking} />
+      )}
       {rate && <RateButtons current={rate.current} onRate={rate.onRate} onOpenChange={setRateOpen} />}
       {remind && <RemindControl text={text} remind={remind} onOpenChange={setRemindOpen} />}
       <ActionButton testId="mark-unread-button" label="Mark unread" onClick={onMarkUnread}>

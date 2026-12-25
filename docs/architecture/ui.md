@@ -127,3 +127,5 @@ Chat row menu → **Copy chat link** (`chat-menu-copy-link`, Archived's `archive
 **Chat table tools.** Finished Markdown tables support sorting, filtering and CSV/XLSX export. See [Table tools](table-tools.md).
 
 **Why this line?** See [line attribution](why-this-line.md) for the read-only cross-chat index, checkout mapping, origin cards and selected-lines entry points.
+
+**The "Working…" line (`AgentGroup` in `MessageList.tsx`, `useQuiet.ts`).** It also shows under streamed text that has not moved for 2 s (`STREAM_QUIET_MS`) while the turn runs and no card waits. The agent is then writing a tool call, which no engine reports until it is whole: seconds for Claude, minutes for a local model. Single chats, rooms and councils share the row, so all get it.

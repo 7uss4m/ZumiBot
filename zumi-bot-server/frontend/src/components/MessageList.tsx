@@ -1,3 +1,5 @@
+import { privateControls, waitingText } from '../state/localModels'
+import { useQuiet } from '../useQuiet'
 import { PreviewOfferCard } from './PreviewOfferCard'
 import type { TurnEta } from '@zumibot/shared/turnEta'
 import { turnKey } from '@zumibot/shared/missionControl'
@@ -25,7 +27,7 @@ import { PLAN_TOOL } from '@zumibot/shared/plans'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
 import { isArchived } from '@zumibot/shared/archive'
 import { isCouncil } from '@zumibot/shared/council'
-import { ENGINE_LABEL, isRemoteAgent, type EngineCaps, type SwitchEngine } from '@zumibot/shared/engine'
+import { ENGINE_LABEL, isRemoteAgent, type EngineCaps, type SwitchEngine, engineOfAgent } from '@zumibot/shared/engine'
 import { cardAskComment, cardAskPrompt } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
 import type { ChatFileList } from '@zumibot/shared/files'
@@ -162,6 +164,8 @@ function MessageTime({ ts, own = false }: { ts: number; own?: boolean }) {
 }
 
 const AT_BOTTOM_PX = 40
+// Longer than the gaps between words of a slow model.
+const STREAM_QUIET_MS = 2_000
 // This close to the top, the page before the loaded items is asked for.
 const OLDER_PX = 300
 // An outline jump leaves this much above its message, and holds it as the current one while it moves less than the slack.
@@ -170,6 +174,7 @@ const PLACED_SLACK_PX = 6
 
 /** What can be done to a finished agent message: react to it, reply to it, resend the message above it, fork the chat there. */
 export interface MessageHandlers {
+  speechChat?: { id: string; private?: true }
   reactions: Record<string, string[]> // by message id
   onReply: (itemId: string) => void
   onReact: (itemId: string, emoji: string) => void
@@ -369,6 +374,7 @@ function AgentItemView({
           <div className="msg-row">
             {bubble}
             <MessageActions
+              speechChat={handlers.speechChat}
               itemId={item.id}
               text={item.text}
               onReply={() => handlers.onReply(item.id)}
@@ -472,6 +478,9 @@ export function AgentGroup({
   const blocks = foldTools(items)
   const suggestFor = stepChoice ? null : suggestAgent(agent, allow?.chat)
   const nowThinking = showWorking ? thoughtPreview(liveThought) : ''
+  // Text that stopped moving in a running turn: the agent is writing a tool call, which no engine shows until it is whole.
+  const streamQuiet = useQuiet(streaming, STREAM_QUIET_MS)
+  const workingLine = showWorking || (working && !waiting && streaming !== '' && streamQuiet)
   // The avatar tile takes the agent's color; the reply bubbles keep the color theme's, so the agent's color never
   // tints long replies.
   const tint = agent.error === null ? agentColor(agent.color) : null
@@ -618,10 +627,14 @@ export function AgentGroup({
             <Markdown text={streaming} live />
           </div>
         )}
-        {showWorking && (
+        {workingLine && (
           <div className="working">
             <span className="spinner" role="status" aria-label={compacting ? 'Compacting context' : 'Reply running'} />{' '}
-            {compacting ? 'Compacting…' : nowThinking !== '' ? 'Thinking…' : 'Working…'}
+            {compacting
+              ? 'Compacting…'
+              : nowThinking !== ''
+                ? 'Thinking…'
+                : waitingText(engineOfAgent(agent), items.length > 0 || streaming !== '')}
             {!compacting && timeLeft && (
               <span className="time-left" data-testid="time-left">
                 {timeLeft}
@@ -785,6 +798,7 @@ interface UserMessageRowProps {
   /** As GroupProps' `day`. */
   day: string
   chatId: string
+  noVoice: boolean
   agentName: string
   workflow: ChatMeta['workflow']
   inRoom: boolean
@@ -826,6 +840,7 @@ interface UserMessageRowProps {
 const UserMessageRow = memo(function UserMessageRow({
   item,
   chatId,
+  noVoice,
   agentName,
   workflow,
   inRoom,
@@ -993,6 +1008,8 @@ const UserMessageRow = memo(function UserMessageRow({
         onSend: (draft, pick) => act.onSubmitEdit(item, draft, pick),
         ...(commandAgents ? { commandAgents } : {}),
         ...(mentionMembers ? { mentionMembers } : {}),
+        chatId,
+        noVoice,
         everyone: inRoom,
         grouped: inRoom
       }}
@@ -1665,6 +1682,7 @@ const MessageListView = memo(function MessageListView({
     onToggleTools: (): void => onToolsOpenChange(!toolsOpen)
   })
   const handlers: MessageHandlers = {
+    speechChat: chat,
     reactions: chat.reactions ?? {},
     onReply,
     onReact,
@@ -1949,6 +1967,7 @@ const MessageListView = memo(function MessageListView({
         editing={editingId === item.id}
         dimmed={dimmed.has(item.id)}
         canResend={canAct && canResend}
+        noVoice={!privateControls(chat).hostedVoice}
         canFork={canFork}
         canRemind={reminders !== undefined && !readOnly}
         canSendToBoard={onOpenCard !== undefined && !readOnly}

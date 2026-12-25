@@ -1,3 +1,4 @@
+import { chatSource, isPrivateChat } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import { COUNCIL_FINAL_TIMEOUT_MS } from '@zumibot/shared/council'
 import type { Engine } from '@zumibot/shared/engine'
@@ -81,6 +82,7 @@ export function wireRooms(needs: RoomsNeeds) {
       await worktrees.ensureChat(chatId)
       await runEnv.ready()
       return runJsonCall({
+        source: chatSource(await chats.get(chatId)),
         bin,
         cwd,
         env: runEnv.env(),
@@ -116,6 +118,7 @@ export function wireRooms(needs: RoomsNeeds) {
     agents: () => agents.list(),
     engineOf,
     moderate: async (moderatorInput, cwd, signal, chatId) => {
+      if (isPrivateChat(await chats.get(chatId))) return null
       // Jev settles the easy cases; null (off, unsure or failed) leaves the call to the Haiku moderator, as before.
       const quick = await jev.moderate(moderatorInput, signal).catch(() => null)
       if (quick || signal.aborted) return quick
@@ -125,6 +128,7 @@ export function wireRooms(needs: RoomsNeeds) {
       await worktrees.ensureChat(chatId)
       await runEnv.ready()
       return runModerator({
+        source: chatSource(await chats.get(chatId)),
         bin,
         cwd,
         env: runEnv.env(),

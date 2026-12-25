@@ -1,3 +1,4 @@
+import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { COUNCIL_TEXT, type CouncilPhase } from '@zumibot/shared/council'
 import { engineCaps, roomRefusal, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import type { RunMark } from '@zumibot/shared/runBlocks'
@@ -501,6 +502,7 @@ export class CouncilService {
   private async groupMeta(chatId: string): Promise<ChatMeta & { group: GroupInfo }> {
     const meta = await this.d.store.get(chatId)
     if (!meta) throw new Error(`Chat not found: ${chatId}`)
+    if (chatSource(meta) === 'private') throw new Error(PRIVATE_REFUSAL)
     if (!meta.group) throw new Error(`Not a group chat: ${chatId}`)
     return meta as ChatMeta & { group: GroupInfo }
   }

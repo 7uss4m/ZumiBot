@@ -185,8 +185,16 @@ export function parseReview(stdout: string): ShareReviewResult | null {
 
 export async function runShareReview(
   i: ShareReviewInput,
-  deps: { bin: string; cwd: string; env?: NodeJS.ProcessEnv; signal: AbortSignal; onCost?(cost: RunCost, id: string | null): void }
-): Promise<ShareReviewResult | { error: string }> {
+  deps: {
+    source: 'private' | 'open'
+    bin: string
+    cwd: string
+    env?: NodeJS.ProcessEnv
+    signal: AbortSignal
+    onCost?(cost: RunCost, id: string | null): void
+  }
+): Promise<ShareReviewResult | { error: string } | null> {
+  if (deps.source === 'private') return null
   const r = await runJsonCall({
     ...deps,
     args: reviewArgs(),

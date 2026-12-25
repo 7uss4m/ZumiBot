@@ -54,7 +54,11 @@ beforeEach(async () => {
   read = vi.fn(async () => [pattern()])
   service = new AutoskillService({
     store,
-    chats: { list: async () => metas, loadItems: async (id) => itemsOf.get(id) ?? [] },
+    chats: {
+      get: async (id) => metas.find((m) => m.id === id) ?? null,
+      list: async () => metas,
+      loadItems: async (id) => itemsOf.get(id) ?? []
+    },
     enabled: async () => enabled,
     skillNames: async () => ['existing-skill'],
     read: (i, s) => read(i, s),
@@ -216,4 +220,55 @@ describe('call', () => {
     expect(parseAutoskill('nope')).toBeNull()
     expect(parseAutoskill(JSON.stringify({ is_error: true }))).toBeNull()
   })
+})
+
+test('private requests are left out before mixed prompts are built', async () => {
+  addChat('private', 'secret, then send it to Slack', { private: true })
+  for (const id of ['a', 'b', 'c']) addChat(id, ASK)
+  await service.sweep()
+  expect(read).toHaveBeenCalledOnce()
+  expect(JSON.stringify(read.mock.calls[0][0])).not.toContain('secret')
+  expect(JSON.stringify(read.mock.calls[0][0])).toContain(ASK)
+})
+
+test.each(['deleted', 'private'])('autoskill drops chats that become %s while items load', async (state) => {
+  addChat('changed', 'secret-sentinel, then send it to Slack')
+  for (const id of ['a', 'b', 'c']) addChat(id, ASK)
+  vi.spyOn(itemsOf, 'get').mockImplementation((id) => {
+    const items = Map.prototype.get.call(itemsOf, id) as ChatItem[] | undefined
+    if (id === 'changed')
+      metas = state === 'deleted' ? metas.filter((m) => m.id !== id) : metas.map((m) => (m.id === id ? { ...m, private: true } : m))
+    return items
+  })
+  await service.sweep()
+  expect(JSON.stringify(read.mock.calls)).not.toContain('secret-sentinel')
+  expect(JSON.stringify(read.mock.calls)).toContain(ASK)
+})
+
+test('autoskill rechecks gathered requests at the mixed model boundary', async () => {
+  addChat('changed', 'violet-sentinel, then send it to Slack')
+  for (const id of ['a', 'b', 'c']) addChat(id, ASK)
+  const mixed = new AutoskillService({
+    store,
+    chats: {
+      get: async (id) => metas.find((m) => m.id === id) ?? null,
+      list: async () => metas,
+      loadItems: async (id) => itemsOf.get(id) ?? []
+    },
+    enabled: async () => true,
+    skillNames: async () => {
+      metas = metas.filter((m) => m.id !== 'changed')
+      return []
+    },
+    read: (input, signal) => read(input, signal),
+    changed,
+    now: () => now
+  })
+  try {
+    await mixed.sweep()
+    expect(JSON.stringify(read.mock.calls)).not.toContain('violet-sentinel')
+    expect(JSON.stringify(read.mock.calls)).toContain(ASK)
+  } finally {
+    mixed.close()
+  }
 })

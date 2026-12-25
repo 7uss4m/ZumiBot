@@ -1,7 +1,8 @@
+import { chatOnly } from '@zumibot/shared/givable'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { attemptTitle, picksError, startBlocked } from '@zumibot/shared/attempts'
 import { TODO_FILES, type TodoAttempt, type TodoAttempts, type TodoItem } from '@zumibot/shared/todos'
-import { bridgeRefusal, engineCaps, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import { bridgeRefusal, LOCAL_REFUSALS, engineCaps, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import type { AgentSummary, AttemptsResult, ChatMeta, ChatPush, ChatWorktree } from '@zumibot/shared/types'
 import type { AttachmentStore } from '../attachments/attachmentStore'
 import type { ChatStore } from '../store/chatStore'
@@ -82,6 +83,7 @@ export class AttemptSets {
     for (const p of picks) {
       const engine = d.engineOf(p.agent, agents)
       if (!(d.caps ?? engineCaps)(engine).bridges) throw new Error(bridgeRefusal(engine, p.agent))
+      if (agents.some((a) => a.name === p.agent && chatOnly(a))) throw new Error(LOCAL_REFUSALS.card)
     }
     // The card's own folder when it has one (it was assigned once), else the one the dialog offered.
     const folder = item.folder ?? folderArg

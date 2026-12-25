@@ -1,3 +1,4 @@
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import { parseQuestions, QUESTION_TOOL } from '@zumibot/shared/questions'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
 import { TWIN_ANSWER_MAX, TWIN_OPTION_MAX, TWIN_TEXT_MAX, type TwinExample, type TwinQuestion } from '@zumibot/shared/twin'
@@ -15,7 +16,7 @@ const cut = (s: string, max: number): string => {
 const NOT_THE_USER = ['asked', 'embed', 'workflow', 'workflowTest'] as const
 
 export function harvestsChat(meta: ChatMeta): boolean {
-  return !NOT_THE_USER.some((k) => meta[k] !== undefined)
+  return !isPrivateChat(meta) && !NOT_THE_USER.some((k) => meta[k] !== undefined)
 }
 
 type UserItem = Extract<ChatItem, { type: 'user' }>

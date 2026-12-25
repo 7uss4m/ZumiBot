@@ -127,9 +127,10 @@ describe('TwinService', () => {
     const changed = vi.fn()
     const reportChanged = vi.fn()
     const items: Record<string, ChatItem[]> = { c1: [card()] }
+    const metas = [meta('c1')]
     const svc = new TwinService({
       store,
-      chats: { list: async () => [meta('c1')], loadItems: async (c) => items[c] ?? [] },
+      chats: { list: async () => metas, loadItems: async (c) => items[c] ?? [] },
       ratingNotes: async () => [{ agent: 'coder', rating: 'down', note: 'Too long' }],
       call,
       now: () => 100,
@@ -137,7 +138,7 @@ describe('TwinService', () => {
       changed,
       reportChanged
     })
-    return { svc, call, changed, reportChanged, store }
+    return { svc, call, changed, reportChanged, store, metas, items }
   }
   const ask = { chatId: 'c1', agent: 'coder', where: 'card' as const, context: '', questions }
   const signal = new AbortController().signal
@@ -180,6 +181,52 @@ describe('TwinService', () => {
     const [entry] = await svc.entries()
     expect(entry).toMatchObject({ outcome: 'answered', answers: [['Vitest']], confidence: 0.9 })
     expect((await svc.status()).answered).toBe(1)
+  })
+
+  it('private twin history never supplies examples to a model', async () => {
+    const { svc, call, metas, items, store } = make()
+    metas.push(meta('secret', { private: true }))
+    items.secret = [
+      {
+        ...card(),
+        input: { questions: [{ question: 'violet-sentinel', header: 'Secret', options: [{ label: 'Violet' }] }] },
+        answers: { 'violet-sentinel': 'Violet' }
+      } as ChatItem
+    ]
+    await svc.setSettings({ enabled: true })
+    await svc.learnFromHistory()
+    expect(JSON.stringify((await store.read()).examples)).not.toContain('violet-sentinel')
+    expect(JSON.stringify((await store.read()).examples)).toContain('Which test runner?')
+    await svc.consider(ask, signal)
+    const sent = JSON.stringify(call.mock.calls)
+    expect(sent).not.toContain('violet-sentinel')
+    expect(sent).toContain('Which test runner?')
+  })
+
+  it.each(['deleted', 'private'])('twin drops chats that become %s while items load', async (state) => {
+    const { svc, call, metas, items, store } = make()
+    metas.push(meta('changed'))
+    Object.defineProperty(items, 'changed', {
+      get: () => {
+        const changed = metas.find((m) => m.id === 'changed')!
+        if (state === 'deleted') metas.splice(metas.indexOf(changed), 1)
+        else changed.private = true
+        return [
+          card({
+            input: { questions: [{ question: 'violet-sentinel', header: 'Secret', options: [{ label: 'Violet' }] }] },
+            answers: { 'violet-sentinel': 'Violet' }
+          })
+        ]
+      }
+    })
+    await svc.setSettings({ enabled: true })
+    await svc.learnFromHistory()
+    expect(JSON.stringify((await store.read()).examples)).not.toContain('violet-sentinel')
+    expect(JSON.stringify((await store.read()).examples)).toContain('Which test runner?')
+    await svc.consider(ask, signal)
+    const sent = JSON.stringify(call.mock.calls)
+    expect(sent).not.toContain('violet-sentinel')
+    expect(sent).toContain('Which test runner?')
   })
 
   it('learning twice adds nothing new', async () => {
@@ -250,4 +297,9 @@ describe('TwinService', () => {
     await svc.renameAgent('coder', 'builder')
     expect((await new TwinStore(path).read()).examples[0].agent).toBe('builder')
   })
+})
+
+it('private chats contribute no mixed twin examples', () => {
+  expect(harvestChat(meta('private', { private: true }), [card()], id)).toEqual([])
+  expect(harvestChat(meta('open'), [card()], id)).toHaveLength(1)
 })

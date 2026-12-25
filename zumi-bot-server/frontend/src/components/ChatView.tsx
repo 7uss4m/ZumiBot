@@ -78,6 +78,7 @@ import { ConflictChip } from './ConflictChip'
 import { GitChip } from './GitChip'
 import { WebsiteBar } from './WebsiteBar'
 import { PrChip } from './PullRequest'
+import { privateControls } from '../state/localModels'
 import { worktreeArchiveLine } from '../state/gitStatus'
 import { isWebsiteChat } from '../state/embeds'
 import { WorkflowChatBar } from './WorkflowChatBar'
@@ -182,6 +183,7 @@ interface Props {
   picks: PickChip[]
   onPickRole: (id: string, role: PickRole) => void
   onRemovePick: (id: string) => void
+  onLocalPick?: (id: string, patch: { picture?: boolean; text?: boolean }) => void
   onStop: () => void
   /** Asks the server to pause the running reply, and to continue a paused chat. */
   onPause: () => void
@@ -452,6 +454,7 @@ export function ChatView({
   picks,
   onPickRole,
   onRemovePick,
+  onLocalPick,
   onStop,
   onPause,
   onResume,
@@ -736,6 +739,8 @@ export function ChatView({
   // `chat.engine` still names the engine the chat moved to.
   const engine = engineReturnDue(chat, Date.now()) ? 'claude' : chatEngine(chat, agents)
   const caps = chatCaps(chat, agents)
+  // A Local agent's chat becomes private with its first message, so the box already holds words for the local model only.
+  const allowed = privateControls(engine === 'local' ? { ...chat, private: true } : chat)
   // The `#` list is off in the island, and in an AG-UI chat (it takes no attachments).
   const composerRefs = compact || engine === 'ag-ui' ? undefined : { ...refs, current: chat.id }
   // The chat's own CLI: codex, Antigravity or Grok for a chat on that engine, claude for every other.
@@ -840,7 +845,7 @@ export function ChatView({
       onContinueNow={offline || !cliFound || chat.asked || website ? null : onContinueNow}
       // Needs the target's CLI, not this chat's own: the limit notice offers only the engines found (continueTargets).
       continueOn={
-        offline || website || !onContinueOn
+        offline || website || !onContinueOn || !allowed.continueOn
           ? null
           : { found: foundTargets({ codex: codexInfo, agy: agyInfo, grok: grokInfo }), go: onContinueOn }
       }
@@ -1027,7 +1032,8 @@ export function ChatView({
           onAddRef={onAddRef}
           onDraftChange={onDraftChange}
           onSend={send}
-          onRewrite={compact ? undefined : onRewrite}
+          onRewrite={compact || !allowed.hostedVoice ? undefined : onRewrite}
+          noVoice={!allowed.hostedVoice}
           files={files}
           onAddFiles={onAddFiles}
           onPickFiles={onPickFiles}
@@ -1036,6 +1042,7 @@ export function ChatView({
           chatId={chat.id}
           onPickRole={onPickRole}
           onRemovePick={onRemovePick}
+          onLocalPick={onLocalPick}
           onStop={onStop}
           pause={pauseControl(chat, caps)}
           onPause={onPause}
@@ -1108,7 +1115,8 @@ export function ChatView({
         onAddRef={onAddRef}
         onDraftChange={onDraftChange}
         onSend={send}
-        onRewrite={compact ? undefined : onRewrite}
+        onRewrite={compact || !allowed.hostedVoice ? undefined : onRewrite}
+        noVoice={!allowed.hostedVoice}
         files={files}
         onAddFiles={onAddFiles}
         onPickFiles={onPickFiles}
@@ -1117,6 +1125,7 @@ export function ChatView({
         chatId={chat.id}
         onPickRole={onPickRole}
         onRemovePick={onRemovePick}
+        onLocalPick={onLocalPick}
         onStop={onStop}
         pause={pauseControl(chat, caps)}
         onPause={onPause}

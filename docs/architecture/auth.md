@@ -20,3 +20,5 @@ and `setup-2fa` keep working and store exactly the same thing. Details, includin
 code goes to stdout, are in [Install and first-run setup](install.md).
 
 Error messages name the env var, never its value. Secrets never go into logs, URLs or error messages.
+
+**The Chrome extension** ([Chrome extension](chrome-extension.md)) does not use a session: `/api/webpick/` runs before the gate and takes only its own bearer token, and the side panel it frames has its own cookie (`cb_panel`) and socket with a short list of methods, never `/ws`. Logging out everywhere or changing the password does not end a pairing; Settings, Chrome extension, Remove does.

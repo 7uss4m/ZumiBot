@@ -11,7 +11,7 @@ import { maxAtOnceField, panelSkips, reportChannels, statusLine, workingCount } 
 import { quietCoversShift } from '../state/quietHours'
 import { isNotConnected } from '../state/resync'
 import { settingsPath } from '../state/route'
-import { givableAgents } from '../state/todoCard'
+import { openGivableAgents } from '../state/todoCard'
 import { useConnected } from '../useConnected'
 import { useDismiss } from '../useDismiss'
 import { AppLink } from './AppLink'
@@ -93,7 +93,7 @@ export function NightShiftPanel({
       live = false
     }
   }, [connected, open])
-  const givable = useMemo(() => new Set(givableAgents(agents).map((a) => a.name)), [agents])
+  const givable = useMemo(() => new Set(openGivableAgents(agents).map((a) => a.name)), [agents])
   const skips = useMemo(() => (view && board ? panelSkips(board.open, view.active, givable) : []), [view, board, givable])
 
   const patch = (p: Partial<NightShiftSettings>): void => {

@@ -282,7 +282,7 @@ describe('runAsk with fake-claude', () => {
   }
 
   it('runs the ask rewrite and returns the structured answer', async () => {
-    const res = await runAsk({ bin, cwd: tmp, input, signal: new AbortController().signal })
+    const res = await runAsk({ source: 'open', bin, cwd: tmp, input, signal: new AbortController().signal })
     expect(res).toEqual({
       agent: 'tester',
       message: '/create-card for https://fake.slack/archives/C1/p100\n\nContext: Ana: Login breaks'
@@ -291,6 +291,7 @@ describe('runAsk with fake-claude', () => {
 
   it('honours FAKE_ASK_AGENT and FAKE_ASK=fail', async () => {
     const custom = await runAsk({
+      source: 'open',
       bin,
       cwd: tmp,
       env: { ...process.env, FAKE_ASK_AGENT: 'other' },
@@ -303,6 +304,7 @@ describe('runAsk with fake-claude', () => {
     })
 
     const failed = await runAsk({
+      source: 'open',
       bin,
       cwd: tmp,
       env: { ...process.env, FAKE_ASK: 'fail' },

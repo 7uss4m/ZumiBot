@@ -129,6 +129,7 @@ export function createAgentsHandlers(d: AgentsHandlerDeps, ctx: Pick<HandlerCont
           case 'codex':
           case 'agy':
           case 'grok':
+          case 'local':
             steps.push(lt.remove([result.name]))
             break
           default:

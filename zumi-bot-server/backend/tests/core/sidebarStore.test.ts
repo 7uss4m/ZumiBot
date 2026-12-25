@@ -56,3 +56,14 @@ describe('SidebarStore', () => {
     expect(await s.get()).toEqual({ sections: [work(['group:g1', 'agent:a'])], unassigned: [], pinned: ['c1'] })
   })
 })
+
+describe('SidebarStore for a list’s sections', () => {
+  it('keeps each file apart, and places copies and swaps in it', async () => {
+    const s = new SidebarStore(dir, 'routine-sections.json')
+    await s.save({ sections: [work(['r1', 'r2'])], unassigned: [], pinned: [] })
+    expect((await new SidebarStore(dir).get()).sections).toEqual([])
+    expect((await s.placeAfter('copy', 'r1'))?.sections[0].items).toEqual(['r1', 'copy', 'r2'])
+    expect((await s.swap('r2', 'r9'))?.sections[0].items).toEqual(['r1', 'copy', 'r9'])
+    expect(await s.swap('gone', 'x')).toBeNull()
+  })
+})

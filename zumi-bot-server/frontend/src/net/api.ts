@@ -7,7 +7,7 @@ import { attachmentUrl } from '@zumibot/shared/attachments'
 import type { DesktopBridge, DesktopCursor } from '@zumibot/shared/desktop'
 import type { NotifyClear, NotifyPayload } from '@zumibot/shared/notify'
 import type { RoutinesSnapshot } from '@zumibot/shared/routines'
-import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
+import type { SectionList, SidebarLayout } from '@zumibot/shared/sidebarLayout'
 import type { TerminalInfo } from '@zumibot/shared/terminals'
 import type { AgentRename, ZumiBotApi, WirePush } from '@zumibot/shared/types'
 import type { VoiceStatus } from '@zumibot/shared/voice'
@@ -227,6 +227,11 @@ export function createApi(
       },
       onSaveBeforeClose: (cb) => o.desktop?.onSaveBeforeClose(cb) ?? (() => {})
     },
+    sections: {
+      get: (list) => call('sections:get', list),
+      save: (list, layout) => call('sections:save', list, layout),
+      onChanged: (cb) => rpc.on('sections:changed', (p: { list: SectionList; layout: SidebarLayout }) => cb(p.list, p.layout))
+    },
     sidebar: {
       get: () => call('sidebar:get'),
       save: (layout) => call('sidebar:save', layout),
@@ -413,6 +418,11 @@ export function createApi(
       revoke: (id) => call('invites:revoke', id),
       onChanged: (cb) => rpc.on('invites:changed', () => cb())
     },
+    local: {
+      status: () => call('local:status'),
+      save: (patch) => call('local:save', patch),
+      check: () => call('local:check')
+    },
     jev: {
       status: () => call('jev:status'),
       setKey: (key) => call('jev:setKey', key),
@@ -450,6 +460,14 @@ export function createApi(
       cancel: (chatId) => call('teleport:cancel', chatId),
       unlock: (chatId) => call('teleport:unlock', chatId),
       onProgress: (cb) => rpc.on('teleport:progress', (e: import('@zumibot/shared/teleport').TeleportProgress) => cb(e))
+    },
+    webPick: {
+      list: () => call('webpick:list'),
+      pair: () => call('webpick:pair'),
+      remove: (id) => call('webpick:remove', id),
+      record: (chatId, element) => call('webpick:record', chatId, element),
+      discard: (chatId, ids) => call('webpick:discard', chatId, ids),
+      onChanged: (cb) => rpc.on('webpick:changed', (v: import('@zumibot/shared/webPick').WebPickView) => cb(v))
     },
     peers: {
       list: () => call('peers:list'),

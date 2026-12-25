@@ -238,6 +238,16 @@ describe('DiffTours', () => {
     return { tours, state, call, changed, metas, done }
   }
 
+  test('private tours omit private text and send ordinary text', async () => {
+    const { tours, metas, call, done } = setup({ items: async (id) => [user('u', `${id}-unique-tour`)] })
+    metas.secret = { private: true }
+    await expect(tours.start('secret', 'uncommitted')).rejects.toThrow('This chat is private')
+    await tours.start('ordinary', 'uncommitted')
+    await done('ordinary')
+    expect(JSON.stringify(call.mock.calls)).not.toContain('secret-unique-tour')
+    expect(JSON.stringify(call.mock.calls)).toContain('ordinary-unique-tour')
+  })
+
   test('nothing runs until it is asked for, then the tour is kept with its coverage', async () => {
     const { tours, call, changed, done } = setup()
     expect(await tours.get('c1', 'uncommitted')).toEqual({

@@ -9,7 +9,7 @@
 // Steps assert structure (rows, statuses, chips, stored files), never reply wording.
 //
 // DOM hooks relied on (data-testid): mode-tab-routines, mode-waiting, new-routine, routine-name, trigger-kind, target-agent,
-//   target-folder, routine-prompt-input (+ field-chip, data-path), field-menu, field-option (+ data-path), routine-save,
+//   target-folder, routine-prompt-input (+ field-chip, data-path), field-menu, field-option (+ data-path), prompt-expand, routine-save,
 //   routine-run-now, routine-row, run-row (+ data-status), run-via, run-open-chat, webhook-url, webhook-secret-show,
 //   webhook-secret, webhook-check, webhook-field (+ data-path, .rt-insert), message-list, approval-card (+ data-status),
 //   approval-allow-agent, question-card (+ data-status, data-request-id), question-tab (+ data-done),
@@ -175,7 +175,24 @@ async function main() {
   await page.fill(tid('routine-name'), 'Daily digest')
   await pickOption(page.locator(tid('trigger-kind')), 'manual')
   await pickAgentAndFolder(page)
-  await page.locator(tid('routine-prompt-input')).click()
+  const prompt = page.locator(tid('routine-prompt-input'))
+  const promptHeight = () => prompt.evaluate((el) => el.getBoundingClientRect().height)
+  await prompt.click()
+  // A prompt past the field's own cap: Expand must still grow it.
+  for (let i = 1; i <= 40; i++) {
+    await page.keyboard.type(`Step ${i}`)
+    await page.keyboard.press('Enter')
+  }
+  const collapsed = await promptHeight()
+  await page.click(tid('prompt-expand'))
+  const expanded = await promptHeight()
+  assert(expanded >= collapsed + 80, `Expand left a long prompt at ${expanded}px (was ${collapsed}px)`)
+  await page.click(tid('prompt-expand'))
+  assert((await promptHeight()) === collapsed, 'Shrink did not restore the prompt height')
+  ok('Expand grows a long prompt and Shrink restores it')
+  await prompt.click()
+  await page.keyboard.press('Control+A')
+  await page.keyboard.press('Backspace')
   await page.keyboard.type('Summarise the news')
   await save(page)
   ok('a manual routine is saved')

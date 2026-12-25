@@ -1,3 +1,4 @@
+import { isLocalAgent, LOCAL_REFUSALS } from '@zumibot/shared/engine'
 import type { Routine, RoutineRun, RoutinesSnapshot } from '@zumibot/shared/routines'
 import { describeSchedule, nextRun } from '@zumibot/shared/schedule'
 import { endsText, untilLabel } from './watches'
@@ -23,7 +24,9 @@ export function targetWarning(r: Routine, agents: AgentSummary[], chats: ChatMet
   const t = r.target
   // As the runner sees it: an agent whose file is broken can't run either.
   const missing = (name: string): boolean => !agents.some((a) => a.name === name && a.error === null)
-  if (t.kind === 'new-chat') return missing(t.agent) ? `Agent "${t.agent}" not found` : null
+  // Refused when it runs, so it shows before.
+  const local = (name: string): string | null => (isLocalAgent(agents.find((a) => a.name === name)) ? LOCAL_REFUSALS.userOnly(name) : null)
+  if (t.kind === 'new-chat') return missing(t.agent) ? `Agent "${t.agent}" not found` : local(t.agent)
   if (t.kind === 'new-group') {
     const gone = t.members.find(missing)
     return gone === undefined ? null : `Agent "${gone}" not found`
@@ -31,7 +34,8 @@ export function targetWarning(r: Routine, agents: AgentSummary[], chats: ChatMet
   const chat = chats.find((c) => c.id === t.chatId)
   if (!chat) return 'Chat not found'
   // A group room runs with the members it has left.
-  return !isGroup(chat) && missing(chat.agentName) ? `Agent "${chat.agentName}" not found` : null
+  if (isGroup(chat)) return null
+  return missing(chat.agentName) ? `Agent "${chat.agentName}" not found` : local(chat.agentName)
 }
 
 export function anyWaiting(s: RoutinesSnapshot): boolean {

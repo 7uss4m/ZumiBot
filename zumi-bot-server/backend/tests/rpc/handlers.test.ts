@@ -21,6 +21,7 @@ import type { RoutineDef, VersionSummary, WorkflowDef } from '@zumibot/shared/de
 import { createItemsFeed } from '../../src/rpc/itemsFeed'
 import { ChatStore } from '../../src/core/store/chatStore'
 import { SettingsStore } from '../../src/core/store/settingsStore'
+import { ListSections } from '../../src/core/store/listSections'
 import { SidebarStore } from '../../src/core/store/sidebarStore'
 import { ApprovalStore } from '../../src/core/store/approvalStore'
 import { acpRecord, aguiRecord, LaunchTrust } from '../../src/core/acp/launchTrust'
@@ -70,6 +71,7 @@ import { SearchIndex } from '../../src/core/search/searchIndex'
 import type { SearchResult } from '@zumibot/shared/search'
 import { RoutineRunner } from '../../src/core/routines/routineRunner'
 import { JevStore } from '../../src/core/jev/jevStore'
+import { LocalStore } from '../../src/core/local/localStore'
 import { VoiceStore } from '../../src/core/voice/voiceStore'
 import { DEFAULT_CLEAN, DEFAULT_SPEECH, DEFAULT_TALK, VOICE_KEY_MAX } from '@zumibot/shared/voice'
 import { COMMAND_PROMPT_MAX } from '@zumibot/shared/commands'
@@ -107,6 +109,7 @@ let store: ChatStore
 let settings: SettingsStore
 let sidebar: SidebarStore
 let told: SidebarLayout[]
+let sectionsTold: { list: string; layout: SidebarLayout }[]
 let repliesTold: boolean[]
 let approvals: ApprovalStore
 let approvalsTold: string[]
@@ -201,6 +204,7 @@ beforeEach(async () => {
   settings = new SettingsStore(dir)
   sidebar = new SidebarStore(dir)
   told = []
+  sectionsTold = []
   repliesTold = []
   approvals = new ApprovalStore(dir)
   approvalsTold = []
@@ -383,6 +387,7 @@ beforeEach(async () => {
       autoMemoryOff: async () => true
     },
     memoryChanged: (a) => memTold.push(a),
+    local: { store: new LocalStore(dir), check: async () => ({ ok: false, error: 'off' }) },
     jev: {
       store: jevStore,
       check: async () => ({ ok: false, error: 'Could not reach OpenRouter.' }),
@@ -553,6 +558,7 @@ beforeEach(async () => {
     chats: store,
     settings,
     sidebar,
+    listSections: new ListSections(dir, (list, layout) => sectionsTold.push({ list, layout })),
     sidebarChanged: (l) => told.push(l),
     suggestedRepliesChanged: (on) => repliesTold.push(on),
     chatService: svc,
@@ -560,7 +566,7 @@ beforeEach(async () => {
     councilService: councilSpy,
     tasks,
     summaries: {
-      summarize: async (id: string, to?: string) => {
+      summarize: async (id: string, _source: 'private' | 'open', to?: string) => {
         summaryCalls.push(to === undefined ? `summarize:${id}` : `summarize:${id}:${to}`)
         return 'draft'
       },
@@ -780,6 +786,8 @@ const KEPT = [
   'app:setWorktreeFolder',
   'fs:listDirs',
   'fs:makeDir',
+  'sections:get',
+  'sections:save',
   'sidebar:get',
   'sidebar:save',
   'terminal:list',
@@ -985,12 +993,18 @@ const KEPT = [
   'embeds:remove',
   'embeds:rotateKey',
   'embeds:status',
+  'local:status',
+  'local:save',
+  'local:check',
   'jev:status',
   'jev:setKey',
   'jev:setSwitches',
   'jev:check',
   'jev:suggestAgent',
   'voice:status',
+  'webpick:list',
+  'webpick:pair',
+  'webpick:remove',
   'voice:set',
   'voice:check',
   'backup:startRestore',
@@ -1577,9 +1591,10 @@ describe('createHandlers', () => {
       await expect(h['jev:suggestAgent'](5)).rejects.toThrow('text must be a string')
     })
 
-    it('never suggests a remote agent', async () => {
+    it('never suggests a remote or a Local agent', async () => {
       agentList.push(
         { ...alpha, filePath: '/agents/remote.md', name: 'remote', provider: 'ag-ui', remoteHost: 'agents.example.com' },
+        { ...alpha, filePath: '/agents/loc.md', name: 'loc', provider: 'local' },
         { ...alpha, filePath: '/agents/gem.md', name: 'gem', provider: 'acp' }
       )
       await h['jev:suggestAgent']('Please fix the failing login test')
@@ -4165,6 +4180,15 @@ describe('createHandlers', () => {
     expect((await store.get(c.id))!.mark).toBeUndefined()
   })
 
+  it('client objects cannot set or clear a private mark through rename', async () => {
+    const c = await store.create('helper', dir)
+    await expect(h['chats:rename'](c.id, { title: 'x', private: true })).rejects.toThrow()
+    expect((await store.get(c.id))?.private).toBeUndefined()
+    await store.update(c.id, { private: true })
+    await expect(h['chats:rename'](c.id, { title: 'x', private: false })).rejects.toThrow()
+    await h['chats:rename'](c.id, 'renamed')
+    expect((await store.get(c.id))?.private).toBe(true)
+  })
   it('rename by hand ends the wait for an AI title; renameWithAi passes the chat on and checks it', async () => {
     const c = await store.create('helper', dir)
     await store.update(c.id, { title: 'first message', titlePending: true })
@@ -4521,6 +4545,33 @@ describe('createHandlers', () => {
       expect(rearmed).toBe(before + 1)
       await expect(h['routines:save'](5)).rejects.toThrow()
       await expect(h['routines:remove'](5)).rejects.toThrow(/id must be a string/)
+    })
+
+    it('sections:save keeps each list apart, drops ids that are gone, tells every tab, and refuses bad input', async () => {
+      const r = (await h['routines:save'](input())) as Routine
+      const layout = {
+        sections: [{ id: 's1', name: 'Morning', collapsed: false, items: [r.id, 'gone'] }],
+        unassigned: ['gone2'],
+        pinned: []
+      }
+      const clean = { sections: [{ ...layout.sections[0], items: [r.id] }], unassigned: [], pinned: [] }
+      expect(await h['sections:save']('routines', layout)).toEqual(clean)
+      expect(await h['sections:get']('routines')).toEqual(clean)
+      expect(await h['sections:get']('workflows')).toEqual({ sections: [], unassigned: [], pinned: [] })
+      expect(sectionsTold).toEqual([{ list: 'routines', layout: clean }])
+      await expect((async () => h['sections:get']('agents'))()).rejects.toThrow('list must be routines or workflows')
+      await expect(h['sections:save']('routines', { sections: 'x' })).rejects.toThrow('layout must be a sections layout')
+      expect(await h['sections:get']('routines')).toEqual(clean)
+    })
+
+    it('routines:duplicate puts the copy right after its source in the section', async () => {
+      const a = (await h['routines:save'](input())) as Routine
+      const b = (await h['routines:save'](input({ name: 'Other' }))) as Routine
+      const sections = [{ id: 's1', name: 'Morning', collapsed: false, items: [a.id, b.id] }]
+      await h['sections:save']('routines', { sections, unassigned: [], pinned: [] })
+      const copy = (await h['routines:duplicate'](a.id)) as Routine
+      expect(((await h['sections:get']('routines')) as SidebarLayout).sections[0].items).toEqual([a.id, copy.id, b.id])
+      expect(sectionsTold).toHaveLength(2)
     })
 
     it('routines:duplicate adds an off copy named "<name> (n)" with the same settings, no runs, and broadcasts', async () => {

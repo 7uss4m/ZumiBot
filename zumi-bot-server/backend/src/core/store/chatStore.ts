@@ -214,6 +214,7 @@ export class ChatStore {
     agentName: string,
     cwd: string,
     extra?: {
+      private?: true
       title?: string
       voice?: true
       worktree?: ChatWorktree
@@ -233,6 +234,7 @@ export class ChatStore {
         sessionId: null,
         cwd,
         title: extra?.title ?? '',
+        ...(extra?.private ? { private: true as const } : {}),
         createdAt: t,
         updatedAt: t,
         inFlight: false,
@@ -288,7 +290,14 @@ export class ChatStore {
     // Any turn starting (a send, a routine, a room's member, a compact) brings an archived chat back, so its approval
     // cards and reply are never hidden in the archive. Here, so no turn path can miss it.
     const back = patch.inFlight === true ? archivePatch(cur, false, this.now()) : {}
-    const next: ChatMeta = { ...cur, ...patch, ...back, id, updatedAt: patch.updatedAt ?? this.now() }
+    const next: ChatMeta = {
+      ...cur,
+      ...patch,
+      ...back,
+      ...(cur.private ? { private: true as const } : {}),
+      id,
+      updatedAt: patch.updatedAt ?? this.now()
+    }
     await this.persist(chats.map((c) => (c.id === id ? next : c)))
     return next
   }
@@ -305,7 +314,7 @@ export class ChatStore {
       // A field the incoming chat no longer has must go, not stay from the copy it replaces: its old mark or session above all.
       const stale = new Set<string>([...CARRIED_KEYS, 'cwd', 'worktree', 'teleport', 'teleportId', 'movedNote'])
       const local = Object.fromEntries(Object.entries(old ?? {}).filter(([k]) => !stale.has(k)))
-      const next: ChatMeta = { ...local, ...meta }
+      const next: ChatMeta = { ...local, ...meta, ...(old?.private ? { private: true } : {}) }
       const held: ChatMeta = {
         ...next,
         inFlight: false,

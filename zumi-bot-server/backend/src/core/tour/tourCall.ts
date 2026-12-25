@@ -103,6 +103,7 @@ export function parseTourAnswer(stdout: string): unknown {
 }
 
 export function runTour(o: {
+  source: 'private' | 'open'
   bin: string
   cwd: string
   env?: NodeJS.ProcessEnv
@@ -110,7 +111,9 @@ export function runTour(o: {
   signal: AbortSignal
   onCost?(cost: RunCost, id: string | null): void
 }): Promise<unknown> {
+  if (o.source === 'private') return Promise.resolve(null)
   return runJsonCall({
+    source: o.source,
     bin: o.bin,
     cwd: o.cwd,
     env: o.env,

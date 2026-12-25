@@ -65,6 +65,16 @@ describe('AgentStore', () => {
     expect(await store.definitionOf('bad')).toBeNull()
   })
 
+  it('localOf gives what a Local run needs as the file has it now, null for any other agent', async () => {
+    await fs.writeFile(join(dir, 'l.md'), agent('l', 'provider: local\nmodel: qwen3.5:4b\nlocalTools: core\nlocalContext: 32000\n'))
+    await fs.writeFile(join(dir, 'c.md'), agent('c'))
+    await fs.writeFile(join(dir, 'bad.md'), 'hello')
+    expect(await store.localOf('l')).toMatchObject({ body: 'Body for l.\n', model: 'qwen3.5:4b', tools: 'core', context: 32000 })
+    await fs.writeFile(join(dir, 'l.md'), agent('l', 'provider: local\nmodel: qwen3.5:4b\n'))
+    expect(await store.localOf('l')).toMatchObject({ tools: 'none', context: null })
+    for (const other of ['c', 'bad', 'missing']) expect(await store.localOf(other)).toBeNull()
+  })
+
   it('acpOf gives the body and the ACP launch as the file has it now; null launch when absent or unreadable, null for no loadable agent', async () => {
     await fs.writeFile(
       join(dir, 'g.md'),

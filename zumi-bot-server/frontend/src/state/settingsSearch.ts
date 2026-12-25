@@ -124,6 +124,11 @@ export const SETTINGS_ITEMS: Record<SettingsSection, Entry[]> = {
     { label: 'Send replies without my OK', keywords: 'approve automatic', or: ['Servers that can ask this one'] },
     { label: 'Asks a day', keywords: 'limit cap', or: ['Servers that can ask this one'] }
   ],
+  chrome: [
+    { label: 'Get the extension', testId: 'chrome-download', keywords: 'download install zip unpacked side panel' },
+    { label: 'Connect a browser', testId: 'chrome-pair', keywords: 'pair code' },
+    { label: 'Connected browsers', keywords: 'remove revoke disconnect', or: ['Connect a browser'] }
+  ],
   invites: [{ label: 'Revoke all', testId: 'invites-revoke-all', keywords: 'remove guests links' }],
   website: [{ label: 'Add a website', testId: 'embed-new', keywords: 'embed chat bubble script tag' }],
   audit: [
@@ -144,6 +149,11 @@ export const SETTINGS_ITEMS: Record<SettingsSection, Entry[]> = {
     { label: 'Speed', group: 'Read replies aloud', keywords: 'faster slower', or: ALOUD_ON },
     { label: 'Preview', group: 'Read replies aloud', keywords: 'sample', or: ALOUD_ON },
     { label: 'OpenRouter API key', keywords: 'token secret' }
+  ],
+  local: [
+    { label: 'Model server', testId: 'local-address', keywords: 'ollama lm studio offline address url' },
+    { label: 'Server token', testId: 'local-token', keywords: 'api key secret' },
+    { label: 'Models on this server', keywords: 'context size window', or: ['Model server'] }
   ],
   jev: [
     { label: 'Use Jev', keywords: 'turn on off' },

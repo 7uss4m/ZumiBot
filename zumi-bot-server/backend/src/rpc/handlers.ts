@@ -28,6 +28,7 @@ import { createInboxHandlers } from './handlers/inboxHandlers'
 import { createInvitesHandlers } from './handlers/invitesHandlers'
 import { createIsolationHandlers } from './handlers/isolationHandlers'
 import { createJevHandlers } from './handlers/jevHandlers'
+import { createLocalHandlers } from './handlers/localHandlers'
 import { createMemoryHandlers } from './handlers/memoryHandlers'
 import { createMiniAppsHandlers } from './handlers/miniAppsHandlers'
 import { createNightShiftHandlers } from './handlers/nightShiftHandlers'
@@ -42,6 +43,7 @@ import { createTwinHandlers } from './handlers/twinHandlers'
 import { createTerminalHandlers } from './handlers/terminalHandlers'
 import { createRecordingsHandlers } from './handlers/recordingsHandlers'
 import { createRoutinesHandlers } from './handlers/routinesHandlers'
+import { createSectionsHandlers } from './handlers/sectionsHandlers'
 import { createSidebarHandlers } from './handlers/sidebarHandlers'
 import { createProofHandlers } from './handlers/proofHandlers'
 import { createTodosHandlers } from './handlers/todosHandlers'
@@ -50,6 +52,7 @@ import { createUsageHandlers } from './handlers/usageHandlers'
 import { createWrappedHandlers } from './handlers/wrappedHandlers'
 import { createVaultHandlers } from './handlers/vaultHandlers'
 import { createVoiceHandlers } from './handlers/voiceHandlers'
+import { createWebPickHandlers } from './handlers/webPickHandlers'
 import { createWelcomeHandlers } from './handlers/welcomeHandlers'
 import { createWhiteboardHandlers } from './handlers/whiteboardHandlers'
 import { createWorkflowsHandlers } from './handlers/workflowsHandlers'
@@ -105,6 +108,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createInvitesHandlers(d),
     createIsolationHandlers(d, ctx),
     createJevHandlers(d, ctx),
+    createLocalHandlers(d),
     createMemoryHandlers(d),
     createMiniAppsHandlers(d),
     createNightShiftHandlers(d),
@@ -120,6 +124,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createAutopilotHandlers(d),
     createRoutinesHandlers(d, ctx),
     createSharesHandlers(d),
+    createSectionsHandlers(d),
     createSidebarHandlers(d),
     createTeleportHandlers(d),
     createTerminalHandlers(d),
@@ -129,6 +134,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createUsageHandlers(d),
     createVaultHandlers(d),
     createVoiceHandlers(d),
+    createWebPickHandlers(d),
     createWelcomeHandlers(d),
     createWhiteboardHandlers(d),
     createWorkflowsHandlers(d, ctx),

@@ -77,6 +77,7 @@ const KEY_EXCLUDE = '/vault.key*'
 // to the machine that runs the bot: never pulled, never pushed.
 // peers.json (the paired servers: this server's id, the sealed tokens it holds, the hashes of the tokens it gave) is per machine, as the
 // vault key that seals it is: never pulled, never pushed.
+// web-pick.json (the user's Chromes that may send picks to that machine, as token hashes) is per machine: each pairs for itself.
 // remembering.json (Remembered threads settings, read points, delivery log, held findings and probe spend) is per machine: never pulled, never pushed.
 const PULL_EXCLUDES = [
   ...LOCAL_ONLY_EXCLUDES.map((p) => `/${p}/`),
@@ -90,6 +91,7 @@ const PULL_EXCLUDES = [
   '/channel-state.json',
   '/channel-tokens.json',
   '/peers.json',
+  '/web-pick.json',
   '/remembering.json',
   '*.pre-rename',
   KEY_EXCLUDE
@@ -102,6 +104,8 @@ const NEWEST_WINS = [
   'workflow-runs.json',
   'usage.json',
   'sidebar.json',
+  'routine-sections.json',
+  'workflow-sections.json',
   'settings.json',
   'connectors.json',
   'quiet-hours.json'
@@ -309,7 +313,12 @@ export function mergeChats(localChats, vpsChats, items, versions = () => null, n
     const oneLocked = isLocked(c) !== isLocked(v)
     const vpsNewer = oneLocked ? isLocked(c) : (v.updatedAt ?? 0) > (c.updatedAt ?? 0)
     const { replyAt: _r, seenAt: _s, mark: _m, archivedAt: _a, unarchivedAt: _u, ...winner } = vpsNewer ? v : c
-    const joined = { ...winner, ...laterTimes(c, v), updatedAt: Math.max(v.updatedAt ?? 0, c.updatedAt ?? 0) }
+    const joined = {
+      ...winner,
+      ...(c.private || v.private ? { private: true } : {}),
+      ...laterTimes(c, v),
+      updatedAt: Math.max(v.updatedAt ?? 0, c.updatedAt ?? 0)
+    }
     chats.push(moved ? placedAs(joined, c) : joined)
     if (moved) there.set(c.id, placedAs(joined, v))
     const vi = items('vps', c.id)
@@ -340,6 +349,7 @@ export function mergeChats(localChats, vpsChats, items, versions = () => null, n
         known.add(id)
         const meta = {
           ...copyMeta(older.meta, older.items),
+          ...(c.private || v.private ? { private: true } : {}),
           id,
           title: `${older.meta.title || 'chat'} (copy from ${m.copy === 'local' ? 'this PC' : 'the VPS'})`
         }
@@ -1764,6 +1774,8 @@ export async function sync({
     const sources = [
       'chats.json',
       'sidebar.json',
+      'routine-sections.json',
+      'workflow-sections.json',
       'settings.json',
       'connectors.json',
       'quiet-hours.json',
@@ -1801,7 +1813,7 @@ export async function sync({
         'rsync -a "$I/chats/" "$D/chats/"',
         '[ ! -d "$I/attachments" ] || rsync -a "$I/attachments/" "$D/attachments/"',
         '[ ! -d "$I/file-snapshots" ] || rsync -a "$I/file-snapshots/" "$D/file-snapshots/"',
-        'for f in sidebar.json settings.json connectors.json quiet-hours.json usage-records.jsonl workflow-messages.json browser-recordings.json coach.json ratings.json todos.json routines.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
+        'for f in sidebar.json routine-sections.json workflow-sections.json settings.json connectors.json quiet-hours.json usage-records.jsonl workflow-messages.json browser-recordings.json coach.json ratings.json todos.json routines.json; do [ ! -f "$I/$f" ] || cp -p "$I/$f" "$D/"; done',
         // Not in the list above: the vault goes in only over the copy that was joined, else it stays and the next sync joins it.
         // Through a temp file in the same folder and an mv, so a full disk can never leave the live vault cut short.
         `if [ -f "$I/vault.json" ]; then v=$([ -f "$D/vault.json" ] && md5sum < "$D/vault.json" | cut -d" " -f1 || echo none); if [ "$v" = ${pulledVault} ]; then T="$D/vault.json.sync-in"; if cp "$I/vault.json" "$T" && chmod 600 "$T" && { sync "$T" 2>/dev/null || true; } && mv -f "$T" "$D/vault.json"; then :; else rm -f "$T"; echo vault-failed; fi; else echo vault-changed; fi; fi`,

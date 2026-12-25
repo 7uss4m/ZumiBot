@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import type { ChatPush, SuggestedReplies } from '@zumibot/shared/types'
 import type { ChatStore } from '../store/chatStore'
 import { replyInput, skipsChat, type ReplyOptionsAnswer, type ReplyOptionsInput } from './replyOptions'
@@ -34,6 +35,7 @@ export class ReplyOptions {
     try {
       if (this.closed || !(await this.d.enabled())) return
       const meta = await this.d.store.get(chatId)
+      if (chatSource(meta) === 'private') return
       if (!meta || meta.inFlight || meta.pause || skipsChat(meta) || this.d.running(chatId)) return
       // A queued message starts on its own right after this idle, unless the tray is held: its run would refuse the write.
       if ((meta.tasks?.length ?? 0) > 0 && !meta.held) return

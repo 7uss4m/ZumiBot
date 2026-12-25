@@ -1,3 +1,4 @@
+import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import {
   defaultRunTitle,
   limitPolicyOf,
@@ -16,6 +17,7 @@ import { isAsked } from '@zumibot/shared/agentAsk'
 import { engineReturnDue, engineReturnPending } from '@zumibot/shared/engineSwitch'
 import { continueText, resumeTime } from '@zumibot/shared/limitResume'
 import { flattenCall, renderPrompt } from '@zumibot/shared/routineFields'
+import { isLocalAgent, LOCAL_REFUSALS } from '@zumibot/shared/engine'
 import { capSkipText } from '@zumibot/shared/spendCaps'
 import { mergeSeen, readSeen, rememberedEnd, rememberedProbeMessage, type HeldFinding } from '@zumibot/shared/remembering'
 import {
@@ -111,6 +113,11 @@ export class RoutineRunner {
   private readonly probeAborts = new Set<AbortController>()
   private readonly rememberedAborts = new Set<AbortController>()
   private stopped = false
+
+  private async items(chatId: string): Promise<ChatItem[]> {
+    if (chatSource(await this.d.chats.get(chatId)) === 'private') throw new Error(PRIVATE_REFUSAL)
+    return this.d.chats.loadItems(chatId)
+  }
 
   constructor(private readonly d: RoutineRunnerDeps) {}
 
@@ -331,7 +338,7 @@ export class RoutineRunner {
       if (runs.length === 0) return
       const chat = await this.d.chats.get(chatId)
       if (!chat) return
-      const items = await this.d.chats.loadItems(chatId)
+      const items = await this.items(chatId)
       for (const [runId, active] of runs) {
         if ((chat.tasks ?? []).some((task) => task.id === active.messageId)) continue
         const turn = turnOf(items, active.messageId)
@@ -358,7 +365,7 @@ export class RoutineRunner {
       if (runs.length === 0) return
       const chat = await this.d.chats.get(push.chatId)
       if (!chat) return
-      const items = await this.d.chats.loadItems(push.chatId)
+      const items = await this.items(push.chatId)
       for (const [runId, active] of runs) {
         if ((chat.tasks ?? []).some((task) => task.id === active.messageId)) continue
         const turn = turnOf(items, active.messageId)
@@ -401,7 +408,7 @@ export class RoutineRunner {
     void this.serialize(chatId, async () => {
       const runs = this.runsIn(chatId)
       if (runs.length === 0) return
-      const items = await this.d.chats.loadItems(chatId)
+      const items = await this.items(chatId)
       let counted = false
       for (const { routineId, runId, messageId } of runs) {
         const turn = turnOf(items, messageId)
@@ -742,7 +749,7 @@ export class RoutineRunner {
   /** The chat is paused, and the pause landed in this message's turn, the last one. */
   private async landedPaused(chat: ChatMeta, messageId: string): Promise<boolean> {
     if (chat.pause !== 'paused') return false
-    const turn = turnOf(await this.d.chats.loadItems(chat.id), messageId)
+    const turn = turnOf(await this.items(chat.id), messageId)
     return turn !== null && !turn.over && pausedIn(turn.items)
   }
 
@@ -753,12 +760,14 @@ export class RoutineRunner {
       for (const name of names) {
         const agent = agents.find((row) => row.name === name && row.error === null)
         if (!agent) throw new Error(`Agent "${name}" not found`)
+        if (isLocalAgent(agent)) throw new Error(LOCAL_REFUSALS.userOnly(name))
       }
       return agents
     }
     if (target.kind === 'chat') {
       const chat = await this.d.chats.get(target.chatId)
       if (!chat) throw new Error('Chat not found')
+      if (chatSource(chat) === 'private') throw new Error(PRIVATE_REFUSAL)
       // An asked chat belongs to the agent that asked, so a routine saved before the rule must not write into it.
       if (isAsked(chat) || isEmbedChat(chat)) throw new Error('This chat is read-only')
       // A group room runs with the members it has left; a single chat has no one else to answer.
@@ -907,7 +916,7 @@ export class RoutineRunner {
   private async resume(chatId: string, runId: string): Promise<void> {
     const active = this.active.get(chatId)?.get(runId)
     if (!active || active.resumeAt === undefined || this.stopped) return
-    const turn = turnOf(await this.d.chats.loadItems(chatId), active.messageId)
+    const turn = turnOf(await this.items(chatId), active.messageId)
     if (!turn) {
       if (!(await this.finishIfReplaced(chatId, runId, active.messageId)))
         await this.finishById(chatId, runId, 'failed', 'Chat not found', 'start')

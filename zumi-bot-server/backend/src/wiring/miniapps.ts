@@ -1,3 +1,4 @@
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import type { UsageService } from '../core/usage/usageService'
 import type { NotifyService } from '../core/notify/notifyService'
@@ -74,14 +75,18 @@ export async function wireMiniAppTools(
       const bin = await needs.claude.locate()
       if (!bin) return { error: 'Claude was not found, so the AI review could not run.' }
       await needs.runEnv.ready()
-      return runShareReview(input, {
-        bin,
-        cwd: ctx.dataDir,
-        env: needs.runEnv.env(),
-        signal,
-        // Usage and the spend caps see the review like any other AI call.
-        onCost: (c, id) => needs.usage.recordMiniAppShare(meta.chatId ?? `miniapp:${meta.appId}`, c, id, Date.now())
-      })
+      return (
+        (await runShareReview(input, {
+          // Without a source chat, this is an imported app document.
+          source: meta.chatId && isPrivateChat(await needs.chats.get(meta.chatId)) ? 'private' : 'open',
+          bin,
+          cwd: ctx.dataDir,
+          env: needs.runEnv.env(),
+          signal,
+          // Usage and the spend caps see the review like any other AI call.
+          onCost: (c, id) => needs.usage.recordMiniAppShare(meta.chatId ?? `miniapp:${meta.appId}`, c, id, Date.now())
+        })) ?? { error: 'The review did not finish.' }
+      )
     },
     buildDoc: (app, theme, nonce) => buildShareDoc(app, theme, { reactRuntime, nonce }),
     audit: needs.audit,

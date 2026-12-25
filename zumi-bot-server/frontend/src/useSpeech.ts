@@ -14,7 +14,7 @@ const cache = new SpeechCache()
 const listeners = new Set<() => void>()
 
 /** What each press asks for: the reply's text and the settings that key the cache. */
-const requests = new Map<number, { text: string; key: string }>()
+const requests = new Map<number, { text: string; key: string; chatId?: string }>()
 
 function dispatch(e: PlayerEvent): void {
   const out = stepPlayer(state, e, runs + 1)
@@ -48,7 +48,7 @@ async function start(run: number): Promise<void> {
   if (url === undefined) {
     const ac = new AbortController()
     pending = ac
-    const r = await fetchSpeech((...a) => fetch(...a), req.text, ac.signal)
+    const r = await fetchSpeech((...a) => fetch(...a), req.text, ac.signal, undefined, req.chatId)
     if (pending === ac) pending = null
     if (!r.ok) return dispatch({ type: 'failed', run, error: r.error })
     url = URL.createObjectURL(r.audio)
@@ -74,11 +74,11 @@ async function start(run: number): Promise<void> {
  * Reads `markdown` aloud as `id`, or stops it when `id` is already loading or playing. The settings key the cache, so a
  * new voice fetches again and the same one plays from memory.
  */
-export function pressSpeak(id: string, markdown: string, s: Parameters<typeof speechCacheKey>[2]): void {
+export function pressSpeak(id: string, markdown: string, s: Parameters<typeof speechCacheKey>[2], chatId?: string): void {
   const { text } = capSpeech(speechText(markdown))
   if (text === '') return
   const run = runs + 1
-  requests.set(run, { text, key: speechCacheKey(id, text, s) })
+  requests.set(run, { text, chatId, key: speechCacheKey(id, text, s) })
   dispatch({ type: 'press', id })
   // A press that stopped this reply started nothing.
   if (!('run' in state) || state.run !== run) requests.delete(run)

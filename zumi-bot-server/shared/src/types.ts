@@ -34,7 +34,7 @@ import type {
 import type { RoutineDef, SaveMeta, VersionSummary, WorkflowDef } from './definitionHistory'
 import type { Routine, RoutineInput, RoutineRun, RoutinesSnapshot, WebhookCall } from './routines'
 import type { NightShiftSettings, NightShiftView } from './nightShift'
-import type { SidebarLayout } from './sidebarLayout'
+import type { SectionList, SidebarLayout } from './sidebarLayout'
 import type { TurnCost } from './missionControl'
 import type { InboxMessages, WorkflowApproval } from './inbox'
 import type { BrowserAction, BrowserRecording } from './browserRecording'
@@ -63,6 +63,7 @@ export interface AgentSummary {
   autoCompactWindow?: number // tokens at which its session compacts; absent = the CLI's own (near the model's window)
   dailySpendCap?: number // USD the agent may spend a day (spendCaps.ts); absent = no cap
   recall?: import('./recall').RecallScope // Hive recall scope (recall.ts); absent = off
+  localTools?: 'core' // a Local agent that may take cards (localModels.ts); absent = chat only, or another engine
   remoteHost?: string // a remote (AG-UI) agent's endpoint host (aguiHost), for its chip; absent = runs here, or no endpoint
 }
 
@@ -255,6 +256,7 @@ export interface QueuedTask {
 export type SendResult = 'sent' | 'queued' | 'steered'
 
 export interface ChatMeta {
+  private?: true // Local chat: never sent to a hosted model, never cleared.
   id: string
   agentName: string
   sessionId: string | null
@@ -949,7 +951,7 @@ export interface ZumiBotApi {
     answerPlan(chatId: string, requestId: string, approve: boolean, feedback?: string, agent?: string): Promise<void> // false = Keep planning
     answerPeerReply(chatId: string, itemId: string, a: PeerReplyAnswer): Promise<void> // a held reply to a peer server's agent: Send (text: edited), or Decline
     rename(chatId: string, title: string): Promise<ChatMeta>
-    renameWithAi(chatId: string): Promise<ChatMeta> // Haiku names the chat from its messages and latest reply (chatTitle.ts)
+    renameWithAi(chatId: string): Promise<ChatMeta | null> // Haiku names the chat from its messages and latest reply (chatTitle.ts)
     react(chatId: string, itemId: string, emoji: string): Promise<ChatMeta> // adds the reaction, or takes it off when there
     markUnread(chatId: string, itemId: string): Promise<ChatMeta> // unread from this agent message until the chat is next opened
     rewrite(chatId: string, draft: string): Promise<string | null> // the composer's Rewrite: Haiku's clearer version of the draft, sent nowhere; null when no answer came
@@ -1016,6 +1018,12 @@ export interface ZumiBotApi {
     get(): Promise<SidebarLayout>
     save(layout: SidebarLayout): Promise<SidebarLayout> // resolves to the layout as stored
     onChanged(cb: (layout: SidebarLayout) => void): () => void // any tab's save, or a rename or delete the server applied
+  }
+  /** The Routines and Workflows columns' own sections, one layout per list, keyed by routine or workflow id. */
+  sections: {
+    get(list: SectionList): Promise<SidebarLayout>
+    save(list: SectionList, layout: SidebarLayout): Promise<SidebarLayout> // resolves to the layout as stored
+    onChanged(cb: (list: SectionList, layout: SidebarLayout) => void): () => void // any tab's save, or a copy or edited watch the server placed
   }
   approvals: {
     list(agentName: string): Promise<AgentRule[]>
@@ -1385,6 +1393,11 @@ export interface ZumiBotApi {
     revoke(id: string): Promise<void> // the guest's sockets close and its link stops working
     onChanged(cb: () => void): () => void // `invites:changed` carries no payload: create, revoke, and spend (at most once a second)
   }
+  local: {
+    status(): Promise<import('./localModels').LocalStatus>
+    save(patch: { address?: string | null; token?: string | null }): Promise<import('./localModels').LocalStatus> // the token is never sent back
+    check(): Promise<import('./localModels').LocalCheck>
+  }
   jev: {
     status(): Promise<import('./jev').JevStatus>
     setKey(key: string | null): Promise<import('./jev').JevStatus> // the key is never sent back
@@ -1421,6 +1434,16 @@ export interface ZumiBotApi {
     onChanged(cb: () => void): () => void
   }
   /** Paired servers (peer-asks.md). Every call that changes something answers with the new view, which never holds a token or a hash. */
+  /** The user's own Chromes that may send picked elements (chrome-extension.md). */
+  webPick: {
+    list(): Promise<import('./webPick').WebPickView>
+    pair(): Promise<{ code: string; expiresAt: number }> // a one-time code for the extension, shown once
+    remove(id: string): Promise<import('./webPick').WebPickView> // revokes at once
+    // The side panel's page only (its own socket, backend/src/rpc/panelHub.ts): keeps a picked element as its message is sent, and drops it when the message was refused.
+    record(chatId: string, element: import('./webPick').WebPickElement): Promise<import('./picks').PickChip>
+    discard(chatId: string, ids: string[]): Promise<void>
+    onChanged(cb: (v: import('./webPick').WebPickView) => void): () => void // `webpick:changed`
+  }
   peers: {
     list(): Promise<import('./peers').PeersView>
     /** A pair code for another server; shown once, and sent only to the page that asked (never pushed). Rejected on a server that cannot be asked (Local mode). */

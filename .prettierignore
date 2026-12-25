@@ -2,6 +2,7 @@
 node_modules/
 .worktrees/
 dist/
+dist-extension/
 out/
 release/
 coverage/

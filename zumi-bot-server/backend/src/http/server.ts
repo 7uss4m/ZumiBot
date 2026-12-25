@@ -37,6 +37,9 @@ import { handleScreenFrame, parseScreenPath, type ScreenFrames } from './screenU
 import { handleTranscribe, type VoiceRoute } from './voice'
 import { handleSpeak, type SpeechRoute } from './speech'
 import { SPEECH_ROUTE, VOICE_ROUTE } from '@zumibot/shared/voice'
+import { WEB_PICK_ROUTE } from '@zumibot/shared/webPick'
+import { PANEL_WS } from '@zumibot/shared/webPanel'
+import { panelMayCall, panelSession, panelUpgrade, servePanel, type PanelRoutes } from './panel'
 import { PACK_EXPORT_ROUTE, PACK_STAGE_ROUTE } from '@zumibot/shared/agentPack'
 import { BACKUP_DOWNLOAD_ROUTE, BACKUP_STATUS_ROUTE, RESTORE_UPLOAD_ROUTE } from '@zumibot/shared/backup'
 import { handleRestoreUpload, serveBackup, serveBackupStatus, type BackupRoutes } from './backup'
@@ -66,6 +69,10 @@ export interface AppServerOptions {
   hooks?: (req: IncomingMessage, res: ServerResponse, id: string) => Promise<void>
   // Peer asks (/api/peer/*): another server calls with a bearer token and no cookie; the handler checks the token itself.
   peer?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
+  // The side panel of the user's own Chrome (/panel*, /panel/ws), served on its own cookie: absent = these paths go through the gate like any page.
+  panel?: PanelRoutes
+  // The Chrome extension's own calls (/api/webpick/*): the extension calls with a bearer token and no cookie; the handler checks it itself.
+  webPick?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
   // Website embeds (/embed.js, /api/embed/*): visitors of other sites call with no cookie; the handler checks the key and Origin itself, and gets the whole path.
   embed?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
   // Dictation: absent = the path is a plain 404.
@@ -116,6 +123,8 @@ export function createAppServer(o: AppServerOptions): http.Server {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 })
   // Guests send text only, so their frames stay small.
   const guestWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 })
+  // One picked element with its picture (3 MiB, a third more as base64) fits a frame.
+  const panelWss = new WebSocketServer({ noServer: true, maxPayload: 6 * 1024 * 1024 })
 
   const miniAppShareLimiter = createLimiter({ now: Date.now })
   // Bad public-link tokens and passwords, counted per IP apart from the sign-in limiter.
@@ -146,6 +155,7 @@ export function createAppServer(o: AppServerOptions): http.Server {
     }
     // Before the gate too, and before the origin check: there is no cookie to ride on, so the bearer token is the only auth.
     if (o.peer && pathname.startsWith(PEER_PREFIX)) return o.peer(req, res, pathname.slice(PEER_PREFIX.length))
+    if (o.webPick && pathname.startsWith(WEB_PICK_ROUTE)) return o.webPick(req, res, pathname.slice(WEB_PICK_ROUTE.length))
     // Before the gate: a fixed page with no data, loaded by a sandboxed frame.
     if (pathname === MINIAPP_FRAME_PATH) return serveMiniAppFrame(req, res)
     // Before the gate as well: the visitors of a customer's site have no ZumiBot session, the embed's key and Origin are the only checks.
@@ -169,10 +179,12 @@ export function createAppServer(o: AppServerOptions): http.Server {
     }
     // Before the gate too: a guest cookie is not a session, so it opens these paths and no owner route.
     if (o.guests && (await serveGuest(req, res, o.guests, pathname))) return
+    // And the side panel's: its cookie opens the panel page and the bundle's files here, and a few chat files below.
+    if (o.panel && (await servePanel(req, res, o.panel, pathname))) return
     if (await gate.handle(req, res)) return
     const method = req.method ?? 'GET'
     const isApi = pathname.startsWith('/api/')
-    if (!(await gate.authorize(req))) {
+    if (!(await gate.authorize(req)) && !(o.panel && panelMayCall(method, pathname) && panelSession(req, o.panel) !== null)) {
       if (isApi || (method !== 'GET' && method !== 'HEAD')) return sendJson(res, 401, { error: 'Unauthorized' })
       // A chat (or its popout) or a pending Web Share Target (`/?shared=...`) comes back to itself after sign-in; the rest to the root.
       const raw = (req.url ?? '/').split('#')[0]!
@@ -278,6 +290,7 @@ export function createAppServer(o: AppServerOptions): http.Server {
     }
     const pathname = (req.url ?? '').split(/[?#]/)[0]
     if (pathname === GUEST_WS && o.guests) return guestUpgrade(req, socket, head, o.guests, guestWss)
+    if (pathname === PANEL_WS && o.panel) return panelUpgrade(req, socket, head, o.panel, panelWss)
     const browser = pathname === '/ws/browser' && !!o.browserHub
     const desktop = pathname === '/ws/desktop' && !!o.desktopHub
     if (!browser && !desktop && pathname !== '/ws') {

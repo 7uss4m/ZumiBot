@@ -1396,3 +1396,23 @@ describe('reviewDownThisWeek and weekDownCount', () => {
     }
   })
 })
+
+test('private coach corrections never reach the model alongside ordinary chats', async () => {
+  addChat({ id: 'private', meta: { private: true }, items: [A('a', 'secret-reply', 1), U('u', 'no, secret-sentinel', 2)] })
+  addChat({ id: 'ordinary' })
+  await make().sweep()
+  const sent = JSON.stringify(read.mock.calls)
+  expect(sent).not.toContain('secret-sentinel')
+  expect(sent).toContain('no, use pnpm here')
+})
+
+test('private deleted rating notes never reach coach weekly review', async () => {
+  ratingsFile.ratings.push(
+    rate({ chatId: 'gone-private', private: true, note: 'secret-sentinel' }),
+    rate({ chatId: 'gone-ordinary', note: 'ordinary-sentinel' })
+  )
+  await make().reviewDownThisWeek()
+  const sent = JSON.stringify(read.mock.calls)
+  expect(sent).not.toContain('secret-sentinel')
+  expect(sent).toContain('ordinary-sentinel')
+})

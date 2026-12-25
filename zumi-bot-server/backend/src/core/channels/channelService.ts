@@ -1,3 +1,5 @@
+import { isLocalAgent } from '@zumibot/shared/engine'
+import { chatSource, isPrivateChat, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { basename } from 'node:path'
 import { matchAgent } from '@zumibot/shared/agentMatch'
 import { displayName } from '@zumibot/shared/agentName'
@@ -488,11 +490,14 @@ export class ChannelService {
   // --- Eligibility ------------------------------------------------------------------------------------------------
 
   private async enabledAgents(s: Settings): Promise<AgentSummary[]> {
-    return (await this.d.agents()).filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && s.agents.includes(a.name))
+    return (await this.d.agents()).filter(
+      (a) => a.error === null && a.name !== ZUMI_BOT_NAME && !isLocalAgent(a) && s.agents.includes(a.name)
+    )
   }
 
   /** Why a chat can't be used from the channel now (checked at every send and press, since switches change), or null. */
   private async refusal(chat: ChatMeta, s: Settings): Promise<string | null> {
+    if (isPrivateChat(chat)) return PRIVATE_REFUSAL
     if (chat.asked || isEmbedChat(chat)) return 'That chat is read-only.'
     const enabled = new Set((await this.enabledAgents(s)).map((a) => a.name))
     const members = isGroup(chat) ? chat.group!.members : [chat.agentName]
@@ -1089,6 +1094,7 @@ export class ChannelService {
   private onPush(drv: Drive, p: ChatPush): Promise<void> {
     // In order, one at a time: the items of a push are sent before the next push's.
     const run = async () => {
+      if (chatSource(await this.d.chats.get(p.chatId)) === 'private') return
       switch (p.kind) {
         case 'delta':
           if (p.thought) return
@@ -1232,7 +1238,7 @@ export class ChannelService {
     // Read now, never the push's copy: this queue can lag behind, and a channel message sent meanwhile may have joined the
     // drive after that push was made.
     const m = await this.d.chats.get(chatId)
-    if (!m) {
+    if (!m || chatSource(m) === 'private') {
       this.drives.delete(chatId)
       await this.saveOpen()
       return

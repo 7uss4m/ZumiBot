@@ -1240,6 +1240,21 @@ describe('NotifyService: channel targets', () => {
     expect(h.sent[0].payload).not.toHaveProperty('inbox')
   })
 
+  it("keeps a private reminder's words here, also after its chat is deleted, and sends an ordinary one whole", async () => {
+    const h = harness({ devices: [pushDev('p1')] })
+    h.chats.get('c1')!.private = true
+    const at = (id: string, chatId: string, o: Partial<Reminder> = {}) =>
+      h.svc.reminder(reminder({ id, text: `words of ${id}`, target: { kind: 'chat', chatId }, ...o }))
+    at('turned', 'c1')
+    at('deleted', 'gone', { private: true })
+    at('ordinary', 'gone')
+    await flush()
+    const body = (id: string) => h.sent.find((s) => s.payload.tag === `reminder:${id}`)!.payload.body
+    expect(body('turned')).toBe('Open ZumiBot to read it')
+    expect(body('deleted')).toBe('Open ZumiBot to read it')
+    expect(body('ordinary')).toBe('words of ordinary')
+  })
+
   it('reminder cuts a long text at 140 characters', async () => {
     const h = harness({ devices: [pushDev('p1')] })
     h.svc.reminder(reminder({ text: 'x'.repeat(300) }))
@@ -2246,4 +2261,17 @@ describe('NotifyService: quiet summary', () => {
     await flush()
     expect(h.sent).toEqual([])
   })
+})
+
+it('private notices hide titles while ordinary notices retain them', async () => {
+  const h = harness()
+  h.chats.get('c1')!.private = true
+  h.chats.get('c1')!.title = 'private-notice-secret'
+  h.chats.get('c2')!.title = 'ordinary-notice-text'
+  h.svc.chatPush(approvals('c1', 1, 'news'))
+  h.svc.chatPush(approvals('c2', 1, 'writer'))
+  await flush()
+  expect(JSON.stringify(h.sent)).not.toContain('private-notice-secret')
+  expect(JSON.stringify(h.sent)).toContain('ordinary-notice-text')
+  expect(h.sent.find((s) => s.payload.chatId === 'c1')?.payload).toMatchObject({ title: 'News' })
 })

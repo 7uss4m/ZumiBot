@@ -66,6 +66,7 @@ import type { LaunchTrust } from '../../core/acp/launchTrust'
 import type { AguiLookup } from '../../core/agui/aguiEndpoint'
 import type { AguiTestResult } from '@zumibot/shared/agui'
 import type { AcpTestResult } from '@zumibot/shared/acp'
+import type { ListSections } from '../../core/store/listSections'
 import type { SidebarStore } from '../../core/store/sidebarStore'
 import type { RoutineRunner } from '../../core/routines/routineRunner'
 import type { RoutineEditing } from '../../core/routines/routineEditing'
@@ -79,6 +80,8 @@ import type { WorkflowMessages } from '../../core/workflows/workflowMessages'
 import type { RecordingStore } from '../../core/browser/recordingStore'
 import type { ItemsFeed } from '../itemsFeed'
 import type { JevStore } from '../../core/jev/jevStore'
+import type { LocalServer } from '../../core/local/localServer'
+import type { LocalStore } from '../../core/local/localStore'
 import type { UsageService } from '../../core/usage/usageService'
 import type { WrappedService } from '../../core/wrapped/wrappedService'
 import type { createBrowserApplication } from '../../core/browser/browserApplication'
@@ -102,6 +105,7 @@ import type { Diagnostics } from '../../core/diagnostics/diagnostics'
 import type { SpendCaps } from '../../core/caps/spendCaps'
 import type { NightShift } from '../../core/nightShift/nightShift'
 import type { IsolationService } from '../../core/isolation/isolationService'
+import type { WebPickStore } from '../../core/webpick/webPickStore'
 import type { PeerStore } from '../../core/peers/peerStore'
 import type { PeerClient } from '../../core/peers/peerClient'
 import type { TeleportService } from '../../core/teleport/teleportService'
@@ -131,6 +135,8 @@ export interface HandlerDeps {
   chats: ChatStore
   settings: SettingsStore
   sidebar: SidebarStore
+  /** The Routines and Workflows columns' sections; tells every tab itself. */
+  listSections: Pick<ListSections, 'get' | 'save' | 'copied'>
   approvals: ApprovalStore
   /**
    * The ACP launches confirmed on this machine (`protocol-launch.json`): Agent Studio's Save is the only place a launch is
@@ -352,6 +358,7 @@ export interface HandlerDeps {
   mode: ServerMode
   // ZUMIBOT_TEST_PICK_FOLDER (read through devEnv): the folder browser is skipped and this one is used.
   testPickFolder: string | null
+  local: { store: Pick<LocalStore, 'status' | 'save'>; check: LocalServer['check'] }
   jev: {
     store: Pick<JevStore, 'status' | 'setKey' | 'setSwitches'>
     check(): Promise<JevCheck>
@@ -387,6 +394,8 @@ export interface HandlerDeps {
     origin(): string
     changed(view: PeersView): void
   }
+  /** Settings › Chrome extension (`webpick:*`). `origin`: the address a pair code carries. Absent: the methods refuse. */
+  webPick?: { store: Pick<WebPickStore, 'view' | 'code' | 'remove'>; origin(): string }
   /** Moving a chat to a paired server and back. Absent: the methods refuse with a fixed sentence. */
   teleport?: Pick<TeleportService, 'options' | 'check' | 'move' | 'bringBack' | 'cancel' | 'unlock'>
   /** A card's first-use approval, answered from its chat card. */

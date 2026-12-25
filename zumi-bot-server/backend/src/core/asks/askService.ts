@@ -1,3 +1,4 @@
+import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   ASK_MAX_HOPS,
@@ -11,7 +12,17 @@ import {
 import { PEER_TITLE_MAX, parsePeerHandle, type PeerAgent, type PeerAskBody, type PeerPoll, type PeerSideBody } from '@zumibot/shared/peers'
 import { SIDE_LIMIT_TEXT, SIDE_TIMEOUT_TEXT, type SideQuestion } from '@zumibot/shared/btw'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { capRefusal, engineCaps, engineOfAgent, isRemoteAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import {
+  capRefusal,
+  engineCaps,
+  engineOfAgent,
+  isLocalAgent,
+  isRemoteAgent,
+  isUserOnlyAgent,
+  LOCAL_REFUSALS,
+  type Engine,
+  type EngineCaps
+} from '@zumibot/shared/engine'
 import type { AgentSummary, AskedFrom, ChatPush } from '@zumibot/shared/types'
 import type { ChatStore } from '../store/chatStore'
 import type { AskCall, AskOwner, SideAskCall } from './askIpc'
@@ -100,6 +111,7 @@ export class AgentAsks {
   constructor(private readonly d: AgentAsksDeps) {}
 
   async ask(owner: AskOwner, call: AskCall, signal: AbortSignal): Promise<string> {
+    if (chatSource(await this.d.chats.get(owner.chatId)) === 'private') throw new AskRefusal(PRIVATE_REFUSAL)
     // A side run may only side-question: a full ask from it would start work from an answer that must not change anything.
     if (owner.side) throw new AskRefusal(REFUSAL.sideRunAsk)
     const all = await this.d.agents()
@@ -149,6 +161,7 @@ export class AgentAsks {
 
   /** Asks B a quick side question about the A to B chat this source chat already has, and returns the answer text. Never makes a chat, and hop rules do not apply: B only answers. */
   async sideAsk(owner: AskOwner, call: SideAskCall, signal: AbortSignal): Promise<string> {
+    if (chatSource(await this.d.chats.get(owner.chatId)) === 'private') throw new AskRefusal(PRIVATE_REFUSAL)
     const all = await this.d.agents()
     const caller = owner.agent()
     const handle = parsePeerHandle(call.agent)
@@ -320,6 +333,7 @@ export class AgentAsks {
     signal: AbortSignal,
     onState?: (s: { state: 'working' | 'waiting'; pending: number; chatId?: string }) => void
   ): Promise<PeerFinal> {
+    if (chatSource(await this.d.chats.get(chatId)) === 'private') return { state: 'failed' }
     if (peer.sendWithoutOk) return { state: 'done', reply }
     // No hold wired: the reply must not leave without the OK, so it ends here.
     if (!this.d.holdReply) return { state: 'failed' }
@@ -341,7 +355,7 @@ export class AgentAsks {
     const target = all.find((a) => a.name.toLowerCase() === wanted && peer.agents.includes(a.name))
     if (!target) return peer.agents.some((n) => n.toLowerCase() === wanted) ? { refusal: 'unknown' } : { refusal: 'notExposed' }
     // The message and the chat would leave this machine again, and the user never chose that agent for it.
-    if (isRemoteAgent(target, this.d.caps)) return { refusal: 'notExposed' }
+    if (isUserOnlyAgent(target, this.d.caps)) return { refusal: 'notExposed' }
     if (target.error !== null) return { refusal: 'broken' }
     return { target }
   }
@@ -431,6 +445,7 @@ export class AgentAsks {
     label: string,
     signal: AbortSignal
   ): Promise<string> {
+    if (chatSource(await this.d.chats.get(owner.chatId)) === 'private') throw new AskRefusal(PRIVATE_REFUSAL)
     const { peer, agent, who } = await this.peerOf(all, caller, name, label)
     const peers = this.d.peers!
     // The chain sent holds the asker too, so it is one longer than the owner's; the owner's cap is the same.
@@ -488,6 +503,7 @@ export class AgentAsks {
     label: string,
     signal: AbortSignal
   ): Promise<string> {
+    if (chatSource(await this.d.chats.get(owner.chatId)) === 'private') throw new AskRefusal(PRIVATE_REFUSAL)
     const { peer, agent, who } = await this.peerOf(all, caller, name, label)
     if (signal.aborted) throw new AskRefusal(REFUSAL.sideStopped(who))
     const count = this.claim(owner)
@@ -560,6 +576,7 @@ export class AgentAsks {
     if (target.name === ZUMI_BOT_NAME) throw new AskRefusal(REFUSAL.zumiBot)
     if (target.name === caller) throw new AskRefusal(REFUSAL.self)
     // The message and the chat would leave this machine, and the user never chose that agent for it.
+    if (isLocalAgent(target)) throw new AskRefusal(LOCAL_REFUSALS.userOnly(target.name))
     if (isRemoteAgent(target, this.d.caps)) throw new AskRefusal(REFUSAL.remote(target.name))
     return target
   }
@@ -567,7 +584,7 @@ export class AgentAsks {
   /** What the caller may ask: the loadable agents here (a broken one is named as broken, and never offered) and each paired server's, sorted. */
   private handlesOf(all: AgentSummary[], caller: string, peerHandles: string[]): string[] {
     return all
-      .filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && a.name !== caller && !isRemoteAgent(a, this.d.caps))
+      .filter((a) => a.error === null && a.name !== ZUMI_BOT_NAME && a.name !== caller && !isUserOnlyAgent(a, this.d.caps))
       .map((a) => a.name)
       .concat(peerHandles)
       .sort()

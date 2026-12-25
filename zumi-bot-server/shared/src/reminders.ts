@@ -43,6 +43,8 @@ export type ReminderDoneHow = 'done' | 'cancelled' | 'target-closed'
 
 export interface Reminder {
   id: string
+  /** Set on a private chat, whose words the text may quote; kept after the chat is deleted. */
+  private?: true
   /** At most 300 characters; vault-scrubbed when an agent writes it. */
   text: string
   /** Epoch ms of the next time it fires. */

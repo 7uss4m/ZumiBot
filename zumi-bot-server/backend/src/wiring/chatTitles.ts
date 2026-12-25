@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import type { ChatPush } from '@zumibot/shared/types'
 import { runChatTitle } from '../core/chat/chatTitle'
 import { ChatTitles } from '../core/chat/chatTitleService'
@@ -29,6 +30,7 @@ export function wireChatTitles(ctx: Pick<WiringContext, 'home'>, needs: ChatTitl
       await runEnv.ready()
       // No tools and no session: the home folder is only where the call starts.
       return runChatTitle({
+        source: chatSource(await needs.chats.get(chatId)),
         bin,
         cwd: ctx.home,
         env: runEnv.env(),

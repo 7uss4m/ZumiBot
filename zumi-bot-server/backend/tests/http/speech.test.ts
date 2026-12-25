@@ -29,14 +29,17 @@ function fake(result: SpeakResult = { ok: true, audio: Buffer.from([1, 2, 3]) },
 }
 
 const start = async (s: Partial<SpeechRoute> & Pick<SpeechRoute, 'speaker'>, gate = allowGate()): Promise<Rig> => {
-  rig = await startRig({ gate, speech: { settings: async () => DEFAULT_SPEECH, limiter: createVoiceLimiter(), ...s } })
+  rig = await startRig({
+    gate,
+    speech: { chat: async () => ({}), settings: async () => DEFAULT_SPEECH, limiter: createVoiceLimiter(), ...s }
+  })
   return rig
 }
 const post = (r: Rig, body: unknown, type = 'application/json'): Promise<Response> =>
   fetch(`${r.base}${SPEECH_ROUTE}`, {
     method: 'POST',
     headers: { 'Content-Type': type },
-    body: typeof body === 'string' ? body : JSON.stringify(body)
+    body: typeof body === 'string' ? body : JSON.stringify(typeof body === 'object' && body ? { chatId: 'ordinary', ...body } : body)
   })
 
 describe('POST /api/voice/speak', () => {
@@ -109,7 +112,7 @@ describe('POST /api/voice/speak', () => {
     const p = fetch(`${r.base}${SPEECH_ROUTE}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: 'hi' }),
+      body: JSON.stringify({ chatId: 'ordinary', text: 'hi' }),
       signal: ac.signal
     }).catch(() => null)
     while (f.calls.length === 0) await new Promise((res) => setTimeout(res, 5))

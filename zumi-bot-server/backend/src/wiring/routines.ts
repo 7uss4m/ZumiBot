@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { newScratchFolder } from '../core/chat/scratchFolder'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
+import type { SectionList } from '@zumibot/shared/sidebarLayout'
 import type { AgentStore } from '../core/agents/agentStore'
 import { capEngines } from '../core/caps/capEngines'
 import type { SpendCaps } from '../core/caps/spendCaps'
@@ -127,6 +128,7 @@ export interface WatchNeeds {
   removeRoutine: (id: string) => Promise<void>
   removeWorkflow: (id: string) => Promise<void>
   rearmWorkflows: () => Promise<void>
+  replaced: (list: SectionList, from: string, to: string) => Promise<void>
 }
 
 /** The agents' watch tools (docs/architecture/routines.md): quiet routines, or workflows with follow-up steps, made for the calling chat. */
@@ -139,6 +141,7 @@ export function wireWatches(needs: WatchNeeds) {
     removeRoutine: needs.removeRoutine,
     removeWorkflow: needs.removeWorkflow,
     rearmWorkflows: needs.rearmWorkflows,
+    replaced: needs.replaced,
     workflowsChanged: needs.workflowsChanged,
     engineOf: needs.engineOf,
     isolationOf: (agent) => needs.isolation.levelOf(agent),

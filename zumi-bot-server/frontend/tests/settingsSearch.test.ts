@@ -33,6 +33,9 @@ describe('searchSettings', () => {
   it('finds a row by its section and label together', () => {
     expect(find('jev key')[0]).toBe('jev/OpenRouter API key')
   })
+  it('finds Local models by the names people know', () => {
+    for (const q of ['ollama', 'lm studio', 'offline']) expect(find(q)[0]).toBe('local/Local models')
+  })
   it('puts a section over its rows on a tie', () => {
     expect(find('vault')[0]).toBe('vault/Vault')
   })
@@ -86,9 +89,11 @@ describe('SETTINGS_ITEMS and the pages', () => {
     connectors: read('ConnectorsSettings.tsx'),
     channels: read('ChannelsSettings.tsx'),
     peers: read('PeersSettings.tsx'),
+    chrome: read('ChromeSettings.tsx'),
     invites: read('InvitesSettings.tsx'),
     website: read('WebsiteSettings.tsx'),
     voice: read('VoiceSettings.tsx'),
+    local: read('LocalModelsSettings.tsx'),
     jev: read('JevSettings.tsx'),
     twin: read('TwinSettings.tsx'),
     usage: read('UsageView.tsx'),

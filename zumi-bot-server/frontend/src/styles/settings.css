@@ -298,3 +298,10 @@ label.set-row:has(input:disabled) .set-text {
 .set-link:hover {
   text-decoration: underline;
 }
+
+.chrome-steps {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding-inline-start: 20px;
+}

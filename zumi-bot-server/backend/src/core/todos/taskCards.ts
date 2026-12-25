@@ -1,5 +1,14 @@
+import { chatOnly } from '@zumibot/shared/givable'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
-import { bridgeRefusal, engineCaps, engineOfAgent, type Engine, type EngineCaps } from '@zumibot/shared/engine'
+import {
+  bridgeRefusal,
+  isLocalAgent,
+  LOCAL_REFUSALS,
+  engineCaps,
+  engineOfAgent,
+  type Engine,
+  type EngineCaps
+} from '@zumibot/shared/engine'
 import { picksError } from '@zumibot/shared/attempts'
 import {
   TODO_FILES,
@@ -198,7 +207,9 @@ export class TaskCards {
     if (new Set(agents).size !== agents.length) throw new Error('Pick each agent once.')
     for (const name of agents) {
       if (name === ZUMI_BOT_NAME) throw new Error('Zumi Bot cannot take a task card')
-      this.needsBridges(known.find((a) => a.name === name)!)
+      const agent = known.find((a) => a.name === name)!
+      this.needsBridges(agent)
+      if (isLocalAgent(agent)) throw new Error(LOCAL_REFUSALS.userOnly(name))
     }
     if (!folder) throw new Error('Pick the folder its chats run in first.')
     if (!(await d.isFolder(folder))) throw new Error('Folder not found')
@@ -300,6 +311,7 @@ export class TaskCards {
   private needsBridges(agent: AgentSummary): void {
     const engine = engineOfAgent(agent)
     if (!(this.d.caps ?? engineCaps)(engine).bridges) throw new Error(bridgeRefusal(engine, agent.name))
+    if (chatOnly(agent)) throw new Error(LOCAL_REFUSALS.card)
   }
 
   /** The chat the card's agent works in; refused before anything is stored when there is none or it is gone. */

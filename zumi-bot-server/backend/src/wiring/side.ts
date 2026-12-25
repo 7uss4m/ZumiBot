@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import { ACP_TEXT, refusedArg, type AcpLaunch } from '@zumibot/shared/acp'
 import { engineChatModel } from '@zumibot/shared/chatModel'
 import { engineChatEffort, engineChatMode, runMode, type ServerMode } from '@zumibot/shared/chatRun'
@@ -350,6 +351,7 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
       await worktrees.ensureChat(chatId)
       await runEnv.ready()
       return runJsonCall({
+        source: chatSource(await chats.get(chatId)),
         bin,
         cwd,
         env: runEnv.env(),
@@ -397,6 +399,9 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
             return acpSideBase(meta, agent)
           // No side questions for a remote agent (`btw` off): AG-UI tools run remotely and cannot be stopped by ZumiBot.
           case 'ag-ui':
+            return null
+          // Nor for a Local one: a side run is Claude's own, which would read the private chat.
+          case 'local':
             return null
           default:
             return assertNever(engine)

@@ -1,11 +1,15 @@
+import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
+import type { ChatMeta } from '@zumibot/shared/types'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { SPEECH_MAX_CHARS, type SpeechRouteError, type VoiceSpeech } from '@zumibot/shared/voice'
+import { SPEECH_MAX_CHARS, SPEECH_PREVIEW_TEXT, type SpeechRouteError, type VoiceSpeech } from '@zumibot/shared/voice'
 import type { Speaker } from '../core/voice/speaker'
 import { readBody } from './body'
 import { sendJson } from './headers'
 import type { VoiceLimiter } from './voice'
 
 export interface SpeechRoute {
+  /** The chat the text comes from: a private one is never read aloud by the hosted service. */
+  chat(id: string): Promise<Pick<ChatMeta, 'private'> | null>
   /** The saved settings, or null when reading aloud is off; read per play, so a voice picked in one tab applies at once. */
   settings(): Promise<VoiceSpeech | null>
   speaker: Pick<Speaker, 'speak'>
@@ -53,14 +57,22 @@ export async function handleSpeak(req: IncomingMessage, res: ServerResponse, s: 
       return // the client is gone
     }
     if (body === null) return fail('too-large')
+    let payload: unknown
     let text: unknown
     try {
-      text = (JSON.parse(body.toString('utf8')) as { text?: unknown } | null)?.text
+      payload = JSON.parse(body.toString('utf8'))
+      text = (payload as { text?: unknown } | null)?.text
     } catch {
       return fail('bad-request')
     }
     if (typeof text !== 'string' || text.trim() === '') return fail('bad-request')
     if (text.length > SPEECH_MAX_CHARS) return fail('too-large')
+    try {
+      text = await speechRequestText(payload, (id) => s.chat(id))
+    } catch {
+      return sendJson(res, 403, { error: PRIVATE_REFUSAL })
+    }
+    if (typeof text !== 'string') return fail('bad-request')
     const out = await s.speaker.speak(text.trim(), settings, abort.signal)
     if (abort.signal.aborted) return
     if (!out.ok) return fail(out.error)
@@ -69,4 +81,12 @@ export async function handleSpeak(req: IncomingMessage, res: ServerResponse, s: 
   } finally {
     s.limiter.done()
   }
+}
+
+export async function speechRequestText(payload: unknown, get: SpeechRoute['chat']): Promise<string | null> {
+  const p = payload as { text?: unknown; chatId?: unknown; preview?: unknown } | null
+  if (p?.preview === true) return p.text === SPEECH_PREVIEW_TEXT ? SPEECH_PREVIEW_TEXT : null
+  if (typeof p?.chatId !== 'string' || typeof p.text !== 'string') return null
+  if (chatSource(await get(p.chatId)) === 'private') throw new Error(PRIVATE_REFUSAL)
+  return p.text
 }

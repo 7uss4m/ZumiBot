@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { isRemoteAgent } from '@zumibot/shared/engine'
+import { isUserOnlyAgent } from '@zumibot/shared/engine'
 import {
   PEER_CAPS,
   PEER_V,
@@ -116,7 +116,11 @@ function agentsFor(peer: InboundPeer, all: readonly AgentSummary[]): PeerAgent[]
   return all
     .filter(
       (a) =>
-        a.error === null && a.name.toLowerCase() !== ZUMI_BOT_NAME && a.name.length <= NAME_MAX && exposed.has(a.name) && !isRemoteAgent(a)
+        a.error === null &&
+        a.name.toLowerCase() !== ZUMI_BOT_NAME &&
+        a.name.length <= NAME_MAX &&
+        exposed.has(a.name) &&
+        !isUserOnlyAgent(a)
     )
     .map((a) => ({ name: a.name, description: firstLine(a.description), color: shortOrNull(a.color), icon: shortOrNull(a.icon) }))
 }

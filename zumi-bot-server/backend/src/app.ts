@@ -1,3 +1,4 @@
+import { chatSource } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
@@ -20,7 +21,7 @@ import type { CommandResolver } from './core/chat/commandResolver'
 import { mergeInlineJson, runClaude } from './core/chat/claudeRunner'
 import { runCodex } from './core/codex/codexRunner'
 import { codexPauseHook, codexVaultHooks } from './core/codex/codexHooks'
-import { engineCaps } from '@zumibot/shared/engine'
+import { engineCaps, chatEngine } from '@zumibot/shared/engine'
 import { TaskQueue } from './core/chat/taskQueue'
 import { ackMessage, runAck } from './core/chat/acknowledge'
 import { runRoute } from './core/todos/commentRouting'
@@ -69,6 +70,7 @@ import { createAppServer } from './http/server'
 import { acquireDataLock } from './lock'
 import { migrateFromDesktop } from './migrate'
 import { createHandlers } from './rpc/handlers'
+import type { PanelHub } from './rpc/panelHub'
 import { createHub, type Hub } from './rpc/hub'
 import { guardEmbedChats, guardEmbedConn } from './rpc/embedGuard'
 import { isEmbedChat } from './core/embeds/embedChats'
@@ -82,11 +84,12 @@ import { wireEmbeds } from './wiring/embeds'
 import { wireAudit } from './wiring/audit'
 import { wireEngineProbes, wireRunEnv } from './wiring/engines'
 import { wireJev } from './wiring/jev'
+import { wireLocal } from './wiring/local'
 import { wireLineage } from './wiring/lineage'
 import { wireSearch } from './wiring/search'
 import { wireShares } from './wiring/shares'
 import { wireInvites } from './wiring/invites'
-import { sendGuestText } from './rpc/handlers/chatsHandlers'
+import { sendGuestText, takesPickImages } from './rpc/handlers/chatsHandlers'
 import type { TurnCost } from '@zumibot/shared/missionControl'
 import { wireSettings, wireStores } from './wiring/stores'
 import { wireUsage } from './wiring/usage'
@@ -131,6 +134,7 @@ import { wireWhiteboard } from './wiring/whiteboard'
 import { wireAsks } from './wiring/asks'
 import { wireTeleport } from './wiring/teleport'
 import { wirePeers } from './wiring/peers'
+import { wireWebPick } from './wiring/webPick'
 import type { TeleportOwner } from './core/teleport/owner'
 import type { TeleportService } from './core/teleport/teleportService'
 import type { PeerStore } from './core/peers/peerStore'
@@ -157,6 +161,7 @@ import { wireRemembering, type WiredRemembering } from './wiring/remembering'
 import { wireSpendCaps } from './wiring/caps'
 import { wireWorkflowRunner } from './wiring/workflows'
 import { wireRoutineRunner, wireWatches } from './wiring/routines'
+import { ListSections } from './core/store/listSections'
 import type { WatchService } from './core/routines/watchService'
 import { wireLimitsAndLater } from './wiring/chatQueue'
 import { wirePullRequests } from './wiring/github'
@@ -236,6 +241,7 @@ export async function startServer(
     const keyDir = dirname(resolve(config.vaultKeyFile))
     // Declared here so ctx's sends can name it; assigned once the handlers exist (createHub, near the end).
     let hub: Hub
+    let panelHub: PanelHub | null = null
     const ctx: WiringContext = {
       config,
       dataDir,
@@ -243,7 +249,10 @@ export async function startServer(
       claudeDir,
       keyDir,
       out,
-      broadcast: (e) => hub.broadcast(e),
+      broadcast: (e) => {
+        hub.broadcast(e)
+        panelHub?.broadcast(e)
+      },
       sendTo: (connId, e) => hub.sendTo(connId, e),
       now: () => Date.now(),
       sessionValid: config.mode === 'vps' ? (k) => auth.checkSessionKey(k) : async () => true,
@@ -280,6 +289,7 @@ export async function startServer(
     const { jevStore, jevClient, jev } = wireJev(ctx)
     const { voiceStore, transcriber, cleaner, speaker } = wireVoice(ctx)
     const { claude, runEnv } = wireRunEnv({ settings })
+    const { localStore, localServer, local } = wireLocal(ctx, { claude, runEnv, agents })
     const { isolation, endContainers } = await wireIsolation(ctx, { runEnv, claude, chats, auditDir })
     const { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, grokLocate, grokInfo } = wireEngineProbes({ runEnv })
     // What every engine's guard keeps agents off: the vault's key and file, and the audit log.
@@ -399,7 +409,7 @@ export async function startServer(
       guestPush: (p) => guestHub.publishChat(p)
     })
     // After notify: a due reminder is delivered through it. Loads the file now; its timer starts at recover().
-    const { reminders } = await wireReminders(ctx, { notify })
+    const { reminders } = await wireReminders(ctx, { notify, chats })
     const exportSource = {
       get: (id: string) => chats.get(id),
       loadItems: (id: string) => chats.loadItems(id),
@@ -499,6 +509,7 @@ export async function startServer(
     proofLate = proof
     const { autopilot } = await wireAutopilot(ctx, {
       chats,
+      agents,
       push,
       git,
       worktrees,
@@ -600,7 +611,8 @@ export async function startServer(
     const { screens } = await wireScreen(ctx)
     const { inputs } = await wireTerminalInput(ctx)
     const { automationIpc, setAutomations } = await wireAutomationIpc(ctx)
-    const { sidebarChanged, voiceChanged, approvalsChanged } = wireAppEvents(ctx, { vault })
+    const { sidebarChanged, sectionsChanged, voiceChanged, approvalsChanged } = wireAppEvents(ctx, { vault })
+    const listSections = new ListSections(dataDir, sectionsChanged)
     const disallowedToolsFor = disallowedToolsOf(config.agentsDir)
     // Every run of an ACP-based agent: the run env under the run's own, and a read-only disk for a run that may change nothing.
     const readOnlySandbox = createReadOnlySandbox({
@@ -687,6 +699,7 @@ export async function startServer(
         run: acpRun,
         definitionOf: (agent) => agents.definitionOf(agent)
       },
+      local,
       store: chats,
       files,
       snapshots,
@@ -826,6 +839,7 @@ export async function startServer(
         const description = (await agents.list()).find((a) => a.name === agent)?.description ?? ''
         // No tools and no session: the home folder is only where the call starts.
         return runAck({
+          source: chatSource(await chats.get(chatId)),
           bin,
           cwd: home,
           env: runEnv.env(),
@@ -1056,7 +1070,8 @@ export async function startServer(
       problems: async (w) => (await workflowRunner.problems(w)).map((x) => x.text),
       removeRoutine: (id) => routineEdit.remove(id),
       removeWorkflow: (id) => workflowEdit.remove(id),
-      rearmWorkflows: () => workflowScheduler.rearm()
+      rearmWorkflows: () => workflowScheduler.rearm(),
+      replaced: (list, from, to) => listSections.replaced(list, from, to)
     })
     const workflows = wireWorkflowRunner(ctx, {
       agents,
@@ -1327,7 +1342,9 @@ export async function startServer(
       // The code only: the path is the user's, and an error message can carry it.
       log: (msg, err) => console.error(`${msg}: ${(err as NodeJS.ErrnoException | undefined)?.code ?? 'error'}`)
     }
+    const webPick = wireWebPick(ctx, { chats, picks, secrets: () => vault.secrets() })
     const handlers = createHandlers({
+      webPick: { store: webPick.store, origin: () => config.origin },
       embeds: wiredEmbeds.admin,
       human: wiredEmbeds.human,
       embedQueue: wiredEmbeds.service,
@@ -1344,8 +1361,9 @@ export async function startServer(
       chats,
       settings,
       sidebar,
+      listSections,
       sidebarChanged,
-      suggestedRepliesChanged: (on) => hub.broadcast({ event: 'app:suggestedReplies', payload: { on } }),
+      suggestedRepliesChanged: (on) => ctx.broadcast({ event: 'app:suggestedReplies', payload: { on } }),
       chatTitles,
       approvals,
       approvalsChanged,
@@ -1479,6 +1497,7 @@ export async function startServer(
         let spent: { cost: RunCost; id: string | null; at: number } | null = null
         // No tools and no session: the home folder is only where the call starts.
         const asks = await runRoute({
+          source: 'open', // Board comments contain no chat transcript.
           bin,
           cwd: home,
           env: runEnv.env(),
@@ -1508,6 +1527,7 @@ export async function startServer(
       home,
       mode: config.mode,
       testPickFolder: devEnv('ZUMIBOT_TEST_PICK_FOLDER') ?? null,
+      local: { store: localStore, check: () => localServer.check() },
       jev: { store: jevStore, check: () => jevClient.check(), suggestAgent: (text, list) => jev.suggestAgent(text, list) },
       voice: { store: voiceStore, check: () => transcriber.check() },
       voiceChanged,
@@ -1556,7 +1576,8 @@ export async function startServer(
     // The owner-only guard: a website visitor's chat refuses every method but a short list (rpc/embedGuard.ts). Async on purpose: the
     // chat store's own index answers, so there is no second set of embed ids to keep in step with creates, deletes and restores.
     const isEmbed = async (chatId: string): Promise<boolean> => isEmbedChat(await chats.get(chatId))
-    hub = createHub(guardEmbedChats(handlers, isEmbed, wiredEmbeds.human), {
+    const owners = guardEmbedChats(handlers, isEmbed, wiredEmbeds.human)
+    hub = createHub(owners, {
       isValid: config.mode === 'vps' ? (k) => auth.checkSessionKey(k) : async () => true,
       connHandlers: guardEmbedConn(
         {
@@ -1576,6 +1597,13 @@ export async function startServer(
       }
     })
     undo.push('hub', async () => hub.dispose())
+    panelHub = webPick.openHub({
+      handlers: owners,
+      connHandlers: guardEmbedConn(notifyHandlers, isEmbed),
+      chat: (id) => chats.get(id),
+      lastFolders: async () => (await settings.get()).lastFolderByAgent,
+      onDisconnect: (id) => presence.drop(id)
+    })
     // One stop sequence for close() and for a start that fails from here on, so both stop the same things in the same order.
     // Run once: unwind's call after close() waits on the same promise instead of stopping everything twice.
     let stopping: Promise<void> | null = null
@@ -1583,6 +1611,7 @@ export async function startServer(
       (stopping ??= (async () => {
         hub.drain() // before stopAll, which waits on the kill grace: a send in that window would never be stopped
         guestHub.drain() // the same for a guest's send
+        panelHub?.drain() // and for the side panel's
         terminals.endAll('shutdown') // after the hub drains: no open can start a shell this would miss
         await Promise.all([channels.telegram.stop(), channels.slack.stop()]).catch(() => undefined) // no channel message starts a turn while the runs stop
         browserHub.drain()
@@ -1697,10 +1726,24 @@ export async function startServer(
       webDir: config.webDir,
       hooks,
       peer: wiredPeers.peerHandler,
+      webPick: webPick.handler,
+      panel: {
+        access: webPick.access,
+        hub: () => panelHub!,
+        webDir: config.webDir,
+        originOk: (req) => gate.originOk(req, { upgrade: true }),
+        limiter: createLimiter({ now: Date.now }),
+        secure: () => isSecureOrigin(config.origin)
+      },
       // Both modes: Local answers 404 itself, so a visitor's request never reaches the sign-in gate's page.
       embed: wiredEmbeds.handler,
       sessionKey: gate.sessionKey,
       voice: {
+        // A Local agent's chat is private from its first message on, and this may be the words of that message.
+        chat: async (id) => {
+          const meta = await chats.get(id)
+          return meta && chatEngine(meta, await agents.list()) === 'local' ? { private: true } : meta
+        },
         on: async () => (await voiceStore.status()).on,
         transcriber,
         limiter: createVoiceLimiter(),
@@ -1708,7 +1751,12 @@ export async function startServer(
         cleaner
       },
       // Its own limiter: a long reply being read must not block dictation, and plays are billed per character.
-      speech: { settings: () => voiceStore.speech(), speaker, limiter: createVoiceLimiter({ concurrent: 2, perMinute: 20 }) },
+      speech: {
+        chat: (id) => chats.get(id),
+        settings: () => voiceStore.speech(),
+        speaker,
+        limiter: createVoiceLimiter({ concurrent: 2, perMinute: 20 })
+      },
       exports: exportSource,
       shares: { page: (token) => shareStore.page(token) },
       miniAppShares: {
@@ -1742,11 +1790,13 @@ export async function startServer(
     undo.push('server', async () => {
       hub.drain()
       guestHub.drain()
+      panelHub?.drain()
       browserHub.drain()
       desktopHub.drain()
       if (server.listening) server.close()
       hub.closeAll(GOING_AWAY)
       guestHub.closeAll(GOING_AWAY)
+      panelHub?.closeAll(GOING_AWAY)
       browserHub.closeAll(GOING_AWAY)
       desktopHub.closeAll(GOING_AWAY)
       server.closeAllConnections()
@@ -1820,6 +1870,7 @@ export async function startServer(
         await stopRuns()
         hub.closeAll(GOING_AWAY)
         guestHub.closeAll(GOING_AWAY)
+        panelHub?.closeAll(GOING_AWAY)
         browserHub.closeAll(GOING_AWAY)
         desktopHub.closeAll(GOING_AWAY)
         server.closeAllConnections()

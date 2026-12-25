@@ -514,3 +514,13 @@ describe('normal room', () => {
     expect(synth).toHaveLength(0)
   })
 })
+
+it('private councils omit private text and send ordinary text', async () => {
+  const secret = await room()
+  await store.update(secret.id, { private: true })
+  await expect(ask(secret.id, 'secret-unique-council')).rejects.toThrow('This chat is private')
+  const ordinary = await room()
+  await ask(ordinary.id, 'ordinary-unique-council')
+  expect(JSON.stringify([...calls, ...synth])).not.toContain('secret-unique-council')
+  expect(JSON.stringify([...calls, ...synth])).toContain('ordinary-unique-council')
+})

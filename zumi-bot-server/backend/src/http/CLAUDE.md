@@ -11,4 +11,5 @@ Before changing a file here, read the doc for its feature (repo-root paths):
 - `desktopSocket.ts`: `docs/architecture/computer-use.md`
 - `static.ts`: `docs/architecture/notifications.md`
 - `peer.ts`: `docs/architecture/peer-asks.md`
+- `webPick.ts`, `panel.ts`: `docs/architecture/chrome-extension.md`
 - Everything else (`server.ts`, `upload.ts`, `attachments.ts`, `body.ts`, `browserSocket.ts`, `browserFiles.ts`, `login/`): root `CLAUDE.md`, Transport.

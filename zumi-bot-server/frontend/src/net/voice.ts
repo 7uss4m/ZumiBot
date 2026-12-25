@@ -1,6 +1,8 @@
 import {
   VOICE_CLEAN_HEADER,
   VOICE_LANG_HEADER,
+  VOICE_CHAT_HEADER,
+  VOICE_NO_CHAT,
   VOICE_ROUTE,
   VOICE_WAKE_HEADER,
   type VoiceCleanMode,
@@ -26,7 +28,9 @@ export async function transcribeClip(
   clean: VoiceCleanMode,
   signal: AbortSignal,
   onSignedOut: () => void = redirectToLogin,
-  wake = false
+  wake = false,
+  /** The chat the clip is for; null outside one. */
+  chatId: string | null = null
 ): Promise<TranscribeResult> {
   let res: Response
   try {
@@ -36,6 +40,7 @@ export async function transcribeClip(
         'Content-Type': contentType,
         [VOICE_LANG_HEADER]: lang,
         [VOICE_CLEAN_HEADER]: clean,
+        [VOICE_CHAT_HEADER]: chatId ?? VOICE_NO_CHAT,
         ...(wake ? { [VOICE_WAKE_HEADER]: '1' } : {})
       },
       body: clip,

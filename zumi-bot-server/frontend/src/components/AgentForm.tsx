@@ -22,6 +22,7 @@ import { compactChoices } from '../state/contextMeter'
 import { BotIcon } from './BotIcon'
 import { CommandsCard } from './CommandsCard'
 import { EditorIcon, type EditorIconName } from './EditorIcon'
+import { LocalCard } from './LocalCard'
 import { PromptCard } from './PromptCard'
 import { CapBlocked, SpendCapInput } from './SpendCapInput'
 import { ToolsPicker } from './ToolsPicker'
@@ -182,7 +183,9 @@ export function AgentForm({
                   onFields({
                     provider: to.provider,
                     model: modelAfterEngineSwitch(fields.model, to.value, codexInfo.models, agyInfo.models, grokInfo.models),
-                    dailySpendCap: dailyCapAfterEngineSwitch(fields.dailySpendCap, to.value)
+                    dailySpendCap: dailyCapAfterEngineSwitch(fields.dailySpendCap, to.value),
+                    // Local's own keys mean nothing to another engine.
+                    ...(to.value === 'local' ? {} : { localTools: null, localContext: null })
                   })
                 }}
               >
@@ -201,6 +204,7 @@ export function AgentForm({
                 </div>
               )}
             </div>
+            {engine === 'local' && <LocalCard fields={fields} onFields={onFields} />}
             {cards.models && (engine === 'codex' || engine === 'agy' || engine === 'grok') && (
               <div className="choices models" role="group" aria-labelledby="card-model" data-testid={`${engine}-models`}>
                 {listModels.choices.map((c) => (

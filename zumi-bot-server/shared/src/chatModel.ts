@@ -1,4 +1,5 @@
 import { assertNever, type Engine } from './engine'
+import { looksLikeClaude } from './localModels'
 
 /** The models a command may name, cheapest first. */
 export const COMMAND_MODELS = ['haiku', 'sonnet', 'opus'] as const
@@ -46,7 +47,8 @@ export const acpModelIdOk = (model: string): boolean => CODEX_MODEL.test(model) 
 
 /**
  * Whether a model picked by hand is one a chat on this engine can run: Claude's three, a Codex name that is none of them,
- * or a plain id for an ACP agent (checked against the session when the turn starts). A remote agent's model is its server's.
+ * or a plain id for an ACP agent (checked against the session when the turn starts) or a Local one (checked against its
+ * server then, and never a name Claude Code would take for Anthropic's). A remote agent's model is its server's.
  */
 export function modelFits(engine: Engine, model: string): boolean {
   switch (engine) {
@@ -62,6 +64,8 @@ export function modelFits(engine: Engine, model: string): boolean {
       return acpModelIdOk(model)
     case 'ag-ui':
       return false
+    case 'local':
+      return acpModelIdOk(model) && !looksLikeClaude(model)
     default:
       return assertNever(engine)
   }

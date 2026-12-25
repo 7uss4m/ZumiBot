@@ -170,3 +170,17 @@ describe('GoalLoop', () => {
     }
   })
 })
+
+it('private goal replies never reach another turn while ordinary replies do', async () => {
+  const sent: string[] = []
+  for (const privateChat of [true, false]) {
+    const { loop, items, turn, submit } = setup(privateChat ? { private: true } : {})
+    const user = items[0]!
+    if (user.type === 'user') user.text = `/reach-goal ${privateChat ? 'PRIVATE_GOAL' : 'OPEN_GOAL'}`
+    items.push({ type: 'assistant', id: 'reply', ts: 2, text: `Goal not reached yet: ${privateChat ? 'PRIVATE_GOAL' : 'OPEN_GOAL'}` })
+    await loop.turnEnded(turn())
+    sent.push(...submit.mock.calls.map((c) => c[1]))
+  }
+  expect(sent.join('\n')).not.toContain('PRIVATE_GOAL')
+  expect(sent.join('\n')).toContain('OPEN_GOAL')
+})

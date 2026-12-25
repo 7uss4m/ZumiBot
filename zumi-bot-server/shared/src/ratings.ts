@@ -13,6 +13,8 @@ export const RATING_TOMBSTONE_MS = 90 * 86_400_000
 
 /** One rating of one assistant reply item; Proving Ground reads these later. */
 export interface ReplyRating {
+  /** Permanent privacy mark, retained after the chat is deleted. */
+  private?: true
   chatId: string
   itemId: string
   /** File name of the agent that wrote the reply. */

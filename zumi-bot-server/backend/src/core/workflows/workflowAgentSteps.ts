@@ -1,3 +1,4 @@
+import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { archivePatch, isArchived } from '@zumibot/shared/archive'
 import type { CommandPick, SentCommand } from '@zumibot/shared/commands'
 import { continueText, resumeTime } from '@zumibot/shared/limitResume'
@@ -141,6 +142,11 @@ function logError(error: unknown): void {
 export class WorkflowAgentSteps {
   private readonly follows = new Map<string, Map<string, Followed>>() // by chat id, then slot id
 
+  private async items(chatId: string): Promise<ChatItem[]> {
+    if (chatSource(await this.d.chats.get(chatId)) === 'private') throw new Error(PRIVATE_REFUSAL)
+    return this.d.chats.loadItems(chatId)
+  }
+
   constructor(
     private readonly d: AgentDeps,
     private readonly h: AgentHost
@@ -175,6 +181,7 @@ export class WorkflowAgentSteps {
       let chatId: string
       if ('chat' in t) {
         const chat = await this.d.chats.get(t.chat)
+        if (chat && chatSource(chat) === 'private') throw new Error(PRIVATE_REFUSAL)
         const problem = chatStepProblem(chat, await this.d.agents(), this.d.zumiBot)
         if (problem || !chat) {
           await this.h.finishSlot(r.id, t.slotId, { status: 'failed', error: problem ?? CHAT_NOT_FOUND })
@@ -216,7 +223,10 @@ export class WorkflowAgentSteps {
       this.send(r.id, t.slotId, chatId, messageId, prompt, 'chat' in t ? t.sent : undefined, command)
     } catch (error) {
       logError(error)
-      await this.h.finishSlot(r.id, t.slotId, { status: 'failed', error: START_FAILED })
+      await this.h.finishSlot(r.id, t.slotId, {
+        status: 'failed',
+        error: error instanceof Error && error.message === PRIVATE_REFUSAL ? PRIVATE_REFUSAL : START_FAILED
+      })
     }
   }
 
@@ -238,7 +248,7 @@ export class WorkflowAgentSteps {
     this.each(chatId, async (slotId, f) => {
       const s = await this.current(chatId, slotId, f)
       if (!s) return
-      const items = await this.d.chats.loadItems(chatId)
+      const items = await this.items(chatId)
       let turn = turnOutcome(items, f.messageId)
       // Past a cap the room's turns answer the user's posts, the latest of which is the step's.
       if (turn?.over && (s.capped || f.capMoved)) {
@@ -348,7 +358,7 @@ export class WorkflowAgentSteps {
     } catch (error) {
       return { chatId: chat.id, error: error instanceof Error ? error.message : String(error) }
     }
-    const turn = turnOutcome(await this.d.chats.loadItems(chat.id), messageId)
+    const turn = turnOutcome(await this.items(chat.id), messageId)
     if (!turn) return { chatId: chat.id, error: REPLACED_TEXT }
     if (turn.kind === 'ok') return { chatId: chat.id, output: (turn.reply ?? '').slice(0, OUTPUT_MAX) }
     return { chatId: chat.id, error: endOf(turn).error }
@@ -356,7 +366,11 @@ export class WorkflowAgentSteps {
 
   private async chatFor(t: AgentTarget): Promise<string> {
     // A deleted chat is made anew, so a Retry after the delete still has somewhere to run.
-    if (t.earlierChat && (await this.d.chats.get(t.earlierChat))) return t.earlierChat
+    if (t.earlierChat) {
+      const earlier = await this.d.chats.get(t.earlierChat)
+      if (earlier && chatSource(earlier) === 'private') throw new Error(PRIVATE_REFUSAL)
+      if (earlier) return t.earlierChat
+    }
     const chat = await this.d.chats.create(t.agent, this.d.builtInCwd(t.agent) ?? (await runFolder(t.cwd, this.d.freshFolder)))
     // The name is fixed here: the workflow paragraph in the chat's system prompt must never change, for the cache.
     await this.d.chats.update(chat.id, { title: t.title, workflow: t.link, ...(t.model ? { model: t.model } : {}) })
@@ -433,7 +447,8 @@ export class WorkflowAgentSteps {
    */
   private async read(chatId: string, messageId: string): Promise<(TurnOutcome & { running: boolean }) | null> {
     const before = this.d.isRunning(chatId)
-    const turn = turnOutcome(await this.d.chats.loadItems(chatId), messageId)
+    if (chatSource(await this.d.chats.get(chatId)) === 'private') throw new Error(PRIVATE_REFUSAL)
+    const turn = turnOutcome(await this.items(chatId), messageId)
     return turn && { ...turn, running: before || this.d.isRunning(chatId) }
   }
 
@@ -472,7 +487,7 @@ export class WorkflowAgentSteps {
    * one by one, so the last one's turn is the room's last word), as a resumed pause follows its Continue.
    */
   private async moveOn(chatId: string, slotId: string, f: Followed, pending: number | null): Promise<void> {
-    const latest = this.latestPost(await this.d.chats.loadItems(chatId), f.messageId)
+    const latest = this.latestPost(await this.items(chatId), f.messageId)
     if (!latest) return
     const moved = await this.h.patchSlot(f.runId, slotId, (x) => {
       const next: Slot = { ...x, status: 'running', messageId: latest.id, resumes: (x.resumes ?? 0) + 1 }
@@ -521,7 +536,7 @@ export class WorkflowAgentSteps {
     if (!s || s.until === undefined) return
     const chat = await this.d.chats.get(chatId)
     if (!chat) return this.fail(chatId, f.runId, slotId, CHAT_GONE, 'user')
-    const turn = turnOutcome(await this.d.chats.loadItems(chatId), f.messageId)
+    const turn = turnOutcome(await this.items(chatId), f.messageId)
     if (!turn) {
       const replaced = await this.replaced(chatId, f.messageId)
       return this.fail(chatId, f.runId, slotId, replaced ? REPLACED_TEXT : MESSAGE_GONE, replaced ? 'user' : 'step')

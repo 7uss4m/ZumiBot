@@ -1,3 +1,4 @@
+import { chatSource, isPrivateChat } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { parseQuestions } from '@zumibot/shared/questions'
@@ -18,7 +19,7 @@ import type { WiringContext } from './context'
 import type { ClaudeLocator, RunEnv } from './engines'
 
 export interface TwinNeeds {
-  chats: Pick<ChatStore, 'list' | 'loadItems'>
+  chats: Pick<ChatStore, 'get' | 'list' | 'loadItems'>
   ratings: { read(): Promise<RatingsFile> }
   claude: Pick<ClaudeLocator, 'locate'>
   runEnv: RunEnv
@@ -39,16 +40,20 @@ export async function wireTwin(ctx: Pick<WiringContext, 'dataDir' | 'home' | 'br
   const twin = new TwinService({
     store,
     chats: needs.chats,
-    ratingNotes: async () =>
-      (await needs.ratings.read()).ratings
+    ratingNotes: async () => {
+      const privateIds = new Set((await needs.chats.list()).filter(isPrivateChat).map((m) => m.id))
+      return (await needs.ratings.read()).ratings
+        .filter((r) => !r.private && !privateIds.has(r.chatId))
         .filter((r) => r.rating !== null && (r.note ?? '').trim() !== '')
         .sort((a, b) => (b.ratedAt ?? b.updatedAt) - (a.ratedAt ?? a.updatedAt))
-        .map((r) => ({ agent: r.agent, rating: r.rating!, note: r.note! })),
+        .map((r) => ({ agent: r.agent, rating: r.rating!, note: r.note! }))
+    },
     call: async (chatId, input, signal) => {
       const bin = await needs.claude.locate()
       if (!bin) return null
       await needs.runEnv.ready()
       return runTwin({
+        source: chatSource(await needs.chats.get(chatId)),
         bin,
         cwd: ctx.home,
         env: needs.runEnv.env(),

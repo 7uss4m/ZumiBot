@@ -214,3 +214,17 @@ describe('RecallService and a website visitor chat', () => {
     await expect(run(here.id, 'ann', 'read', { chatId: v.id, messageId: 'v' })).rejects.toThrow(RECALL_TEXT.noChat)
   })
 })
+
+it('private recall omits secrets but reads ordinary messages', async () => {
+  const here = await chat('ann', '/w', 'Here', [])
+  const secret = await chat('ann', '/w', 'private-title', [user('secret', 'needle secret-sentinel', 1)])
+  await store.patchInPlace(secret.id, () => ({ private: true }))
+  const ordinary = await chat('ann', '/w', 'ordinary-title', [user('ordinary', 'needle ordinary-sentinel', 2)])
+  index.flush()
+  const text = await run(here.id, 'ann', 'search', { query: 'needle' })
+  expect(text).not.toContain('secret-sentinel')
+  expect(text).not.toContain('private-title')
+  expect(text).toContain('ordinary-sentinel')
+  await expect(run(here.id, 'ann', 'read', { chatId: secret.id, messageId: 'secret' })).rejects.toThrow(RECALL_TEXT.noChat)
+  expect(await run(here.id, 'ann', 'read', { chatId: ordinary.id, messageId: 'ordinary' })).toContain('ordinary-sentinel')
+})

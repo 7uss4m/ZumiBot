@@ -1633,3 +1633,14 @@ describe('importChat', () => {
     for (const k of ['teleport', 'next', 'movedNote', 'model'] as const) expect(now[k]).toBeUndefined()
   })
 })
+
+it('private mark survives updates, patches, imports and restart', async () => {
+  const store = mk()
+  const open = await store.create('helper', dir)
+  await store.update(open.id, { private: true })
+  await store.update(open.id, { private: undefined })
+  await store.patchInPlace(open.id, () => ({ private: undefined }))
+  await store.importChat(open, { items: [], versions: {}, side: [], dispatch: { v: 1, entries: [] } })
+  expect((await store.get(open.id))?.private).toBe(true)
+  expect((await mk().get(open.id))?.private).toBe(true)
+})

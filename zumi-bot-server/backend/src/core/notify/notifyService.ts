@@ -1,3 +1,4 @@
+import { isPrivateChat, PRIVATE_REMINDER_BODY } from '@zumibot/shared/privateChat'
 import {
   buildPayload,
   slotTag,
@@ -279,6 +280,9 @@ export class NotifyService {
     this.run('reminder', async () => {
       const at = this.d.now()
       const chatId = r.target.kind === 'chat' ? r.target.chatId : null
+      const chat = chatId === null ? null : await this.d.chats.get(chatId)
+      // The mark on the reminder outlives a deleted chat; the chat's own covers one that turned private later.
+      const privateChat = r.private === true || isPrivateChat(chat)
       const card = r.target.kind === 'card' ? r.target.id : undefined
       const make = (): NotifyPayload =>
         buildPayload({
@@ -287,7 +291,7 @@ export class NotifyService {
           chatId,
           title: r.late ? '⏰ Reminder (late)' : '⏰ Reminder',
           at,
-          body: r.text.slice(0, REMINDER_BODY_MAX),
+          body: privateChat ? PRIVATE_REMINDER_BODY : r.text.slice(0, REMINDER_BODY_MAX),
           ...(card !== undefined ? { card } : chatId === null ? { inbox: true as const } : {})
         })
       const devices = await this.d.store.devices()
@@ -301,7 +305,7 @@ export class NotifyService {
         'reminder',
         () => make(),
         null,
-        (t, payload) => (t.reminder ? t.reminder(r) : t.send(payload)),
+        (t, payload) => (!privateChat && t.reminder ? t.reminder(r) : t.send(payload)),
         neverQuiet
       )
     })
@@ -353,7 +357,10 @@ export class NotifyService {
   spendCap(o: { title: string; body: string; chatId: string | null; run?: RunRef; tag: string }): void {
     this.run('spend cap', async () => {
       if (o.chatId !== null && this.d.presence.lookingAt(o.chatId)) return
-      if (o.chatId !== null && (await this.d.chats.get(o.chatId))?.muted) return
+      const chat = o.chatId === null ? null : await this.d.chats.get(o.chatId)
+      if (chat?.muted) return
+      // The body holds amounts only; the title is the chat's own words.
+      if (chat && isPrivateChat(chat)) o = { ...o, title: displayName(chat.agentName) }
       if (o.chatId !== null && this.d.inShift?.(o.chatId)) return // the shift's own notice has no chat and goes out
       const at = this.d.now()
       const quiet = this.quietCheck()
@@ -813,7 +820,9 @@ export class NotifyService {
     // A routine that opens a new chat per run owns the slot; one that runs in an existing chat does not.
     const perRun = routine !== null && (routine.target.kind === 'new-chat' || routine.target.kind === 'new-group')
     return {
-      title: chat.title || (agent && displayName(agent)) || routine?.name || APP_TITLE,
+      title: isPrivateChat(chat)
+        ? (agent && displayName(agent)) || APP_TITLE
+        : chat.title || (agent && displayName(agent)) || routine?.name || APP_TITLE,
       agent,
       slotRoutine: perRun ? routine.id : null,
       ...(chat.muted ? { muted: true as const } : {})

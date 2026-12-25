@@ -1,9 +1,11 @@
+import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { isLocked, TELEPORT_TEXT } from '@zumibot/shared/teleport'
 import { randomUUID } from 'node:crypto'
 import { ACP_TEXT } from '@zumibot/shared/acp'
 import type { AuditSource } from '../audit/auditService'
 import {
   AGUI_REFUSALS,
+  LOCAL_REFUSALS,
   AGY_REFUSALS,
   assertNever,
   capRefusal,
@@ -135,6 +137,8 @@ function missingBaseText(engine: Engine | null): string {
       return ACP_TEXT.noCommand
     case 'ag-ui':
       return AGUI_REFUSALS.btw
+    case 'local':
+      return LOCAL_REFUSALS.btw
     default:
       return assertNever(engine)
   }
@@ -538,6 +542,7 @@ export class SideQuestions {
   private async meta(chatId: string): Promise<ChatMeta> {
     const meta = await this.d.store.get(chatId)
     if (!meta) throw new Error(`Chat not found: ${chatId}`)
+    if (chatSource(meta) === 'private') throw new Error(PRIVATE_REFUSAL)
     if (isLocked(meta)) throw new Error(TELEPORT_TEXT.locked)
     return meta
   }
@@ -698,6 +703,7 @@ export class SideQuestions {
           }
           const source = from === chatId ? current : await within(this.d.store.get(from))
           if (!source) throw new Error(sourceGoneText(agent))
+          if (chatSource(source) === 'private' || chatSource(current) === 'private') throw new Error(PRIVATE_REFUSAL)
           const fresh = await within(this.d.store.loadItems(from))
           // What the asked agent has done so far, so the asker can say how it is getting on.
           const asked =
@@ -750,6 +756,7 @@ export class SideQuestions {
           desktop,
           asking,
           run: this.d.run,
+          privateChat: chatSource(meta) === 'private',
           ...(this.d.codexRun ? { codexRun: this.d.codexRun } : {}),
           ...(this.d.acpRun ? { acpRun: this.d.acpRun } : {}),
           ...(runEngine === 'codex' && !this.caps('codex').questions ? { questions: false as const } : {}),
@@ -901,6 +908,7 @@ export class SideQuestions {
     if (base && !this.caps(sideBaseEngine(base)).keepWarm) return false
     const meta = base && !base.active ? await this.d.store.get(chatId) : null
     if (!base || !meta || isLocked(meta)) return false
+    if (chatSource(meta) === 'private') return false
     const point = this.point(base, meta, await this.d.store.loadItems(chatId), agent)
     if (!point) return false
     let browser: SideTurn | null = null
@@ -918,6 +926,7 @@ export class SideQuestions {
         browser,
         desktop,
         run: this.d.run,
+        privateChat: chatSource(meta) === 'private',
         now: this.d.now,
         costBaseline: this.d.costBaseline,
         onText: () => {},
@@ -972,6 +981,7 @@ export class SideQuestions {
     if (this.stopping || o.signal.aborted) return fail('Stopped')
     const meta = await this.d.store.get(chatId)
     if (!meta) return fail('Chat not found')
+    if (chatSource(meta) === 'private') return fail(PRIVATE_REFUSAL)
     if (isLocked(meta)) return fail(TELEPORT_TEXT.locked)
     const engine = this.d.engineOf ? await this.d.engineOf(agent, chatId) : null
     const hintedEngine: Engine | null = engine ?? (!meta.group && meta.engine !== undefined ? meta.engine : null)
@@ -1002,6 +1012,7 @@ export class SideQuestions {
           message: point || o.fresh ? message : seedWith(items, message),
           browser,
           run: this.d.run,
+          privateChat: chatSource(meta) === 'private',
           ...(this.d.codexRun ? { codexRun: this.d.codexRun } : {}),
           ...(this.d.acpRun ? { acpRun: this.d.acpRun } : {}),
           ...(base.codex && !this.caps('codex').questions ? { questions: false as const } : {}),
@@ -1103,6 +1114,7 @@ export class SideQuestions {
     if (this.stopping || o.signal?.aborted) throw new Error('Side question stopped')
     const meta = await this.d.store.get(chatId)
     if (!meta) throw new Error('Source chat not found')
+    if (chatSource(meta) === 'private') throw new Error(PRIVATE_REFUSAL)
     if (isLocked(meta)) throw new Error(TELEPORT_TEXT.locked)
     const agent = meta.group ? (o.agent && meta.group.members.includes(o.agent) ? o.agent : (meta.group.members[0] ?? '')) : meta.agentName
     if (!agent) throw new Error('No agent available in source chat')
@@ -1139,6 +1151,7 @@ export class SideQuestions {
           asking: false,
           requireHook: true,
           run: this.d.run,
+          privateChat: chatSource(meta) === 'private',
           ...(this.d.codexRun ? { codexRun: this.d.codexRun } : {}),
           ...(this.d.acpRun ? { acpRun: this.d.acpRun } : {}),
           ...(base.codex && !this.caps('codex').questions ? { questions: false as const } : {}),

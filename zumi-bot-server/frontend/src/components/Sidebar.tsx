@@ -1,3 +1,4 @@
+import { privateControls } from '../state/localModels'
 import {
   useCallback,
   useEffect,
@@ -50,6 +51,7 @@ import {
   type Entry,
   type Spot
 } from '../state/sidebarLayout'
+import { carries, ITEM_TYPE, itemSpot, NEW_SECTION_NAME, newSectionId, SECTION_TYPE, sectionSpot, type Drag } from '../sectionDrag'
 import { loadSet, saveSet } from '../state/storedSet'
 import { isScratchRoot } from '@zumibot/shared/scratch'
 import { chatTitle, flatChats, folderName, listedChats, type AgentNode, type GroupRow, type NewChatFolder } from '../state/sidebarTree'
@@ -81,56 +83,11 @@ const COLLAPSED_FOLDERS_KEY = 'zumibot.collapsedFolders'
 const PINNED_FOLDER_KEY = '\npinned'
 // The Website section folds like a folder, and is remembered the same way.
 const WEBSITE_FOLDER_KEY = '\nwebsite'
-// A dragged agent or group carries its layout key under this type: it can move between sections.
-const ITEM_TYPE = 'application/x-zumibot-item'
-// A dragged section header carries the section id.
-const SECTION_TYPE = 'application/x-zumibot-section'
 // Holding a chat row this long on a touch screen opens its menu (iOS has no right-click).
 const LONG_PRESS_MS = 500
 // A finger that moves further than this is scrolling, not holding.
 const LONG_PRESS_SLOP_PX = 10
-const NEW_SECTION_NAME = 'New section'
 const MARGIN = 8
-
-const carries = (e: DragEvent, type: string): boolean => e.dataTransfer.types.includes(type)
-const newSectionId = (): string =>
-  typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-
-/**
- * Where a dragged item lands: before the row under the pointer, or after it past the middle of its own line (an open
- * agent's chats count as after it). On a section header: into that section, first when open, last when closed. On a
- * list's empty space: last in it.
- */
-function itemSpot(e: DragEvent, lists: ReadonlyMap<string, readonly string[]>, collapsed: ReadonlySet<string>): Spot | null {
-  const target = e.target as Element
-  const head = target.closest<HTMLElement>('[data-section-head]')
-  if (head) {
-    const section = head.dataset.sectionHead ?? ''
-    return { section, before: collapsed.has(section) ? null : (lists.get(section)?.[0] ?? null) }
-  }
-  const box = target.closest<HTMLElement>('[data-section-id]')
-  if (!box) return null
-  const section = box.dataset.sectionId || null
-  const keys = lists.get(section ?? '') ?? []
-  const item = target.closest<HTMLElement>('[data-item-key]')
-  const i = item ? keys.indexOf(item.dataset.itemKey ?? '') : -1
-  if (!item || i === -1) return { section, before: null }
-  const r = (item.querySelector(':scope > .agent-line') ?? item).getBoundingClientRect()
-  return { section, before: e.clientY < r.top + r.height / 2 ? keys[i] : (keys[i + 1] ?? null) }
-}
-
-/** The section a dragged section lands before: judged by the header of the section under the pointer; null for last. */
-function sectionSpot(e: DragEvent, ids: readonly string[]): string | null | undefined {
-  const target = e.target as Element
-  const block = target.closest<HTMLElement>('[data-section-block]')
-  if (!block) return target.closest('[data-section-id=""]') ? null : undefined
-  const i = ids.indexOf(block.dataset.sectionBlock ?? '')
-  const r = (block.querySelector('[data-section-head]') ?? block).getBoundingClientRect()
-  return e.clientY < r.top + r.height / 2 ? ids[i] : (ids[i + 1] ?? null)
-}
-
-/** What a drag in progress carries: an agent or group (its layout key), or a section. */
-type Drag = { item: string; section: null } | { item: null; section: string }
 
 type Menu =
   | { kind: 'chat'; chat: ChatMeta; x: number; y: number }
@@ -1563,20 +1520,22 @@ export function Sidebar(p: Props) {
                 <MenuIcon name="pencil" />
                 Rename
               </button>
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="chat-menu-rename-ai"
-                disabled={p.naming.has(menu.chat.id)}
-                onClick={() => {
-                  const id = menu.chat.id
-                  setMenu(null)
-                  p.onRenameChatWithAi(id)
-                }}
-              >
-                <MenuIcon name="sparkles" />
-                Rename with AI
-              </button>
+              {privateControls(menu.chat).aiRename && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="chat-menu-rename-ai"
+                  disabled={p.naming.has(menu.chat.id)}
+                  onClick={() => {
+                    const id = menu.chat.id
+                    setMenu(null)
+                    p.onRenameChatWithAi(id)
+                  }}
+                >
+                  <MenuIcon name="sparkles" />
+                  Rename with AI
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"

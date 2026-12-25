@@ -612,3 +612,9 @@ describe('forkChat', () => {
     expect((await forkChat(deps, plain.id, 'u2')).chat).not.toHaveProperty('worktree')
   })
 })
+
+it('a fork copies the private mark', async () => {
+  const c = await seedSingle(single(), { private: true })
+  const { chat } = await forkChat(deps, c.id, 'a1')
+  expect(chat.private).toBe(true)
+})

@@ -53,6 +53,9 @@ export const VOICE_TYPES: Record<string, VoiceFormat> = {
 export const VOICE_LANG_HEADER = 'X-ZumiBot-Voice-Lang'
 /** `1` makes the route check the raw transcript for "Hey Zumi" before any cleanup; absent means no check. */
 export const VOICE_WAKE_HEADER = 'X-ZumiBot-Voice-Wake'
+/** The chat a clip is for, or VOICE_NO_CHAT: a private chat's words never go to the hosted service, so a clip that does not say is refused. */
+export const VOICE_CHAT_HEADER = 'X-ZumiBot-Voice-Chat'
+export const VOICE_NO_CHAT = 'none'
 export const VOICE_ROUTE = '/api/voice/transcribe'
 
 export const VOICE_MAX_BYTES = 8 * 1024 * 1024
@@ -191,3 +194,5 @@ export function parseSpeechPatch(v: unknown): Partial<VoiceSpeech> | null {
   }
   return out
 }
+
+export const SPEECH_PREVIEW_TEXT = 'Hi, this is how your agents will sound when a reply is read aloud. مرحبا، هكذا ستبدو الردود.'

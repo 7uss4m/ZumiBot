@@ -616,6 +616,7 @@ export class WorkflowRunner {
       step.kind === 'llm'
         ? await this.d.bare.llm(
             {
+              source: 'open', // Workflow material, not a stored chat transcript.
               model: step.model,
               ...(step.effort ? { effort: step.effort } : {}),
               ...(p.system !== undefined ? { system: p.system } : {}),
@@ -623,7 +624,14 @@ export class WorkflowRunner {
             },
             signal
           )
-        : await this.d.bare.condition({ model: step.model, prompt: p.prompt }, signal)
+        : await this.d.bare.condition(
+            {
+              source: 'open', // Workflow material, not a stored chat transcript.
+              model: step.model,
+              prompt: p.prompt
+            },
+            signal
+          )
     if (!res.ok) return { error: res.limit ? LIMIT_TEXT : res.error }
     if (res.cost && w.id) this.cost(w.id, res.cost, res.id)
     if (step.kind === 'llm') return { output: res.text.slice(0, OUTPUT_MAX) }
@@ -1775,10 +1783,23 @@ export class WorkflowRunner {
     const pending =
       step.kind === 'llm'
         ? this.d.bare.llm(
-            { model: step.model, ...(step.effort ? { effort: step.effort } : {}), ...(system !== undefined ? { system } : {}), prompt },
+            {
+              source: 'open', // Workflow material, not a stored chat transcript.
+              model: step.model,
+              ...(step.effort ? { effort: step.effort } : {}),
+              ...(system !== undefined ? { system } : {}),
+              prompt
+            },
             ac.signal
           )
-        : this.d.bare.condition({ model: step.model, prompt }, ac.signal)
+        : this.d.bare.condition(
+            {
+              source: 'open', // Workflow material, not a stored chat transcript.
+              model: step.model,
+              prompt
+            },
+            ac.signal
+          )
     void pending
       .catch((): BareResult => ({ ok: false, limit: null, error: CALL_FAILED }))
       .then((res) => this.serialize(runId, () => this.called(runId, workflowId, visitId, step, res)))

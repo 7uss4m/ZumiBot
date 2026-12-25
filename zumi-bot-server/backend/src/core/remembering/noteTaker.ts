@@ -1,3 +1,4 @@
+import { isPrivateChat } from '@zumibot/shared/privateChat'
 import { isAsked } from '@zumibot/shared/agentAsk'
 import { isArchived } from '@zumibot/shared/archive'
 import type { Engine } from '@zumibot/shared/engine'
@@ -71,6 +72,7 @@ const MIN_REPLY_TAIL_CHARS = 400
 
 /** Structural chat types the note-taker never reads (cheap check without loading items or approvals). */
 function metaSkip(meta: ChatMeta, agent: string): string | null {
+  if (isPrivateChat(meta)) return 'private'
   if (isGroup(meta)) return 'room'
   if (isArchived(meta)) return 'archived'
   if (isAsked(meta)) return 'asked'

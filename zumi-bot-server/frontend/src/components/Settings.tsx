@@ -21,8 +21,10 @@ import { ConnectorsSettings } from './ConnectorsSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { ExtensionsSettings } from './ExtensionsSettings'
 import { IslandSettings } from './IslandSettings'
+import { ChromeSettings } from './ChromeSettings'
 import { InvitesSettings } from './InvitesSettings'
 import { JevSettings } from './JevSettings'
+import { LocalModelsSettings } from './LocalModelsSettings'
 import { TwinSettings } from './TwinSettings'
 import { MenuIcon, type MenuIconName } from './MenuIcon'
 import { NotificationsSettings } from './NotificationsSettings'
@@ -53,9 +55,11 @@ const ICONS: Record<SettingsSection, MenuIconName> = {
   connectors: 'plug',
   channels: 'messagePlus',
   peers: 'globe',
+  chrome: 'cursor',
   invites: 'users',
   website: 'browser',
   voice: 'mic',
+  local: 'cpu',
   jev: 'sparkles',
   twin: 'user',
   usage: 'chart',
@@ -896,10 +900,12 @@ export function SettingsPage(p: PageProps) {
         {p.section === 'connectors' && <ConnectorsSettings agents={p.agents} onSection={p.onSection} />}
         {p.section === 'channels' && <ChannelsSettings agents={p.agents} />}
         {p.section === 'peers' && <PeersSettings agents={p.agents} />}
+        {p.section === 'chrome' && <ChromeSettings />}
         {p.section === 'invites' && <InvitesSettings />}
         {p.section === 'website' && <WebsiteSettings agents={p.agents} />}
         {p.section === 'audit' && <AuditLogSettings chatTitle={p.chatTitle} onOpenItem={p.onOpenItem} />}
         {p.section === 'voice' && <VoiceSettings agents={p.agents} />}
+        {p.section === 'local' && <LocalModelsSettings />}
         {p.section === 'jev' && <JevSettings />}
         {p.section === 'twin' && <TwinSettings />}
         {p.section === 'sync' && <SyncSettings serverCount={p.serverCount} />}

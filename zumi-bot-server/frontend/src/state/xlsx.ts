@@ -9,27 +9,30 @@ export function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0
 }
 
-export function zipStore(entries: Record<string, string>): Uint8Array<ArrayBuffer> {
+// 1 January 1980, zip's first day: a zero date names no day, and some unzip tools refuse it.
+const DAY_ONE = 33
+
+export function zipStore(entries: Record<string, string | Uint8Array>): Uint8Array<ArrayBuffer> {
   const encoder = new TextEncoder()
   const local: number[] = [],
     central: number[] = []
   const word = (out: number[], n: number, size: number) => {
     for (let i = 0; i < size; i++) out.push((n >>> (8 * i)) & 255)
   }
-  for (const [name, text] of Object.entries(entries)) {
+  for (const [name, body] of Object.entries(entries)) {
     const filename = encoder.encode(name),
-      data = encoder.encode(text),
+      data = typeof body === 'string' ? encoder.encode(body) : body,
       crc = crc32(data),
       offset = local.length
     word(local, 0x04034b50, 4)
-    for (const n of [20, 0, 0, 0, 0]) word(local, n, 2)
+    for (const n of [20, 0, 0, 0, DAY_ONE]) word(local, n, 2)
     for (const n of [crc, data.length, data.length]) word(local, n, 4)
     word(local, filename.length, 2)
     word(local, 0, 2)
     for (const byte of filename) local.push(byte)
     for (const byte of data) local.push(byte)
     word(central, 0x02014b50, 4)
-    for (const n of [20, 20, 0, 0, 0, 0]) word(central, n, 2)
+    for (const n of [20, 20, 0, 0, 0, DAY_ONE]) word(central, n, 2)
     for (const n of [crc, data.length, data.length]) word(central, n, 4)
     for (const n of [filename.length, 0, 0, 0, 0]) word(central, n, 2)
     word(central, 0, 4)

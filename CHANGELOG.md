@@ -2,6 +2,14 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.9.0 — 2026-12-25
+
+- Sections in Routines and Workflows: group your routines, and your workflows, under names of your own, as in the Agents sidebar. Press **New section** at the top of the list, then drag rows in or use a row's **⋯** menu. Collapse, rename, reorder or delete a section any time; deleting one keeps everything in it. Your arrangement is the same on every device.
+- ZumiBot in your own Chrome: a new extension puts your chats in Chrome's side panel, beside any page. Read replies, approve steps, and click any element on any site to tell an agent "fix this" or "build one like this". Of the sites you visit, only the elements you click are sent, with your message, and you see them first. Get it and connect it in **Settings**, **Chrome extension**.
+- Local models: run an agent on Ollama or LM Studio, on the machine your ZumiBot server runs on, with no token bill. Save the address in **Settings**, **Local models**, then set the agent's engine to **Local** in Agent Studio. Its chats are private: ZumiBot never sends them to Claude or any other hosted model, so AI titles, suggested replies, voice and similar helpers are off there. Choose **Chat only**, or **Chat and simple cards** to let it work on task cards with file and command tools you approve. Needs a model with at least 8,000 tokens of context, or 32,000 for cards.
+- Chats with any engine now show **Working…** when an agent has said something and then takes a while to write a file or a command. The chat used to look stuck.
+- Fixed: the expand button on a routine's prompt now makes the box taller for long prompts too.
+
 ## v0.8.6 — 2026-12-24
 
 - Agents can add subtasks: ask any agent to break a card on the task board into subtasks, and an agent working on a card can split it into steps itself and tick them off as it goes. Turn a card into a subtask of another one with **Make a subtask of…** in its menu, turn it back with **Make a task of its own**, or ask an agent to do either. They show in the card's **Subtasks** section with its progress bar.

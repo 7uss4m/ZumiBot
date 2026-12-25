@@ -9,7 +9,7 @@ import {
   type TodoStatus
 } from '@zumibot/shared/todos'
 import type { ChatMeta } from '@zumibot/shared/types'
-import { givableAgents } from '@zumibot/shared/givable'
+import { givableAgents, openGivableAgents } from '@zumibot/shared/givable'
 import { chatStateFromMap, chatStateOf } from './todoBoard'
 
 /** What a card's agent is doing beside its status, from the chat list and the approval counts the app already holds. */
@@ -50,7 +50,7 @@ export const assignValue = (assignee: string | undefined): string =>
   assignee === undefined ? ASSIGN_NOBODY : assignee === 'user' ? ASSIGN_ME : assignee
 export const assigneeOf = (value: string): string | null => (value === ASSIGN_NOBODY ? null : value === ASSIGN_ME ? 'user' : value)
 
-export { givableAgents }
+export { givableAgents, openGivableAgents }
 
 /**
  * The folder an agent's chat for the card starts from: a card made in a chat starts where that chat works (a worktree's

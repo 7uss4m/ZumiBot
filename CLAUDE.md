@@ -9,18 +9,18 @@ Run from root (npm workspaces, Node >= 22).
 ```bash
 npm test # all unit tests
 npx vitest run zumi-bot-server/backend/tests/core/chatService.test.ts # one file
-npx vitest run --project backend -t "some test name" # one project by name
-npm run typecheck # tsc --noEmit in every workspace
-npm run lint # eslint: promise-safety rules
-npm run build:server # frontend (vite), then backend -> backend/dist/
+npx vitest run --project backend -t "some test name" # one project
+npm run typecheck # tsc, every workspace
+npm run lint # promise-safety rules
+npm run build:server # frontend (vite), then backend
 npm run build # build:server + desktop shell
 npm run dev # build:server, then electron-vite dev
 npm run build:deb # the .deb
 npm run bump:patch # bump every workspace + a CHANGELOG section (:minor, :major, bump:set -- X.Y.Z)
-npm run desktop:check # computer use: programs found or missing
+npm run desktop:check # computer use programs
 ```
 
-[E2E suites and probes](docs/architecture/e2e.md). After every Claude Code update run `npm run e2e` (it checks the hidden `--resume-session-at`/`--fork-session` flags edit and resend use), `probe:sandbox` and `probe:embed`. `npm run sync` and the Sync window: [Deploy and sync](docs/architecture/deploy-and-sync.md).
+[E2E suites and probes](docs/architecture/e2e.md). After every Claude Code update run `npm run e2e` (it checks the hidden `--resume-session-at`/`--fork-session` flags edit and resend use), `probe:sandbox`, `probe:embed`, `probe:local`. `npm run sync` and the Sync window: [Deploy and sync](docs/architecture/deploy-and-sync.md).
 
 ## Layout
 
@@ -35,9 +35,9 @@ npm run desktop:check # computer use: programs found or missing
 
 **Transport.** One WebSocket per tab at `/ws`. Frontend `net/api.ts` implements `ZumiBotApi` on `net/rpc.ts`, sending `{id, method, args}` (`shared/src/rpc.ts`). Backend `rpc/hub.ts` routes `'area:verb'` (`chats:send`, ...) to `rpc/handlers/<area>Handlers.ts`; handlers check args with `rpc/args.ts`. Server events (`chats:push`, ...) go to every tab. `chats:send` settles when its turn ends, so a dropped socket rejects it while the turn runs on, quietly when its message is stored (`quietRejection`, `state/sendFailure.ts`); the reply or error item arrives after reconnect. A new API method touches `ZumiBotApi` (`shared/src/types.ts`), its area's handler, and `frontend/src/net/api.ts`. Uploads (`/api/attachments/stage`) and downloads are HTTP routes (`http/server.ts`).
 
-**Chat items as deltas.** `rpc/itemsFeed.ts` sends only the items past each chat's last pushed list, with a `seq`. The client (`state/itemSync.ts`, `resync.ts`) splices them in, reloading on a gap. Pages load newest-first (`ITEMS_PAGE`); a jump to an old message is one request (`until`, see [Message search](docs/architecture/message-search.md)). Items rewritten without a push (agent rename): call `feed.reset()`.
+**Chat items as deltas.** `rpc/itemsFeed.ts` sends only the items past each chat's last pushed list, with a `seq`. The client (`state/itemSync.ts`, `resync.ts`) splices them in, reloading on a gap. Pages load newest-first (`ITEMS_PAGE`); a jump to an old message is one request (`until`). Items rewritten without a push (agent rename): call `feed.reset()`.
 
-**Wiring.** `backend/src/app.ts#startServer` locks the data dir, calls one `wire<Area>(ctx, needs)` per area in `src/wiring/` (no DI; a new area is one file and one call: [Wiring](docs/architecture/wiring.md)), and listens on `127.0.0.1` only. Entry: `main.ts` → `cli.ts` (`serve | busy | set-password | setup-2fa`).
+**Wiring.** `backend/src/app.ts#startServer` locks the data dir, calls one `wire<Area>(ctx, needs)` per area in `src/wiring/` (no DI: [Wiring](docs/architecture/wiring.md)), and listens on `127.0.0.1` only. Entry: `main.ts` → `cli.ts` (`serve | busy | set-password | setup-2fa`).
 
 **Running claude.** `core/chat/claudeRunner.ts` spawns the `claude` CLI per turn: `-p --agent <name> [--resume <sessionId>] --input-format stream-json --output-format stream-json --permission-prompt-tool stdio`. `streamParser.ts` reads it. Tool approvals return over stdio (`controlProtocol.ts`) as cards. `AskUserQuestion` gets a question card; answers return as `updatedInput.answers` (`chats:answerQuestions`). `ExitPlanMode` gets a plan card (`PlanCard.tsx`): Approve keeps the input and the CLI restores the prior mode (a chat begun in Plan mode gets `setMode` to the server's: [Chat mode and effort](docs/architecture/chat-mode-and-effort.md)); Keep planning denies with optional feedback and the agent revises (`chats:answerPlan`). A plan is never auto-allowed or remembered. Never add `--dangerously-skip-permissions` or `bypassPermissions` (except native Antigravity `agy acp` in `auto` Turbo mode). The runner closes stdin on `result` and sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, since background tasks (async subagents, `run_in_background`, Monitor) would outlive the reply. `claudeLocator.ts` finds the binary; `shellEnv.ts` reads the shell's `PATH`.
 
@@ -54,13 +54,14 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 - [Wiring](docs/architecture/wiring.md): `src/wiring/`, `app.ts`, `control.ts`
 - [Agent packs](docs/architecture/agent-packs.md): `core/packs/`, `agentPack*.ts`, `AgentPack*.tsx`
 - [Engines](docs/architecture/engines.md): `core/engines/`, `core/grok/`, `shared/src/engine.ts`
+- [Local models, private chats](docs/architecture/local-models.md): `core/local/`, `privateChat.ts`
 - [Protocol engines](docs/architecture/protocol-engines.md): ACP and AG-UI, `core/acp/`, `core/agui/`
 - [E2E suites and probes](docs/architecture/e2e.md): `zumi-bot-server/e2e/`, any `e2e:*` script, fake CLIs in `backend/tests/fixtures/`
 - [Updates and showcase](docs/architecture/updates.md): `core/update/`, `shared/src/{update,desktopUpdate}.ts`, `desktopUpdat*.ts`, `Update*.tsx`, `useUpdate.ts`, `zumi-bot-{site,gallery}/`, `CHANGELOG.md`, `release.yml`
 - [User docs](docs/architecture/user-docs.md): `zumi-bot-docs/`: update with user-visible changes
 - [Deploy and sync](docs/architecture/deploy-and-sync.md): `zumi-bot-server/deploy/`, desktop `sync*.ts`
 - [Install and setup](docs/architecture/install.md): `setupServer.ts`, `auth/setup*.ts`, `Dockerfile`, `install.sh`
-- [Codex agents](docs/architecture/codex.md): `core/codex/`, `shared/src/engine.ts`, anything engine-aware (`provider: codex`)
+- [Codex agents](docs/architecture/codex.md): `core/codex/`, anything engine-aware
 - [Git worktrees](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `Git{Chip,ChangesPanel}.tsx`, `*itStatus.ts`; [conflict radar](docs/architecture/conflict-radar.md): `conflictRadar.ts`
 - [Review loop](docs/architecture/review-loop.md): `core/attempts/`, `core/github/`; [Diff tour](docs/architecture/diff-tour.md): `core/tour/`, `*iffTour*`
 - [Edit, Resend, Fork](docs/architecture/edit-resend-fork.md): `versions.ts`, `fork.ts`, `sessionPoints.ts`, version switcher
@@ -76,6 +77,7 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 - [Thinking](docs/architecture/thinking.md): `thinkingDisplay.ts` (`--thinking-display`), `ThoughtRow.tsx`, `thought{,By}`
 - [Context and Compact](docs/architecture/context-and-compact.md): `{ContextMeter,ColdNotice}.tsx`, `keepWarm.ts`, Compact
 - [App UI](docs/architecture/ui.md): `{Settings,Rail,CommandPalette,FileViewer}.tsx`, `ToolCallRow`, `agentNames.ts`, `liveTurns`, `SidePanelMenu`, `state/sidePanel.ts`
+- [Column sections](docs/architecture/list-sections.md)
 - [Routines](docs/architecture/routines.md): `core/routines/`, `core/hooks/`, `RoutineEditor.tsx`
 - [Workflows](docs/architecture/workflows.md): `core/workflows/`, `shared/src/{workflow*,runWorkflow}.ts`, `*Inspector.tsx`, `net/useWorkflows.ts`, `{file,mail}Watchers.ts`
 - [Workflow steps](docs/architecture/workflow-steps.md): `http{Calls,Step}.ts`, `stepRules.ts`, `workflowChat.ts`, `freshStart.ts`
@@ -93,7 +95,7 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 - [Processes](docs/architecture/processes.md): `core/processes/`, `shared/src/processes.ts`, `Process*.tsx`
 - [Preview links](docs/architecture/live-preview.md): `core/previews/`, `{shared/src,http}/preview.ts`, `{Preview*,MakePublicDialog}.tsx`
 - [Run button](docs/architecture/run-blocks.md): `run{Block,Results}.ts`
-- [Mini-Apps](docs/architecture/mini-apps.md): `core/miniapps/`, `shared/src/miniApps.ts`, `MiniApp*`, `AppsSidebar.tsx`, `chatToApp.ts`
+- [Mini-Apps](docs/architecture/mini-apps.md): `core/miniapps/`, `shared/src/miniApps.ts`, `MiniApp*`, `AppsSidebar.tsx`
 - [Mini-App share](docs/architecture/mini-app-share.md): `miniAppShare*`, `miniAppScan.ts`
 - [Check command](docs/architecture/chat-check.md): `core/checks/`, `chatCheck.ts`, `CheckChip.tsx`
 - [Proof Reel](docs/architecture/proof-reel.md): `core/proof/`, `shared/src/proof.ts`, `*Proof*.tsx`
@@ -124,10 +126,11 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 - [Ratings](docs/architecture/ratings.md): `core/ratings/`; [Your twin](docs/architecture/twin.md): `core/twin/`, `TwinSettings.tsx`
 - [Agents / memory](docs/architecture/agents.md): `core/agents/`, `core/memory/`, `approvalStore.ts`, Agent Studio
 - [Computer use](docs/architecture/computer-use.md): `core/desktop/`, `DesktopPanel.tsx`; [My computer](docs/architecture/my-computer.md)
-- [Share your screen](docs/architecture/screen-share.md): `core/screen/`, `shared/src/screen.ts`, `Screen*.tsx`, `screenShare.ts`
+- [Share your screen](docs/architecture/screen-share.md): `core/screen/`, `shared/src/screen.ts`, `Screen*.tsx`
 - [Terminal input](docs/architecture/terminal-input.md): `core/terminalInput/`, `InputRequest*`
-- [Terminals](docs/architecture/terminals.md): `core/terminals/`, `Terminal*.tsx`, `useTerminals.ts`, `state/terminals.ts`
+- [Terminals](docs/architecture/terminals.md): `core/terminals/`, `Terminal*.tsx`, `useTerminals.ts`
 - [Browser audit tools](docs/architecture/browser.md): `core/browser/`
+- [Chrome extension](docs/architecture/chrome-extension.md): `core/webpick/`, `src/extension/`
 - [Browser recording](docs/architecture/browser-recording.md): `recordingSession.ts`, `browserStep.ts`
 - [Vault](docs/architecture/vault.md): `core/vault/`, `shared/src/vault.ts`, `deploy/vaultSync.mjs`, `VaultSettings.tsx`
 - [Channels](docs/architecture/channels.md): `core/channels/`

@@ -9,7 +9,17 @@ const LABEL = { idle: 'Read aloud', loading: 'Loading audio… (click to cancel)
  * Read this reply aloud (Settings › Voice › Read replies aloud). Hidden while that is off. `onActiveChange` keeps the
  * toolbar shown while the reply loads or plays, so Stop stays in reach.
  */
-export function SpeakButton({ id, text, onActiveChange }: { id: string; text: string; onActiveChange?: (active: boolean) => void }) {
+export function SpeakButton({
+  id,
+  text,
+  chatId,
+  onActiveChange
+}: {
+  id: string
+  text: string
+  chatId?: string
+  onActiveChange?: (active: boolean) => void
+}) {
   const settings = useSpeechSettings()
   const player = usePlayer()
   const phase = phaseFor(player, id)
@@ -30,7 +40,7 @@ export function SpeakButton({ id, text, onActiveChange }: { id: string; text: st
       aria-label={label}
       aria-pressed={active}
       data-tip={label}
-      onClick={() => pressSpeak(id, text, settings)}
+      onClick={() => pressSpeak(id, text, settings, chatId)}
     >
       {active ? <StopIcon /> : <SpeakerIcon />}
     </button>
