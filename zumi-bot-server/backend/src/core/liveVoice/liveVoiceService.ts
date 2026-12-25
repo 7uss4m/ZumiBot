@@ -7,6 +7,7 @@ import {
   DEFAULT_LIVE_VOICE_SETTINGS,
   INITIAL_LIVE_VOICE_STATE,
   VOICE_ASSISTANT_NAME,
+  storedBrainEngine,
   type LiveVoiceBrainFiles,
   type LiveVoiceMode,
   type LiveVoiceSettings,
@@ -252,17 +253,14 @@ export class LiveVoiceService {
           : legacyEngine === 'gemini-live'
             ? 'gemini-live'
             : DEFAULT_LIVE_VOICE_SETTINGS.pipeline
-      const brainEngine =
-        rest.brainEngine === 'claude' || rest.brainEngine === 'codex' || rest.brainEngine === 'agy' || rest.brainEngine === 'ollama'
-          ? rest.brainEngine
-          : legacyEngine === 'ollama'
-            ? 'ollama'
-            : DEFAULT_LIVE_VOICE_SETTINGS.brainEngine
+      const brain = storedBrainEngine(rest.brainEngine, legacyEngine)
+      const brainEngine = brain.engine
       return {
         ...DEFAULT_LIVE_VOICE_SETTINGS,
         ...rest,
         pipeline,
         brainEngine,
+        ...(brain.resetModel ? { brainModel: DEFAULT_LIVE_VOICE_SETTINGS.brainModel } : {}),
         hasGeminiKey: Boolean(this.geminiApiKey || process.env['GEMINI_API_KEY'] || process.env['GOOGLE_API_KEY']),
         hasMemoryToken: Boolean(this.memoryToken || process.env['ZUMIBOT_MEMORY_TOKEN'])
       }
@@ -503,10 +501,6 @@ export class LiveVoiceService {
     }
     this.syncVoiceAgentFile()
 
-    if (this.settings.pipeline === 'local' && this.settings.brainEngine === 'ollama') {
-      await this.startOllama()
-    }
-
     const python = resolvePythonBin()
     const voiceDir = resolveVoiceEngineDir()
     const script = join(voiceDir, 'voice_link.py')
@@ -534,7 +528,7 @@ export class LiveVoiceService {
       // non-fatal
     }
 
-    // Local pipeline routes through the dedicated ZumiBot `voice-assistant` agent (which runs Claude/Codex/Antigravity/Ollama);
+    // Local pipeline routes through the dedicated ZumiBot `voice-assistant` agent (which runs Claude, Codex or Antigravity);
     // Gemini Live pipeline uses Google's direct audio-to-audio Live API with ZumiBot dispatch tools.
     const engineEnv = this.settings.pipeline === 'gemini-live' ? 'gemini-live' : 'local'
     const args = [script, '--control-stdio', '--agent', agent, ...(mode === 'live' ? ['--no-wake'] : [])]

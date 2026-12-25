@@ -34,7 +34,6 @@ export const SETTINGS_SECTIONS = [
   'audit',
   'voice',
   'memory',
-  'local-ai',
   'local',
   'jev',
   'twin',

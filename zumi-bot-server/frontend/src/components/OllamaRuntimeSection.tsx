@@ -9,7 +9,11 @@ const RECOMMENDED_MODELS = [
   { id: 'llama3.2:3b', label: 'Llama 3.2 3B', meta: '~2.0 GB · Ultra-lightweight fallback' }
 ] as const
 
-export function LocalAiSettings() {
+/**
+ * Settings › Local models' second half: the Ollama server itself (start, stop, pull, unload) and the offline speech runtime.
+ * It was the fork's own Local AI page; the fork's Ollama engine is folded into Local, so the page went with it.
+ */
+export function OllamaRuntimeSection() {
   const [rt, setRt] = useState<LocalRuntimeStatus | null>(null)
   const [voiceState, setVoiceState] = useState<LiveVoiceState | null>(null)
   const [ollamaUrl, setOllamaUrl] = useState(DEFAULT_LIVE_VOICE_SETTINGS.ollamaUrl)
@@ -141,8 +145,8 @@ export function LocalAiSettings() {
   return (
     <div data-testid="settings-local-ai">
       <p className="set-intro">
-        Manage local Ollama models and the offline speech runtime. Pulled Ollama models are immediately available in{' '}
-        <strong>Agent Studio</strong> (Engine → Ollama) as well as <strong>Settings › Voice</strong>.
+        Start Ollama, pull and unload its models, and set up the offline speech runtime. A pulled model shows in the list above for Local
+        agents, and in <strong>Settings › Voice</strong> for dictation clean-up.
       </p>
 
       <h2 className="set-group">Ollama server</h2>
@@ -166,7 +170,12 @@ export function LocalAiSettings() {
                 Stop
               </button>
             ) : (
-              <button type="button" className="btn small primary" disabled={busy || !rt?.ollamaInstalled} onClick={() => void runStartOllama()}>
+              <button
+                type="button"
+                className="btn small primary"
+                disabled={busy || !rt?.ollamaInstalled}
+                onClick={() => void runStartOllama()}
+              >
                 Start Ollama
               </button>
             )}
@@ -197,7 +206,7 @@ export function LocalAiSettings() {
         </div>
       </div>
 
-      <h2 className="set-group">Local models</h2>
+      <h2 className="set-group">Ollama models</h2>
       <div className="set-card">
         {rt && rt.ollamaModels.length > 0 && (
           <div className="set-block">
@@ -209,9 +218,7 @@ export function LocalAiSettings() {
                   <div key={m} className="set-row" style={{ padding: '6px 0' }}>
                     <span className="set-text">
                       <span className="set-label mono">{m}</span>
-                      <span className="set-hint">
-                        {loadedGb !== undefined ? `Loaded in memory (${loadedGb} GB)` : 'Installed on disk'}
-                      </span>
+                      <span className="set-hint">{loadedGb !== undefined ? `Loaded in memory (${loadedGb} GB)` : 'Installed on disk'}</span>
                     </span>
                     {loadedGb !== undefined && (
                       <button type="button" className="btn small" disabled={busy} onClick={() => void runUnload(m)}>
@@ -289,12 +296,7 @@ export function LocalAiSettings() {
               {voiceState?.running ? ` · Live Voice: ${voiceState.phase}` : ''}
             </span>
           </span>
-          <button
-            type="button"
-            className="btn small primary"
-            disabled={busy || rt?.installing}
-            onClick={() => void runInstallSpeech()}
-          >
+          <button type="button" className="btn small primary" disabled={busy || rt?.installing} onClick={() => void runInstallSpeech()}>
             {rt?.installing ? 'Installing…' : rt?.pythonFound && rt?.sttModelFound ? 'Reinstall' : 'Install runtime'}
           </button>
         </div>

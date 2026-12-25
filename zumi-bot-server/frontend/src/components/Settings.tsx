@@ -37,7 +37,6 @@ import { VaultSettings } from './VaultSettings'
 import { AuditLogSettings } from './AuditLogSettings'
 import { VoiceSettings } from './VoiceSettings'
 import { MemorySettings } from './MemorySettings'
-import { LocalAiSettings } from './LocalAiSettings'
 import { WebsiteSettings } from './WebsiteSettings'
 import { SearchSelect } from './SearchSelect'
 import { Markdown } from './Markdown'
@@ -62,7 +61,6 @@ const ICONS: Record<SettingsSection, MenuIconName> = {
   website: 'browser',
   voice: 'mic',
   memory: 'sparkles',
-  'local-ai': 'sparkles',
   local: 'cpu',
   jev: 'sparkles',
   twin: 'user',
@@ -936,7 +934,6 @@ export function SettingsPage(p: PageProps) {
         {p.section === 'audit' && <AuditLogSettings chatTitle={p.chatTitle} onOpenItem={p.onOpenItem} />}
         {p.section === 'voice' && <VoiceSettings agents={p.agents} onSection={p.onSection} />}
         {p.section === 'memory' && <MemorySettings />}
-        {p.section === 'local-ai' && <LocalAiSettings />}
         {p.section === 'local' && <LocalModelsSettings />}
         {p.section === 'jev' && <JevSettings />}
         {p.section === 'twin' && <TwinSettings />}

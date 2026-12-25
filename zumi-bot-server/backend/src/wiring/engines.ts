@@ -67,11 +67,8 @@ export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv
   const agyLocate = async (): Promise<string | null> => locateAgyOnce()
   const agyInfo = createAgyInfo({ locate: agyLocate, list: (bin) => listAgyModels(bin, { env: runEnv.env() }) })
   const ollamaUrl = () => normalizeOllamaUrl(needs.ollamaUrl?.() ?? process.env['OLLAMA_HOST'] ?? DEFAULT_OLLAMA_URL)
+  // Ollama is no agent engine here (Local agents reach it through localServer.ts); its model list feeds voice dictation's clean-up.
   const ollamaInfo = createOllamaInfo({ url: ollamaUrl })
-  const ollamaLocate = async (): Promise<string | null> => {
-    const info = await ollamaInfo()
-    return info.found ? ollamaUrl() : null
-  }
   // The same for grok.
   let grokBin: Promise<string | null> | null = null
   const locateGrokOnce = (): Promise<string | null> => {
@@ -91,7 +88,7 @@ export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv
   }
   const grokLocate = async (): Promise<string | null> => locateGrokOnce()
   const grokInfo = createGrokInfo({ locate: grokLocate, list: (bin) => listGrokModels(bin, { env: runEnv.env() }) })
-  return { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, ollamaLocate, ollamaInfo, ollamaUrl, grokLocate, grokInfo }
+  return { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, ollamaInfo, grokLocate, grokInfo }
 }
 
 export type ClaudeLocator = ReturnType<typeof wireRunEnv>['claude']

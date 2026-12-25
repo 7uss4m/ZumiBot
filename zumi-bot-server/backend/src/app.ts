@@ -21,7 +21,6 @@ import { ChatService } from './core/chat/chatService'
 import type { CommandResolver } from './core/chat/commandResolver'
 import { mergeInlineJson, runClaude } from './core/chat/claudeRunner'
 import { runCodex } from './core/codex/codexRunner'
-import { runOllamaTurn } from './core/ollama/ollamaRunner'
 import { LiveVoiceService } from './core/liveVoice/liveVoiceService'
 import { resolveBrowserRuntime } from './core/browser/browserRuntime'
 import { createMem0Turn } from './core/memory/mem0Turn'
@@ -327,19 +326,8 @@ export async function startServer(
       onChange: (state) => hub?.broadcast({ event: 'liveVoice:state', payload: state }),
       log: (line) => console.error(line)
     })
-    const {
-      thinkingProbe,
-      dropsTurnProbe,
-      codexLocate,
-      codexInfo,
-      agyLocate,
-      agyInfo,
-      ollamaLocate,
-      ollamaInfo,
-      ollamaUrl,
-      grokLocate,
-      grokInfo
-    } = wireEngineProbes({ runEnv, ollamaUrl: () => liveVoice.getSettings().ollamaUrl })
+    const { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, ollamaInfo, grokLocate, grokInfo } =
+      wireEngineProbes({ runEnv, ollamaUrl: () => liveVoice.getSettings().ollamaUrl })
     const agyUsage = new AgyUsageTracker(agyLocate)
     // What every engine's guard keeps agents off: the vault's key and file, and the audit log.
     const guardPaths = { keyFile: config.vaultKeyFile, vaultFile: join(dataDir, 'vault.json'), home, auditDir }
@@ -833,14 +821,6 @@ export async function startServer(
       agy: {
         locate: agyLocate,
         run: acpRun,
-        definitionOf: (agent) => agents.definitionOf(agent)
-      },
-      ollama: {
-        url: ollamaUrl,
-        dataDir,
-        locate: ollamaLocate,
-        defaultModel: async () => (await ollamaInfo()).models[0] ?? null,
-        run: (o) => runOllamaTurn({ ...o, env: { ...runEnv.env(), ...o.env } }),
         definitionOf: (agent) => agents.definitionOf(agent)
       },
       grok: {

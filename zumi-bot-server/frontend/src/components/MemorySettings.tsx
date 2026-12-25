@@ -110,7 +110,7 @@ export function MemorySettings() {
           <span className="set-text">
             <span className="set-label">Recall in regular chats too</span>
             <span className="set-hint">
-              Also auto-inject matching memories before Claude, Antigravity, Codex, and Ollama chat turns (deduplicated per chat).
+              Also auto-inject matching memories before Claude, Antigravity and Codex chat turns (deduplicated per chat).
             </span>
           </span>
           <input

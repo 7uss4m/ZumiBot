@@ -53,9 +53,6 @@ const MODE_HINT: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
     acceptEdits: 'Accept edits: file edits run without asking; commands still ask per Antigravity settings.',
     plan: 'Plan mode: Antigravity plans first before making changes.'
   },
-  ollama: {
-    manual: 'Local Ollama: runs locally with built-in file and shell tools in this workspace.'
-  },
   grok: {
     manual: "Ask permissions: Grok asks before edits and commands according to Grok's own settings.",
     plan: 'Plan mode: Grok reads and plans, and waits for you to approve its plan before it starts. Approving the plan switches the chat back to Ask permissions.'
@@ -89,7 +86,6 @@ const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
     acceptEdits: 'Edits files freely, asks before commands',
     plan: 'Plans first before making changes'
   },
-  ollama: {},
   grok: { manual: "Asks before edits and commands per Grok's settings", plan: 'Plans first, then waits for you to approve' },
   acp: { manual: "Runs in ask-first mode; the agent's settings decide what asks" },
   'ag-ui': { manual: 'The remote server decides which steps ask' }
@@ -109,7 +105,6 @@ const AUTO_OFFERED: Record<Engine, boolean> = {
   claude: true,
   codex: true,
   agy: true,
-  ollama: false,
   grok: false,
   acp: false,
   'ag-ui': false

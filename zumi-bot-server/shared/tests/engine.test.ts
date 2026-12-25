@@ -189,6 +189,12 @@ test('desktop and background processes are available on local engines with serve
   }
 })
 
+test("parseProvider: the fork's old Ollama engine reads as Local, so its agents never fall back to Claude", () => {
+  expect(parseProvider('ollama')).toBe('local')
+  expect(parseProvider('Ollama')).toBeNull()
+  expect(ENGINES).not.toContain('ollama')
+})
+
 test('parseProvider: only an exact known engine name, never claude or a near miss', () => {
   expect(parseProvider('codex')).toBe('codex')
   expect(parseProvider('acp')).toBe('acp')
@@ -223,8 +229,8 @@ test('sessionMark and markEngine: Claude is the absent mark, every other engine 
 })
 
 test('ENGINES lists every engine once, with its label', () => {
-  expect(ENGINES).toEqual(['claude', 'codex', 'agy', 'ollama', 'grok', 'acp', 'ag-ui', 'local'])
-  expect(ENGINES.map((e) => ENGINE_LABEL[e])).toEqual(['Claude', 'Codex', 'Antigravity', 'Ollama (Local)', 'Grok', 'ACP', 'AG-UI', 'Local'])
+  expect(ENGINES).toEqual(['claude', 'codex', 'agy', 'grok', 'acp', 'ag-ui', 'local'])
+  expect(ENGINES.map((e) => ENGINE_LABEL[e])).toEqual(['Claude', 'Codex', 'Antigravity', 'Grok', 'ACP', 'AG-UI', 'Local'])
 })
 
 test('engineCaps: ACP has bridges, btw, compact, files, memory, rooms and questions, plus Edit, Resend and Fork by reseeding (no rewind)', () => {
