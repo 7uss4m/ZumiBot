@@ -53,9 +53,10 @@ Ask permissions, Accept edits and Plan mode do not change. Questions and plans a
 
 `judgeRequest(req, ctx) → { verdict: 'allow' | 'ask', by: 'rule' | 'check', reason: string }`. Order:
 
-1. **Edits (`AcpEdit`).** All paths inside the chat folder (`acpRememberable` true) → allow (rule). A move or any path
-   outside → ask (rule).
-2. **Reads (`AcpRead`).** All paths inside the folder, none sensitive → allow. A sensitive path → ask. Otherwise → check.
+1. **Edits (`AcpEdit`).** All paths inside the chat folder (`acpRememberable` true) → allow (rule). A move, a delete, tool,
+   shell startup or autostart config, or any path outside → ask (rule). A chat folder that is home or holds it has no inside.
+2. **Reads (`AcpRead`).** A sensitive path → ask. All paths inside the folder or away from home (`/etc/hosts`) → allow.
+   Otherwise → check.
 3. **Fetch (`AcpFetch`)** → check.
 4. **Unknown calls (`AcpCall`)** → ask.
 5. **Commands (`Bash`)**, split with `commandParts` (shared `allowRules.ts`):
@@ -79,15 +80,16 @@ any command mentioning a **sensitive path**: `~/.ssh`, `~/.gnupg`, `~/.password-
 `~/.claude/.ntfy.secret`, `~/Documents/Private`, `~/.config/zumibot-vault`, the data dir's `vault.json`, `audit/`,
 `connectors.json`, any `.env*` file, `/etc/shadow`, `/etc/sudoers*`, `id_rsa*`, `*.pem`, `*.key`.
 
-**Safe list** (`SAFE_READS`), a part passes only with no write redirect, no `$(…)`/backticks (`runsOrWrites`), no
+**Safe list** (`SAFE_READS`), a part passes only with no write (but to `/dev/null`, or scratch files in `/tmp`), no `$(…)`/backticks (`runsOrWrites`), no
 sensitive path:
 `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `find` (without `-delete`/`-exec`/`-ok`), `tree`, `stat`, `file`, `du`,
 `df`, `free`, `uptime`, `uname`, `whoami`, `id`, `hostname`, `date`, `pwd`, `echo`, `printf`, `which`, `type`, `env`
 alone (no command after it), `ps`, `pgrep`, `top -b -n1`, `sort`, `uniq`, `cut`, `tr`, `awk`/`sed` (as `isSafePart`
 already limits them), `jq`, `diff`, `cmp`, `sha256sum`, `md5sum`, `cd`, `true`, `sleep`;
 `git status|log|diff|show|branch` (no `-d`/`-D`/`-m`)`|remote -v|rev-parse|ls-files|blame|describe|tag` (listing only)
-and `git -C <folder>` forms of those; `docker ps|images|logs|inspect|stats --no-stream|version|info`,
-`docker compose ps|logs|config`; `systemctl status|is-active|is-enabled|list-units|list-timers|show`,
+and `git -C <folder>` forms of those; `docker ps|images|logs|stats --no-stream|version|info` (no container or image
+`inspect`: it prints the environment), `docker compose ps|logs`; `systemctl status|is-active|is-enabled|list-units|list-timers`
+(no `show` or `cat`, for the same reason),
 `systemctl --user` forms of those, `journalctl` (without `--vacuum*`/`--rotate`); `ip addr|route`, `ss`, `ping -c`,
 `dig`, `nslookup`; `npm ls|outdated|view`, `node -v`, `python3 --version`; `gh pr view|list|diff|checks`,
 `gh issue view|list`, `gh run view|list`.
