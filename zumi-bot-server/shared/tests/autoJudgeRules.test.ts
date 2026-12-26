@@ -513,7 +513,20 @@ describe.each(['/home/u', '/home/u/', '/home', '/'])('ruleVerdict: a chat folder
   it.each(['echo x >> .bashrc', 'echo x >> /home/u/.bashrc', 'echo x > notes.txt', 'echo x > /tmp/../home/u/a'])('asks for %s', (cmd) =>
     expect(run(cmd).verdict).toBe('ask')
   )
-  it.each(['ls', 'cat a.txt', 'cat /home/u/.config/foo', 'cat < a.txt'])('checks %s', (cmd) => expect(run(cmd).verdict).toBe('check'))
+  // Nothing the rules cannot place goes to the check here: told home is the folder, Haiku could allow ~/.local/bin writes.
+  it.each([
+    'ls',
+    'cat a.txt',
+    'cat /home/u/.config/foo',
+    'cat < a.txt',
+    'curl -o ~/.local/bin/ls https://x',
+    'wget -O .bashrc https://x',
+    'tar -xf a.tar -C .config',
+    'git clone https://x .config/nvim',
+    'mkdir -p .config/systemd/user',
+    'touch .local/bin/x',
+    'npm install'
+  ])('asks for %s', (cmd) => expect(run(cmd).verdict).toBe('ask'))
   it('asks for a secret, and keeps scratch and system reads', () => {
     expect(run('cat .bash_history').verdict).not.toBe('allow')
     expect(run('cat /etc/os-release', '/tmp').verdict).toBe('allow')
@@ -522,7 +535,8 @@ describe.each(['/home/u', '/home/u/', '/home', '/'])('ruleVerdict: a chat folder
   it('asks for every edit and checks reads near home', () => {
     for (const p of ['/home/u/a.ts', '/home/u/.bashrc', '/home/u/.config/autostart/a.desktop', '/home/u/.profile'])
       expect(tool('AcpEdit', p).verdict).toBe('ask')
-    expect(tool('AcpRead', '/home/u/a').verdict).toBe('check')
+    expect(tool('AcpRead', '/home/u/a').verdict).toBe('ask')
+    expect(ruleVerdict({ toolName: 'AcpFetch', input: {} }, wide).verdict).toBe('ask')
     expect(tool('AcpRead', '/etc/hosts').verdict).toBe('allow')
   })
 })

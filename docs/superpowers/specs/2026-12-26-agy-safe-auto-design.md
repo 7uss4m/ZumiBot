@@ -54,7 +54,7 @@ Ask permissions, Accept edits and Plan mode do not change. Questions and plans a
 `judgeRequest(req, ctx) → { verdict: 'allow' | 'ask', by: 'rule' | 'check', reason: string }`. Order:
 
 1. **Edits (`AcpEdit`).** All paths inside the chat folder (`acpRememberable` true) → allow (rule). A move, a delete, tool,
-   shell startup or autostart config, or any path outside → ask (rule). A chat folder that is home or holds it has no inside.
+   shell startup or autostart config, or any path outside → ask (rule). A chat folder that is home or holds it has no inside, and there every would-be check asks.
 2. **Reads (`AcpRead`).** A sensitive path → ask. All paths inside the folder or away from home (`/etc/hosts`) → allow.
    Otherwise → check.
 3. **Fetch (`AcpFetch`)** → check.

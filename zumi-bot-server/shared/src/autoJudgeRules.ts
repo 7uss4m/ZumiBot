@@ -748,6 +748,12 @@ const pathsOf = (input: unknown): string[] | null => {
 
 /** The fixed rules' answer for one Antigravity permission request. */
 export function ruleVerdict(call: JudgeCall, where: JudgeWhere): RuleVerdict {
+  const v = fixedVerdict(call, where)
+  // A folder holding home gives the check no boundary to judge by: ask instead of letting it guess.
+  return v.verdict === 'check' && holdsHome(where) ? ask('the chat folder holds your home folder') : v
+}
+
+function fixedVerdict(call: JudgeCall, where: JudgeWhere): RuleVerdict {
   switch (call.toolName) {
     case 'Bash':
       return bashVerdict(call.input, where)
