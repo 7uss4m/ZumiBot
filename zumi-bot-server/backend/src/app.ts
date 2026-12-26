@@ -93,6 +93,8 @@ import { wireEmbeds } from './wiring/embeds'
 import { wireAudit } from './wiring/audit'
 import { wireEngineProbes, wireRunEnv } from './wiring/engines'
 import { wireJev } from './wiring/jev'
+import { createAgyJudge } from './core/agy/autoJudge'
+import { runAutoCheck } from './core/agy/autoCheck'
 import { wireLocal } from './wiring/local'
 import { wireLineage } from './wiring/lineage'
 import { wireSearch } from './wiring/search'
@@ -1034,6 +1036,24 @@ export async function startServer(
         picks.idle(id)
       },
       picks,
+      agyJudge: createAgyJudge({
+        home,
+        check: async (chatId, call, signal) => {
+          const bin = await claude.locate()
+          if (!bin) return null
+          await runEnv.ready()
+          // No tools and no session: the home folder is only where the call starts.
+          return runAutoCheck({
+            source: chatSource(await chats.get(chatId)),
+            bin,
+            cwd: home,
+            env: runEnv.env(),
+            call,
+            signal,
+            onCost: (c, id) => usage.recordModerator(chatId, c, id, Date.now())
+          })
+        }
+      }),
       approvalRisk: async (chatId, r) => {
         const meta = await chats.get(chatId)
         return meta ? jev.approvalRisk({ ...r, cwd: meta.cwd }) : null

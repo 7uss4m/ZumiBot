@@ -9,6 +9,7 @@ import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
 import { SnapshotStore } from '../../src/core/files/snapshotStore'
 import { ChatService, COMPACT_EMPTY, MODEL_REFUSED, NOTHING_TO_COMPACT, type ChatServiceDeps } from '../../src/core/chat/chatService'
 import { startAcp, type AcpRunOptions } from '../../src/core/acp/acpRunner'
+import { CHECK_FAILED_REASON, createAgyJudge } from '../../src/core/agy/autoJudge'
 import { acpRecord, LaunchTrust } from '../../src/core/acp/launchTrust'
 import { TODO_SYSTEM } from '../../src/core/todos/todoPrompt'
 import { VAULT_SYSTEM } from '../../src/core/vault/vaultPrompt'
@@ -711,6 +712,98 @@ describe('ACP agents in ChatService', () => {
       expect((await cards(c.id)).map((x) => x.status)).toEqual(['auto-allowed-agent', 'denied'])
       expect(answers()[0]).toEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
     }, 20_000)
+
+    describe("Antigravity's Auto", () => {
+      const run = (id: string, command: string) => permission({ toolCallId: id, kind: 'execute', title: command, rawInput: { command } })
+      const native = () => ({
+        locate: async () => process.execPath,
+        definitionOf: async () => ({ body: BODY, model: null }),
+        run: (o: AcpRunOptions) => acpRun({ ...o, bin: process.execPath, args: [FAKE] })
+      })
+      const judged = (
+        permissionMode: 'auto' | 'manual',
+        check: (chatId: string, call: unknown, signal: AbortSignal) => Promise<{ verdict: 'allow' | 'ask'; reason: string } | null> = vi.fn(
+          async () => ({ verdict: 'allow' as const, reason: 'runs the tests' })
+        )
+      ) => {
+        svc = makeService({ permissionMode, engineOf: async () => 'agy', agy: native(), agyJudge: createAgyJudge({ home: os.homedir(), check }) })
+        return check
+      }
+
+      it('a read-only command runs with no card, marked auto-allowed with its reason', async () => {
+        judged('auto')
+        script = { steps: [run('j1', 'ls -la'), { text: 'ok' }] }
+        const c = await store.create('gem', dir)
+        await svc.send(c.id, 'list')
+        expect((await cards(c.id)).map((x) => [x.status, x.autoReason])).toEqual([['auto-allowed-mode', 'read-only command']])
+        expect(answers()[0]).toEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
+      }, 20_000)
+
+      it('a destructive command gets a card that says why', async () => {
+        const check = judged('auto')
+        script = { steps: [run('j2', 'rm -rf build'), { text: 'ok' }] }
+        const c = await store.create('gem', dir)
+        const turn = svc.send(c.id, 'clean')
+        const card = await pendingCard(c.id)
+        expect(card.autoReason).toBe('runs rm')
+        svc.answer(c.id, card.id, 'deny')
+        await turn
+        expect(check).not.toHaveBeenCalled()
+      }, 20_000)
+
+      it('an unknown command goes to the check; a failed check is a card', async () => {
+        const check = judged('auto', vi.fn(async () => null))
+        script = { steps: [run('j3', 'npm test'), { text: 'ok' }] }
+        const c = await store.create('gem', dir)
+        const turn = svc.send(c.id, 'test')
+        const card = await pendingCard(c.id)
+        expect(card.autoReason).toBe(CHECK_FAILED_REASON)
+        expect(check).toHaveBeenCalledTimes(1)
+        svc.answer(c.id, card.id, 'deny')
+        await turn
+      }, 20_000)
+
+      it('the check allowing it runs it with no card', async () => {
+        judged('auto')
+        script = { steps: [run('j4', 'npm test'), { text: 'ok' }] }
+        const c = await store.create('gem', dir)
+        await svc.send(c.id, 'test')
+        expect((await cards(c.id)).map((x) => [x.status, x.autoReason])).toEqual([['auto-allowed-mode', 'runs the tests']])
+      }, 20_000)
+
+      it('Ask permissions still asks, even for ls', async () => {
+        const check = judged('manual')
+        script = { steps: [run('j5', 'ls'), { text: 'ok' }] }
+        const c = await store.create('gem', dir)
+        const turn = svc.send(c.id, 'list')
+        const card = await pendingCard(c.id)
+        expect(card.autoReason).toBeUndefined()
+        svc.answer(c.id, card.id, 'deny')
+        await turn
+        expect(check).not.toHaveBeenCalled()
+      }, 20_000)
+
+      it('Stop while the check runs aborts it: no card, no allow', async () => {
+        let seen: AbortSignal | null = null
+        judged(
+          'auto',
+          (_c, _call, signal) =>
+            new Promise((resolve) => {
+              seen = signal
+              signal.addEventListener('abort', () => resolve({ verdict: 'allow', reason: 'too late' }))
+            })
+        )
+        script = { steps: [run('j6', 'npm test'), { sleep: 30000 }] }
+        const c = await store.create('gem', dir)
+        const turn = svc.send(c.id, 'test')
+        await vi.waitFor(() => expect(seen).not.toBeNull(), { timeout: 10_000, interval: 20 })
+        svc.stop(c.id)
+        await turn.catch(() => {})
+        expect(seen!.aborted).toBe(true)
+        expect(await cards(c.id)).toEqual([])
+        expect(answers()).not.toContainEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
+      }, 20_000)
+    })
   })
 
   it("an agent that reuses a tool call id (and its plan ids) in a later turn never touches the earlier turn's rows", async () => {

@@ -480,6 +480,8 @@ export interface ChatServiceDeps {
     chatId: string,
     r: { toolName: string; input: unknown; description: string | null; reason: string | null }
   ): Promise<ApprovalRisk | null>
+  /** Antigravity's Auto (autoJudge.ts): answers an agy request in Auto, safe ones at once. Absent: every request is a card. */
+  agyJudge?: import('../agy/autoJudge').AgyJudge
   // Once per agent turn, after its items are saved. Never for Compact. A throw in it never reaches the turn.
   onTurnEnd?(e: TurnEnd): void
   // Agent memory. begin runs once per turn (never for Compact) with the name the CLI is spawned with; end runs once after
@@ -3209,6 +3211,10 @@ export class ChatService {
     // A guest's turn runs without ZumiBot's no-card bridges (docs/architecture/invites.md, Safety): the agent never sees their tools.
     // Only the chat's own to-dos stay. Its connector reads are denied below, and its own tools keep the owner's approvals.
     const guestTurn = spec.guest === true
+    // Antigravity in Auto runs ask-first; ZumiBot answers each request (autoJudge.ts). Never a guest's or a visitor's turn.
+    const judging = new Map<string, AbortController>()
+    const judgedTurn =
+      this.d.agyJudge !== undefined && engine === 'agy' && !guestTurn && !embed && runMode(this.d.permissionMode, spec.permissionMode) === 'auto'
     // Single chats only: a room hands work over by @mention, Zumi Bot never delegates, and /compact runs no tools. The ask tool
     // is a bridge: an engine without `bridges` (remote) gets none.
     const askable =
@@ -3519,6 +3525,8 @@ export class ChatService {
     const reply = (message: object): boolean => slot.handle?.send(message) ?? false
     // Ends every card still waiting: the CLI cannot be answered any more.
     const endPending = () => {
+      for (const c of judging.values()) c.abort()
+      judging.clear()
       if (slot.pending.size === 0) return
       const entries = [...slot.pending.entries()]
       slot.pending.clear()
@@ -3713,6 +3721,7 @@ export class ChatService {
     // The pause's cap stops the handle itself, with nothing running, so it notes nothing.
     const atStop = new Set<string>()
     slot.onStop = () => {
+      for (const c of judging.values()) c.abort()
       for (const d of dispatched?.entries() ?? []) if (d.parent === null && d.status === 'running') atStop.add(d.id)
       // Release any IPC bridge calls waiting on a server-side approval card immediately so the child exits cleanly.
       let released = false
@@ -4235,7 +4244,7 @@ export class ChatService {
             }
           }
           // A repeated id must not add a second card or answer twice.
-          if (slot.pending.has(e.requestId) || approvalOf(e.requestId)) break
+          if (slot.pending.has(e.requestId) || judging.has(e.requestId) || approvalOf(e.requestId)) break
           // A claude.ai connector's call: a read never asks, a write in a run the user did not type is refused before any card, and a
           // write the user can answer asks (its memory applies only while the service's Remember switch is on).
           const call = connectorCallOf(e.toolName, runPrefixes)
@@ -4322,6 +4331,38 @@ export class ChatService {
             place({ ...card, status: ok ? 'auto-allowed-workflow' : 'unanswered' })
             tap?.decided(e.requestId, { kind: 'allowedByWorkflowRule' })
             if (ok) creditClaudeBridge(e.toolName, e.input)
+          } else if (judgedTurn && !call && !askEveryTime && !planning()) {
+            // Held while judged: a rule verdict comes at once, a Haiku check within its timeout. Stop or the turn's end aborts it,
+            // and the CLI's own close answers the request then. Checked for abort first: a rule verdict does not look at it.
+            const ac = new AbortController()
+            judging.set(e.requestId, ac)
+            const { requestId, toolName, input } = e
+            this.d
+              .agyJudge!.judge(chatId, { toolName, input, folder: runCwd }, ac.signal)
+              .then((v) => {
+                judging.delete(requestId)
+                if (ac.signal.aborted) return
+                if (v.verdict === 'allow') {
+                  const ok = reply(allowResponse(requestId, input))
+                  place({ ...card, status: ok ? 'auto-allowed-mode' : 'unanswered', autoReason: v.reason })
+                  if (ok) tap?.decided(requestId, { kind: 'allowedByMode' })
+                  saveAndPush(false)
+                  return
+                }
+                place({ ...card, status: 'pending', autoReason: v.reason })
+                slot.pending.set(requestId, {
+                  toolName,
+                  input,
+                  shown: shownInput,
+                  ...(onceOnly ? { onceOnly: true as const } : {})
+                })
+                saveAndPush(false)
+                pushApprovals()
+              })
+              .catch(() => {
+                judging.delete(requestId)
+              })
+            break
           } else {
             // The twin weighs a question first: the card shows it thinking and counts as waiting only if it passes it on.
             const weighed = e.toolName === QUESTION_TOOL && !guestTurn && !embed && this.d.twin?.holds(chatId) === true
@@ -4383,6 +4424,9 @@ export class ChatService {
           break
         }
         case 'permissionCancel':
+          // Withdrawn while judged: no card comes of it.
+          judging.get(e.requestId)?.abort()
+          judging.delete(e.requestId)
           if (slot.pending.delete(e.requestId)) {
             tap?.decided(e.requestId, { kind: 'unanswered' })
             setApproval(e.requestId, 'unanswered')
