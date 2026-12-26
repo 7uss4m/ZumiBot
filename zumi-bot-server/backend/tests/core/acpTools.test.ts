@@ -53,7 +53,13 @@ describe('classifyTool', () => {
       expect(c.toolName).toBe('AcpEdit')
       expect((c.input as { paths: string[] }).paths).toEqual(['/work/proj/a', '/work/proj/b'])
     }
-    expect(classifyTool({ kind: 'delete', locations: [{ path: '/work/proj/a' }] }, ROOT).rememberable).toBe(true)
+  })
+
+  it('a delete is marked and never rememberable', () => {
+    const c = classifyTool({ kind: 'delete', locations: [{ path: '/work/proj/a' }] }, ROOT)
+    expect(c.input).toMatchObject({ paths: ['/work/proj/a'], delete: true })
+    expect(c.rememberable).toBe(false)
+    expect(acpRememberable(c.toolName, c.input, ROOT)).toBe(false)
   })
 
   it('a move is never rememberable: its destination may be named nowhere the paths are read from', () => {

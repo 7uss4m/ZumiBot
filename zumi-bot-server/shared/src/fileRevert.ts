@@ -53,11 +53,13 @@ const itemAgent = (item: ChatItem): string | undefined => ('agent' in item ? ite
 const turnAgent = (item: ChatItem): string | undefined => item.end?.agent ?? itemAgent(item)
 
 // Tools that can change files without a recorded FileChange: shell commands (every engine maps its own to `Bash`), notebook
-// edits, an ACP tool ZumiBot could not classify, and an ACP move (its destination is not tracked).
+// edits, an ACP tool ZumiBot could not classify, and an ACP move or delete (what they did may not be recorded).
 const UNTRACKED_WRITERS = new Set(['Bash', 'NotebookEdit', 'MultiEdit', 'AcpCall'])
 function changesUntracked(it: Extract<ChatItem, { type: 'tool' }>): boolean {
   if (UNTRACKED_WRITERS.has(it.name)) return true
-  return it.name === 'AcpEdit' && typeof it.input === 'object' && it.input !== null && (it.input as { move?: unknown }).move === true
+  if (it.name !== 'AcpEdit' || typeof it.input !== 'object' || it.input === null) return false
+  const marks = it.input as { move?: unknown; delete?: unknown }
+  return marks.move === true || marks.delete === true
 }
 
 function indexItems(items: readonly ChatItem[]): Map<string, number> {

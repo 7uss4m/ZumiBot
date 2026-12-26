@@ -100,6 +100,8 @@ export function classifyTool(tc: AcpToolCall, root: string): Classified {
     const cut = cardChanges(diffs.map((d) => ({ path: d.path, kind, diff: diffText(d), movePath: null })))
     // A move's destination may sit in a rawInput key nothing here reads, so a move is asked every time, marked on its card.
     if (kind === 'move') return { toolName: 'AcpEdit', input: { paths, diffs: cut, move: true }, rememberable: false }
+    // A delete is destructive: marked, so that no rule and not Antigravity's Auto says yes to it.
+    if (kind === 'delete') return { toolName: 'AcpEdit', input: { paths, diffs: cut, delete: true }, rememberable: false }
     return { toolName: 'AcpEdit', input: { paths, diffs: cut }, rememberable: paths.length > 0 && paths.every((p) => inside(root, p)) }
   } else if (kind === 'read' || kind === 'search') {
     const paths = pathsOf(o, [])
@@ -115,7 +117,7 @@ export function classifyTool(tc: AcpToolCall, root: string): Classified {
 /**
  * Whether a card may be remembered (chat memory, the agent's rules, a workflow step's rules), from what the permission event
  * carries: its classified tool name and input. The same rule as `classifyTool`'s `rememberable`, which the event does not carry.
- * An unclassified call never; a move never; an edit only when every path it names is inside `root` (the chat's folder or
+ * An unclassified call never; a move or a delete never; an edit only when every path it names is inside `root` (the chat's folder or
  * worktree); any other name is asked every time.
  */
 export function acpRememberable(toolName: string, input: unknown, root: string): boolean {
@@ -131,6 +133,7 @@ export function acpRememberable(toolName: string, input: unknown, root: string):
     case 'AcpEdit': {
       const o = obj(input)
       if (o?.move === true) return false // a move: its destination may be anywhere (classifyTool)
+      if (o?.delete === true) return false
       const paths = o?.paths
       return Array.isArray(paths) && paths.length > 0 && paths.every((p) => typeof p === 'string' && p !== '' && inside(root, p))
     }

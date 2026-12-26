@@ -362,6 +362,7 @@ describe('revertPlan untracked tools', () => {
     expect(run('Bash')).toBe(true)
     expect(run('AcpCall')).toBe(true)
     expect(run('NotebookEdit')).toBe(true)
+    expect(run('AcpEdit', { input: { paths: ['/w/x'], delete: true } })).toBe(true)
     expect(run('AcpEdit', { input: { paths: ['/w/x'], move: true } })).toBe(true)
     expect(run('Read')).toBe(false)
     expect(run('Bash', { blocked: true })).toBe(false)
