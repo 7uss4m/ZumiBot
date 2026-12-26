@@ -7,7 +7,7 @@ export type LiveVoiceMode = 'live' | 'wake'
 /** Voice pipeline: local STT + Kokoro TTS + ZumiBot Brain, or all-in-one cloud Gemini Live native audio. */
 export type LiveVoicePipeline = 'local' | 'gemini-live'
 /** Brain engine for the dedicated Voice Assistant when using the Local Speech pipeline. */
-export type LiveVoiceBrainEngine = 'claude' | 'codex' | 'agy' | 'ollama'
+export type LiveVoiceBrainEngine = 'claude' | 'codex' | 'agy'
 export type LiveVoiceTtsBackend = 'onnx' | 'torch'
 export type LiveVoiceMemoryProvider = 'none' | 'mem0' | 'cortexdb'
 
@@ -52,7 +52,7 @@ export interface LiveVoiceSettings {
   pipeline: LiveVoicePipeline
   /** Brain engine powering the dedicated voice-assistant agent (used when pipeline === 'local'). */
   brainEngine: LiveVoiceBrainEngine
-  /** Model ID for the chosen brainEngine (e.g. 'sonnet', 'qwen3:8b', etc.; blank = engine default). */
+  /** Model ID for the chosen brainEngine (e.g. 'sonnet'; blank = engine default). */
   brainModel: string
   defaultMode: LiveVoiceMode
   ollamaUrl: string
@@ -76,7 +76,7 @@ export interface LiveVoiceSettings {
   conversationLog: boolean
   /** Per-turn semantic memory recall & memory CLI integration. Off by default. */
   memoryRecall: boolean
-  /** Also inject matching semantic memories automatically before regular chat turns (Claude, Antigravity, Ollama). Off by default. */
+  /** Also inject matching semantic memories automatically before regular chat turns (Claude, Antigravity). Off by default. */
   memoryChatRecall: boolean
   /** Attach the Mem0 MCP server tools (`mem0_search`, `mem0_add`, `mem0_list`, `mem0_delete`) to Claude & Codex agents. Off by default. */
   memoryMcp: boolean
@@ -174,4 +174,14 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = {
   desktopTools: false,
   screenControl: false,
   screenControlAllowlist: ''
+}
+
+/**
+ * The brain engine a stored settings file names. The fork's Ollama engine was folded into Local, which can't be the voice
+ * brain (its chats stay private), so a stored `ollama` (or the older `voiceEngine: ollama`) reads as the default and asks
+ * for the default model, since an Ollama model name means nothing to Claude. Anything unknown reads as the default too.
+ */
+export function storedBrainEngine(raw: unknown, legacy: unknown): { engine: LiveVoiceBrainEngine; resetModel: boolean } {
+  if (raw === 'claude' || raw === 'codex' || raw === 'agy') return { engine: raw, resetModel: false }
+  return { engine: DEFAULT_LIVE_VOICE_SETTINGS.brainEngine, resetModel: raw === 'ollama' || (raw === undefined && legacy === 'ollama') }
 }

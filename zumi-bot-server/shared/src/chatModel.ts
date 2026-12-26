@@ -58,8 +58,6 @@ export function modelFits(engine: Engine, model: string): boolean {
       return CODEX_MODEL.test(model) && !isCommandModel(model)
     case 'agy':
       return nativeFits(model) && !GROK_ONLY_MODEL.test(model)
-    case 'ollama':
-      return CODEX_MODEL.test(model) && !isCommandModel(model) && model.toLowerCase() !== 'inherit'
     case 'grok':
       return nativeFits(model) && !AGY_ONLY_MODEL.test(model)
     case 'acp':

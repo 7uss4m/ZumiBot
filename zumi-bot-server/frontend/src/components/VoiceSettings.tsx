@@ -308,9 +308,7 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
       ? [...CLAUDE_MODELS]
       : live.brainEngine === 'codex'
         ? codexModels
-        : live.brainEngine === 'agy'
-          ? agyModels
-          : mergedOllama
+        : agyModels
 
   const islandLocked = islandPrefs === null || islandBusy
   const activeWake = islandPrefs?.wakePhrase ?? DEFAULT_WAKE_PHRASE
@@ -321,11 +319,11 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
       <p className="set-intro">
         Configure wake word, voice pipeline, your dedicated Voice Assistant brain, speech-to-text, and cleanup. Local models live in{' '}
         {onSection ? (
-          <button type="button" className="set-link" onClick={() => onSection('local-ai')}>
-            Settings › Local AI
+          <button type="button" className="set-link" onClick={() => onSection('local')}>
+            Settings › Local models
           </button>
         ) : (
-          'Settings › Local AI'
+          'Settings › Local models'
         )}
         .
         {' '}The OpenRouter key also reads replies aloud.
@@ -778,12 +776,7 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
                 value={live.brainEngine}
                 onChange={(e) => {
                   const nextEngine = e.target.value as LiveVoiceBrainEngine
-                  const defaultModel =
-                    nextEngine === 'claude'
-                      ? 'sonnet'
-                      : nextEngine === 'ollama'
-                        ? (mergedOllama[0] ?? 'qwen3:8b')
-                        : ''
+                  const defaultModel = nextEngine === 'claude' ? 'sonnet' : ''
                   setLive((cur) => ({ ...cur, brainEngine: nextEngine, brainModel: defaultModel }))
                   setLiveNote(null)
                 }}
@@ -791,7 +784,6 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
                 <option value="claude">Claude</option>
                 <option value="codex">Codex</option>
                 <option value="agy">Antigravity (agy)</option>
-                <option value="ollama">Ollama (Local)</option>
               </select>
             </label>
 

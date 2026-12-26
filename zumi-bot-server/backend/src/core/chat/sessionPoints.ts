@@ -34,7 +34,6 @@ const END_IS_CUT: Record<Engine, boolean> = {
   claude: false,
   codex: true,
   agy: false,
-  ollama: false,
   grok: false,
   acp: false,
   'ag-ui': false,

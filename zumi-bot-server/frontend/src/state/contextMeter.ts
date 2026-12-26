@@ -31,7 +31,6 @@ const HAS_COMPACT_AT: Record<Engine, boolean> = {
   claude: true,
   codex: true,
   agy: false,
-  ollama: false,
   grok: false,
   acp: false,
   'ag-ui': false
@@ -46,7 +45,6 @@ const COMPACT_NOTE_SHOWN: Record<Engine, boolean> = {
   claude: true,
   codex: false,
   agy: true,
-  ollama: false, // no Compact (`compact` off)
   grok: true,
   acp: true,
   'ag-ui': true

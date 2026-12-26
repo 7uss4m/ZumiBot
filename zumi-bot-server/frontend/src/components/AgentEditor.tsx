@@ -5,7 +5,7 @@ import { isNotConnected } from '../state/resync'
 import { Glyph } from './Sidebar'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { displayName, parseAgent } from '@zumibot/shared/frontmatter'
-import type { AgyInfo, CodexInfo, GrokInfo, OllamaInfo } from '@zumibot/shared/engine'
+import type { AgyInfo, CodexInfo, GrokInfo } from '@zumibot/shared/engine'
 import type { SaveAgentResult } from '@zumibot/shared/types'
 import { useBrowser } from '../useAgentBrowser'
 import { api } from '../api'
@@ -23,7 +23,7 @@ import {
   setMode,
   type EditorState
 } from '../state/editorState'
-import { AGY_INFO_FALLBACK, CODEX_INFO_FALLBACK, GROK_INFO_FALLBACK, OLLAMA_INFO_FALLBACK, engineOfFields } from '../state/agentEngine'
+import { AGY_INFO_FALLBACK, CODEX_INFO_FALLBACK, GROK_INFO_FALLBACK, engineOfFields } from '../state/agentEngine'
 import { confirmedFor, confirmedLaunchName, confirmPending, launchCompare, studioCards, type ConfirmedLaunch } from '../state/acpCard'
 import { LaunchCompareNote } from './AcpCard'
 import { AgentForm } from './AgentForm'
@@ -92,7 +92,6 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onDuplicated
   // Asked once on open; a failed lookup leaves Codex/Antigravity/Grok pickable (the server refuses a missing CLI itself).
   const [codexInfo, setCodexInfo] = useState<CodexInfo>(CODEX_INFO_FALLBACK)
   const [agyInfo, setAgyInfo] = useState<AgyInfo>(AGY_INFO_FALLBACK)
-  const [ollamaInfo, setOllamaInfo] = useState<OllamaInfo>(OLLAMA_INFO_FALLBACK)
   const [grokInfo, setGrokInfo] = useState<GrokInfo>(GROK_INFO_FALLBACK)
   // The launch (ACP's or a remote agent's, by the form's engine) Save confirmed on this machine for the saved name; undefined while unknown (or for another engine).
   const [loadedLaunch, setLoadedLaunch] = useState<ConfirmedLaunch | undefined>(undefined)
@@ -180,12 +179,6 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onDuplicated
     api.agyInfo().then(
       (info) => {
         if (!cancelled) setAgyInfo(info)
-      },
-      () => {}
-    )
-    api.ollamaInfo().then(
-      (info) => {
-        if (!cancelled) setOllamaInfo(info)
       },
       () => {}
     )
@@ -548,7 +541,6 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onDuplicated
             onBody={(body) => edit((s) => editBody(s, body))}
             codexInfo={codexInfo}
             agyInfo={agyInfo}
-            ollamaInfo={ollamaInfo}
             grokInfo={grokInfo}
             acpEditable={state.parsed.acpEditable}
             savedAcp={

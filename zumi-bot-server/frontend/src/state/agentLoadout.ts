@@ -75,8 +75,6 @@ export function loadoutSubtitle(engine: Engine): string {
       return 'The servers, skills and hooks Codex and ZumiBot give this agent when it runs in a folder.'
     case 'agy':
       return "ZumiBot's bridges and this agent's own MCP servers attached to Antigravity runs."
-    case 'ollama':
-      return 'A local Ollama agent runs with its own file and shell tools only: no MCP servers, skills, plugins or hooks.'
     case 'grok':
       return "ZumiBot's bridges and this agent's own MCP servers attached to Grok runs."
     case 'acp':
@@ -97,7 +95,6 @@ export function readOnlyNote(engine: Engine): string {
       return "Zumi Bot's servers, skills and plugins are fixed, so this is a view only."
     case 'codex':
     case 'agy':
-    case 'ollama':
     case 'grok':
     case 'acp':
       return 'Global server and skill switches apply to Claude agents only. You can still add this agent’s own MCP servers below.'

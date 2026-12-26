@@ -5,6 +5,7 @@ import { errorMessage } from '../errors'
 import { LOCAL_SERVER_LABEL, modelLine } from '../state/localModels'
 import { isNotConnected } from '../state/resync'
 import { useConnected } from '../useConnected'
+import { OllamaRuntimeSection } from './OllamaRuntimeSection'
 
 /** The model server's address and token, and what it serves. The token goes to the server once and is never shown again. */
 export function LocalModelsSettings() {
@@ -166,6 +167,7 @@ export function LocalModelsSettings() {
       <p className="set-foot">
         Agents need a context of at least 8,000 tokens to chat and 32,000 for cards. Set it in Ollama or LM Studio.
       </p>
+      <OllamaRuntimeSection />
     </div>
   )
 }

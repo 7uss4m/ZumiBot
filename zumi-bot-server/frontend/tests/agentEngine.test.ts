@@ -32,12 +32,11 @@ import {
 } from '../src/state/agentEngine'
 
 describe('engineChoices', () => {
-  it('offers Claude, Codex, Antigravity, Ollama, ACP and a remote agent, the active one pressed', () => {
+  it('offers Claude, Codex, Antigravity, ACP and a remote agent, the active one pressed', () => {
     expect(engineChoices(null, { found: true, models: [] }).map((c) => [c.value, c.label, c.active, c.disabled])).toEqual([
       ['claude', 'Claude', true, false],
       ['codex', 'Codex', false, false],
       ['agy', 'Antigravity', false, false],
-      ['ollama', 'Ollama (Local)', false, false],
       ['grok', 'Grok', false, false],
       // Never off: each ACP agent has its own command, which the server checks when a send runs.
       ['acp', 'ACP agent', false, false],
@@ -53,13 +52,11 @@ describe('engineChoices', () => {
       false,
       false,
       false,
-      false,
       false
     ])
     expect(engineChoices('acp', { found: false, models: [] }).map((c) => [c.active, c.disabled])).toEqual([
       [false, false],
       [false, true],
-      [false, false],
       [false, false],
       [false, false],
       [true, false],
@@ -69,7 +66,6 @@ describe('engineChoices', () => {
     expect(engineChoices('ag-ui', { found: false, models: [] }).map((c) => [c.active, c.disabled])).toEqual([
       [false, false],
       [false, true],
-      [false, false],
       [false, false],
       [false, false],
       [false, false],
@@ -84,12 +80,11 @@ describe('engineChoices', () => {
     // An agent already on Codex stays selectable so the user can see it and switch back.
     expect(engineChoices('codex', { found: false, models: [] })[1]).toMatchObject({ active: true, disabled: true })
   })
-  it('a pick maps to the frontmatter value: codex, agy, ollama, grok, acp, ag-ui or local, or null for Claude', () => {
+  it('a pick maps to the frontmatter value: codex, agy, grok, acp, ag-ui or local, or null for Claude', () => {
     expect(engineChoices(null, { found: true, models: [] }).map((c) => c.provider)).toEqual([
       null,
       'codex',
       'agy',
-      'ollama',
       'grok',
       'acp',
       'ag-ui',
@@ -111,12 +106,12 @@ describe('engineChoices', () => {
   })
   it('disables Grok when the grok CLI is missing, reports cliMissing, and drops a Claude model on a switch', () => {
     const none = { found: true, models: [] }
-    const missing = engineChoices(null, none, none, none, { found: false, models: [] })
-    expect(missing[4]).toMatchObject({ value: 'grok', disabled: true, title: GROK_REFUSALS.notFound })
-    expect(cliMissing('grok', true, undefined, undefined, undefined, { found: false, models: [] })).toBe(GROK_REFUSALS.notFound)
-    expect(cliMissing('grok', false, undefined, undefined, undefined, { found: true, models: [] })).toBeNull()
-    expect(modelAfterEngineSwitch('grok-4.7', 'grok', [], [], [], ['grok-4.7'])).toBe('grok-4.7')
-    expect(modelAfterEngineSwitch('opus', 'grok', [], [], [], ['grok-4.7'])).toBeNull()
+    const missing = engineChoices(null, none, none, { found: false, models: [] })
+    expect(missing[3]).toMatchObject({ value: 'grok', disabled: true, title: GROK_REFUSALS.notFound })
+    expect(cliMissing('grok', true, undefined, undefined, { found: false, models: [] })).toBe(GROK_REFUSALS.notFound)
+    expect(cliMissing('grok', false, undefined, undefined, { found: true, models: [] })).toBeNull()
+    expect(modelAfterEngineSwitch('grok-4.7', 'grok', [], [], ['grok-4.7'])).toBe('grok-4.7')
+    expect(modelAfterEngineSwitch('opus', 'grok', [], [], ['grok-4.7'])).toBeNull()
     expect(dailyCapAfterEngineSwitch(5, 'grok')).toBeNull()
   })
 })

@@ -206,7 +206,6 @@ const VAULT_GUARD_ON: Record<Engine, string | null> = {
   claude: 'Bash',
   codex: '',
   agy: null,
-  ollama: null,
   grok: '',
   acp: null,
   'ag-ui': null,
@@ -616,9 +615,6 @@ export class ExtensionsService {
         // ACP-family engines have no CLI loadout probe, but ZumiBot lists their bridges and agent-owned MCP servers.
         case 'agy':
           return agent ? this.buildAcpFamily('agy', folder, agent) : this.buildClaude(folder, agent, signal)
-        // Local Ollama has no MCP and no CLI probe: its loadout only says so.
-        case 'ollama':
-          return agent ? Promise.resolve(this.buildOllama(folder, agent)) : this.buildClaude(folder, agent, signal)
         case 'grok':
           return agent ? this.buildAcpFamily('grok', folder, agent) : this.buildClaude(folder, agent, signal)
         case 'acp':
@@ -834,22 +830,6 @@ export class ExtensionsService {
     const base = toLoadout(answers, { engine: 'codex', folder, agent: agent.name, now: this.d.now(), skillDirs: new Map() })
     const adds = zumiBotAdds(agent, 'codex')
     return { ...base, servers: [...base.servers, ...ownServers, ...adds.servers], plugins: [], hooks: [...base.hooks, ...adds.hooks] }
-  }
-
-  private buildOllama(folder: string, agent: AgentSummary): Loadout {
-    const text = EXT_TEXT.ollamaUnsupported
-    return {
-      engine: 'ollama',
-      version: null,
-      folder,
-      agent: agent.name,
-      servers: [],
-      plugins: [],
-      skills: [],
-      hooks: [],
-      errors: { servers: text, plugins: text, skills: text, hooks: text },
-      at: this.d.now()
-    }
   }
 
   /**

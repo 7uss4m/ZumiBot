@@ -40,7 +40,6 @@ import {
   type AgyInfo,
   type CodexInfo,
   type GrokInfo,
-  type OllamaInfo,
   type SwitchEngine
 } from '@zumibot/shared/engine'
 import { COUNCIL_CHIP_TEXT } from '../state/councilRound'
@@ -156,8 +155,6 @@ interface Props {
   codexInfo?: CodexInfo
   /** What the Antigravity or Grok CLI reports here; undefined until it answers. */
   agyInfo?: AgyInfo
-  /** What local Ollama reports here; undefined until it answers. */
-  ollamaInfo?: OllamaInfo
   /** What the Grok Build CLI (`grok`) reports here; undefined until it answers. */
   grokInfo?: GrokInfo
   /** The socket is down: sending waits for the reconnect. */
@@ -438,7 +435,6 @@ export function ChatView({
   onAddRef,
   codexInfo,
   agyInfo,
-  ollamaInfo,
   grokInfo,
   offline,
   onDraftChange,
@@ -747,8 +743,8 @@ export function ChatView({
   const allowed = privateControls(engine === 'local' ? { ...chat, private: true } : chat)
   // The `#` list is off in the island, and in an AG-UI chat (it takes no attachments).
   const composerRefs = compact || engine === 'ag-ui' ? undefined : { ...refs, current: chat.id }
-  // The chat's own CLI: codex, Antigravity, Ollama or Grok for a chat on that engine, claude for every other.
-  const missingCli = cliMissing(engine, claudeFound, codexInfo, agyInfo, ollamaInfo, grokInfo)
+  // The chat's own CLI: codex, Antigravity or Grok for a chat on that engine, claude for every other.
+  const missingCli = cliMissing(engine, claudeFound, codexInfo, agyInfo, grokInfo)
   const cliFound = missingCli === null
   const replied = findReplied(state.items, replyTo)
   const author = replied?.agent ?? chat.agentName
@@ -935,7 +931,7 @@ export function ChatView({
   )
 
   const cost = <CostChip chatId={chat.id} room={chat.group !== undefined} onOpenUsage={onOpenUsage} />
-  const listedModels = { codex: codexInfo?.models, agy: agyInfo?.models, ollama: ollamaInfo?.models, grok: grokInfo?.models, acp: chat.acpOffer?.models }
+  const listedModels = { codex: codexInfo?.models, agy: agyInfo?.models, grok: grokInfo?.models, acp: chat.acpOffer?.models }
   const modelView = modelPicker(chatModelSource(chat), agent ?? undefined, draft, listedModels, engineCaps, engine)
   // A single chat's own; a room's members run on their agents' defaults.
   const modeView = agent && !chat.group ? modePicker(engine, chat) : null

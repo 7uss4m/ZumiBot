@@ -11,6 +11,9 @@
 - Refused with a fixed sentence (`LOCAL_TEXT`): a cloud model (`remote_model`, `remote_host`, a `cloud` tag), a name Claude Code reads as its own (`looksLikeClaude`), a missing model, an unknown window.
 - Windows: under 8,000 no chat; under 32,000 no `core` tools; under 64,000 a note.
 
+- **The fork's Ollama engine is folded into Local.** It ran Ollama's `/api/chat` with its own file and shell tool loop, could join rooms and be the Live Voice brain, and its chats were not private. It is gone: `parseProvider('ollama')` returns `'local'`, so an old `provider: ollama` file runs as a Local agent (set a `model:` it has installed) and never falls back to Claude, and a stored Live Voice `brainEngine: 'ollama'` reads as Claude with the default model (`storedBrainEngine`, `shared/src/liveVoice.ts`). What the Local engine lacks for this the fork does not add back: rooms and the voice brain would send the chat to Claude.
+- **Ollama management** lives on the same page, below the model server (`OllamaRuntimeSection.tsx`, the fork's old Settings › Local AI): Ollama's status, start and stop, its URL, installed models (unload), recommended models and Pull, and the offline speech runtime. It calls the `liveVoice:*` runtime RPCs (`checkRuntime`, `startOllama`, `stopOllama`, `pullOllamaModel`, `unloadOllamaModel`) on the Live Voice settings' `ollamaUrl`. Voice dictation's clean-up still calls Ollama directly (`core/voice/localVoice.ts`, its model list from `agents:ollamaInfo`); none of this runs an agent.
+
 ## The run
 
 `localEngine.ts` drives `claudeRunner` with its own arguments and environment (`localArgs.ts`):

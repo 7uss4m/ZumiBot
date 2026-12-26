@@ -14,7 +14,6 @@ const LABELS: Record<SettingsSection, string> = {
   website: 'Website',
   voice: 'Voice',
   memory: 'Memory',
-  'local-ai': 'Local AI',
   local: 'Local models',
   jev: 'Jev decisions',
   twin: 'Your twin',

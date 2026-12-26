@@ -32,7 +32,7 @@ import {
   type StageResult
 } from '@zumibot/shared/types'
 import { engineReturnDue } from '@zumibot/shared/engineSwitch'
-import { chatEngine, engineOfAgent, isSwitchEngine, type OllamaInfo } from '@zumibot/shared/engine'
+import { chatEngine, engineOfAgent, isSwitchEngine } from '@zumibot/shared/engine'
 import { INITIAL_LIVE_VOICE_STATE, type LiveVoiceState } from '@zumibot/shared/liveVoice'
 import { LiveVoiceBody, LiveVoicePanel } from './components/LiveVoicePanel'
 import { modelFits } from '@zumibot/shared/chatModel'
@@ -693,23 +693,6 @@ export default function App() {
       live = false
     }
   }, [grokInUse, connection])
-
-  // Local Ollama (opt-in, Settings › Local AI): asked like the CLIs above, only while an agent runs on it.
-  const [ollamaInfo, setOllamaInfo] = useState<OllamaInfo | undefined>(undefined)
-  const ollamaInUse = agents.some((a) => a.provider === 'ollama')
-  useEffect(() => {
-    if (!ollamaInUse || connection !== 'connected') return
-    let live = true
-    api.ollamaInfo().then(
-      (info) => {
-        if (live) setOllamaInfo(info)
-      },
-      () => {}
-    )
-    return () => {
-      live = false
-    }
-  }, [ollamaInUse, connection])
 
   // Live Voice (Jarvis): its state for the rail button, its panel and the island's orb; the island's mute hotkeys.
   const [liveVoice, setLiveVoice] = useState<LiveVoiceState>(INITIAL_LIVE_VOICE_STATE)
@@ -2367,7 +2350,7 @@ export default function App() {
   // The Files panel's Explain sends into the shown chat, which needs its own CLI (codex for a Codex chat).
   const canSend =
     connection === 'connected' &&
-    cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo, agyInfo, ollamaInfo, grokInfo) === null
+    cliMissing(shownChat ? chatEngine(shownChat, agents) : 'claude', claudePath !== null, codexInfo, agyInfo, grokInfo) === null
 
   // The board's agents include the other servers' a card may go to (hub.md), and the hub's state line.
   const boardAgents = useBoardAgents(agents, connection === 'connected' && !noApp)
@@ -3163,7 +3146,6 @@ export default function App() {
       claudeFound: claudePath !== null,
       codexInfo,
       agyInfo,
-      ollamaInfo,
       grokInfo,
       offline: connection !== 'connected',
       onDraftChange: (text) => chatsStore.setDraft(id, text),
@@ -3332,7 +3314,7 @@ export default function App() {
     let popup: IslandPopup | null = null
     if (summary) {
       const key = `island-new:${summary.name}`
-      const missing = cliMissing(engineOfAgent(summary), claudePath !== null, codexInfo, agyInfo, ollamaInfo, grokInfo)
+      const missing = cliMissing(engineOfAgent(summary), claudePath !== null, codexInfo, agyInfo, grokInfo)
       popup = {
         agent: summary,
         title: popupChat ? chatTitle(popupChat, agents) : 'New chat',
@@ -3990,7 +3972,6 @@ export default function App() {
                         claudeFound={claudePath !== null}
                         codexInfo={codexInfo}
                         agyInfo={agyInfo}
-                        ollamaInfo={ollamaInfo}
                         grokInfo={grokInfo}
                         offline={connection !== 'connected'}
                         onDraftChange={chatsStore.setNewDraft}

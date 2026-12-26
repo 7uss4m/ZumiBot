@@ -74,7 +74,6 @@ import {
   engineCaps,
   ENGINE_LABEL,
   isolationRefusal,
-  OLLAMA_REFUSALS,
   sessionMark,
   todoRefusal,
   unguardedNoticeText,
@@ -92,8 +91,6 @@ import { turnStart, type EngineAdapter, type EngineTurn, type TurnAction } from 
 import { claudeEngine, type ClaudeTurnConfig } from '../engines/claudeEngine'
 import { codexEngine, type CodexEngine } from '../engines/codexEngine'
 import { agyEngine, agyFileModel, agyModel, type AgyEngine } from '../engines/agyEngine'
-import { ollamaEngine, ollamaModel, type OllamaEngine } from '../engines/ollamaEngine'
-import type { OllamaRunOptions } from '../ollama/ollamaRunner'
 import { grokEngine, grokFileModel, grokModel, type GrokEngine } from '../engines/grokEngine'
 import { acpEngine, type AcpEngine } from '../engines/acpEngine'
 import type { AcpHookGuard, AcpRunOptions } from '../acp/acpRunner'
@@ -567,15 +564,6 @@ export interface ChatServiceDeps {
     run(o: AcpRunOptions): RunHandle
     definitionOf(agent: string): Promise<{ body: string; model: string | null } | null>
   }
-  // Native local Ollama server runs (`/api/chat` with streaming + file/shell tool calling).
-  ollama?: {
-    url(): string
-    dataDir: string
-    locate(): Promise<string | null>
-    defaultModel(): Promise<string | null>
-    run(o: OllamaRunOptions): RunHandle
-    definitionOf(agent: string): Promise<{ body: string; model: string | null } | null>
-  }
   // Native Grok Build CLI (`grok agent stdio`) runs. definitionOf is the agent file's body and model, read per attempt.
   grok?: {
     locate(): Promise<string | null>
@@ -717,8 +705,6 @@ function notFoundText(engine: Engine, command: string): string {
       return CODEX_REFUSALS.notFound
     case 'agy':
       return AGY_REFUSALS.notFound
-    case 'ollama':
-      return OLLAMA_REFUSALS.notFound
     case 'grok':
       return GROK_REFUSALS.notFound
     case 'acp':
@@ -735,7 +721,6 @@ export const FORK_IGNORED_TEXT: Record<Engine, (version: string | undefined) => 
   claude: FORK_IGNORED,
   codex: CODEX_REFUSALS.forkIgnored,
   agy: () => ACP_TEXT.forkIgnored,
-  ollama: () => ACP_TEXT.forkIgnored,
   grok: () => ACP_TEXT.forkIgnored,
   acp: () => ACP_TEXT.forkIgnored,
   'ag-ui': () => AGUI_TEXT.forkIgnored,
@@ -747,17 +732,15 @@ export const FORK_IGNORED_TEXT: Record<Engine, (version: string | undefined) => 
  * server's own: the new thread starts with state `{}` and nothing open (Rulings 3), so a server that kept state or history per
  * thread starts over, which the chat cannot show either way. A Record, so a new engine decides.
  */
-const RESEED_IS_NEWS: Record<Engine, boolean> = { claude: true, codex: true, agy: true, ollama: true, grok: true, acp: true, 'ag-ui': false, local: true }
+const RESEED_IS_NEWS: Record<Engine, boolean> = { claude: true, codex: true, agy: true, grok: true, acp: true, 'ag-ui': false, local: true }
 /**
  * How each engine compacts: Claude and Codex have native compaction (`/compact`, `thread/compact/start`); Antigravity,
- * Grok, ACP and AG-UI emulate it with a summarization turn whose summary seeds the next session. Ollama has no Compact
- * (`compact` off); emulated keeps it tool-less should that change.
+ * Grok, ACP and AG-UI emulate it with a summarization turn whose summary seeds the next session.
  */
 const COMPACT_MODE: Record<Engine, 'native' | 'emulated'> = {
   claude: 'native',
   codex: 'native',
   agy: 'emulated',
-  ollama: 'emulated',
   grok: 'emulated',
   acp: 'emulated',
   'ag-ui': 'emulated',
@@ -777,7 +760,6 @@ const PAUSE_CANCELS: Record<Engine, boolean> = {
   claude: false,
   codex: false,
   agy: true,
-  ollama: true,
   grok: true,
   acp: true,
   'ag-ui': true,
@@ -1038,7 +1020,6 @@ export class ChatService {
   private readonly claude: EngineAdapter<ClaudeTurnConfig>
   private readonly codex: CodexEngine | null
   private readonly agy: AgyEngine | null
-  private readonly ollama: OllamaEngine | null
   private readonly grok: GrokEngine | null
   private readonly acp: AcpEngine | null
   private readonly agui: AguiEngine | null
@@ -1062,16 +1043,6 @@ export class ChatService {
           caps: () => this.caps('agy'),
           locate: () => agy.locate(),
           run: (o) => agy.run(o)
-        })
-      : null
-    const ollama = d.ollama
-    this.ollama = ollama
-      ? ollamaEngine({
-          caps: () => this.caps('ollama'),
-          url: () => ollama.url(),
-          dataDir: ollama.dataDir,
-          locate: () => ollama.locate(),
-          run: (o) => ollama.run(o)
         })
       : null
     const grok = d.grok
@@ -1200,9 +1171,6 @@ export class ChatService {
         return !!this.d.tmp && !!this.d.pauseHook
       case 'codex':
         return !!this.d.tmp && !!this.d.codexPauseHook && this.caps('codex').pause
-      // Nor a local Ollama agent's (`pause` off).
-      case 'ollama':
-        return false
       case 'agy':
       case 'grok':
       case 'acp':
@@ -2836,12 +2804,6 @@ export class ChatService {
         // Antigravity has no command models: its session runs on a model picked by hand, else the agent file's.
         case 'agy': {
           const pick = engineChatModel('agy', meta)
-          model = pick !== undefined ? { run: pick } : {}
-          break
-        }
-        // Ollama has no command models: its session runs on a model picked by hand, else the agent file's or default pulled model.
-        case 'ollama': {
-          const pick = engineChatModel('ollama', meta)
           model = pick !== undefined ? { run: pick } : {}
           break
         }
@@ -5030,10 +4992,6 @@ export class ChatService {
             case 'agy':
               keyEnv = undefined
               break
-            // Nor beside a local Ollama agent (`vaultKeys` off).
-            case 'ollama':
-              keyEnv = undefined
-              break
             // As on Codex: only beside the confirmed guard hook, and never under a name Grok reads for itself.
             case 'grok': {
               const kept = grokGuard ? Object.entries(keys.env).filter(([name]) => !isGrokOwnEnv(name)) : []
@@ -5132,15 +5090,9 @@ export class ChatService {
             ? await this.codex!.definitionOf(spec.agentName).catch(() => null)
             : engine === 'agy'
               ? await this.d.agy!.definitionOf(spec.agentName).catch(() => null)
-              : engine === 'ollama'
-                ? await this.d.ollama!.definitionOf(spec.agentName).catch(() => null)
-                : engine === 'grok'
-                  ? await this.d.grok!.definitionOf(spec.agentName).catch(() => null)
-                  : null
-        const ollamaFallbackModel =
-          engine === 'ollama' && !ollamaModel(spec.model ?? def?.model)
-            ? await this.d.ollama?.defaultModel().catch(() => null)
-            : null
+              : engine === 'grok'
+                ? await this.d.grok!.definitionOf(spec.agentName).catch(() => null)
+                : null
         const thinking = !voiceLean && engine === 'claude' && this.d.thinkingDisplay ? await this.d.thinkingDisplay(bin).catch(() => false) : false
         // A Stop pressed during the awaits above found no process to stop.
         if (r.reason || embedTimedOut) return { exitCode: null, signal: null, stderr: '', spawnError: null, result: null, stopped: true }
@@ -5225,7 +5177,6 @@ export class ChatService {
           // Antigravity, Grok and ACP side runs always start a fresh read-only session seeded from the visible chat (never fork),
           // so `baseFor` builds their base fresh per side question with live mode, launch-trust and Vault checks.
           case 'agy':
-          case 'ollama':
           case 'grok':
           case 'acp':
             break
@@ -5462,16 +5413,6 @@ export class ChatService {
             }
           )
         }
-        const ollamaRun = (): RunHandle => {
-          const pickedModel = ollamaModel(spec.model ?? def?.model) ?? ollamaFallbackModel ?? ''
-          return this.ollama!.start(
-            { ...turnOf(env), env: env ?? {} },
-            {
-              model: pickedModel,
-              systemPrompt: [def?.body ?? '', system].filter(Boolean).join('\n\n')
-            }
-          )
-        }
         // Native Grok Build CLI (`grok agent stdio`): body + turn system text ride the runner's first-prompt preamble. No effort, no
         // add-dirs: `grokAcpMode` runs every mode but plan as `default`.
         // `guarded` false: after Grok did not confirm the guard, so with no hook, keys or server that uses one.
@@ -5548,9 +5489,6 @@ export class ChatService {
             break
           case 'agy':
             handle = agyRun()
-            break
-          case 'ollama':
-            handle = ollamaRun()
             break
           case 'grok':
             handle = grokRun()
@@ -5631,7 +5569,6 @@ export class ChatService {
           case 'agy':
             promptReached = attemptSession !== null
             break
-          case 'ollama':
           case 'grok':
             promptReached = attemptSession !== null && !outcome.hooksUntrusted
             break
@@ -5831,10 +5768,6 @@ export class ChatService {
           bin = (await this.agy?.locate()) ?? null
           missing = notFoundText(engine, '')
           break
-        case 'ollama':
-          bin = (await this.ollama?.locate()) ?? null
-          missing = notFoundText(engine, '')
-          break
         case 'grok':
           bin = (await this.grok?.locate()) ?? null
           missing = notFoundText(engine, '')
@@ -5956,8 +5889,6 @@ export class ChatService {
               return o.missingSession === true
             case 'agy':
               return o.missingSession === true
-            case 'ollama':
-              return false
             case 'grok':
               return o.missingSession === true
             // A failed resume or load (or an agent that resumes none) says so itself: one reseed, as Codex's.

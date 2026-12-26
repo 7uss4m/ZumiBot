@@ -1,6 +1,6 @@
 import type { AgentSummary, ChatMeta } from './types'
 
-export type Engine = 'claude' | 'codex' | 'agy' | 'ollama' | 'grok' | 'acp' | 'ag-ui' | 'local'
+export type Engine = 'claude' | 'codex' | 'agy' | 'grok' | 'acp' | 'ag-ui' | 'local'
 
 /** Every engine but Claude: an agent's `provider:` value and a session's engine mark, where absent means Claude. */
 export type Provider = Exclude<Engine, 'claude'>
@@ -13,7 +13,6 @@ export const ENGINE_LABEL: Record<Engine, string> = {
   claude: 'Claude',
   codex: 'Codex',
   agy: 'Antigravity',
-  ollama: 'Ollama (Local)',
   grok: 'Grok',
   acp: 'ACP',
   'ag-ui': 'AG-UI',
@@ -26,7 +25,7 @@ export function assertNever(x: never): never {
   throw new Error(`No case for engine ${String(x)}`)
 }
 
-const PROVIDERS: Record<Provider, true> = { codex: true, agy: true, ollama: true, grok: true, acp: true, 'ag-ui': true, local: true }
+const PROVIDERS: Record<Provider, true> = { codex: true, agy: true, grok: true, acp: true, 'ag-ui': true, local: true }
 
 /**
  * The engines a Claude agent's single chat can move onto in place (Continue on…, usage-limit-waits.md): native CLIs that run
@@ -39,6 +38,8 @@ export const isSwitchEngine = (v: unknown): v is SwitchEngine => typeof v === 's
 
 /** The engine an agent file's `provider:` names. Strict: "Codex", "codex " and `claude` are no provider (= Claude). */
 export function parseProvider(v: unknown): Provider | null {
+  // The fork's old Ollama engine was folded into Local: such a file stays on this machine, never falling back to Claude.
+  if (v === 'ollama') return 'local'
   return typeof v === 'string' && Object.hasOwn(PROVIDERS, v) ? (v as Provider) : null
 }
 
@@ -61,7 +62,7 @@ export type CodexInfo = CliInfo
 /** What the Antigravity CLI (`agy`) reports on this machine: whether it runs, and the models it offers. */
 export type AgyInfo = CliInfo
 
-/** What the local Ollama server reports on this machine: whether it is reachable, and the pulled models it offers. */
+/** What the local Ollama server reports on this machine (Settings › Local models): whether it is reachable, and the pulled models it offers. */
 export type OllamaInfo = CliInfo
 
 /** What the Grok Build CLI (`grok`) reports on this machine: whether it runs, and the models it offers. */
@@ -193,33 +194,6 @@ const AGY_CAPS: EngineCaps = {
   models: true,
   remote: false,
   bridges: true,
-  isolation: false,
-  container: false
-}
-// Local Ollama server (`/api/chat` with streaming + built-in file/shell tool loop). Runs 100% locally at $0 cost,
-// supports rooms and model picking from pulled Ollama models. No USD cost, no Claude-only hooks/bridges/isolation.
-const OLLAMA_CAPS: EngineCaps = {
-  pause: false,
-  steer: false,
-  btw: false,
-  compact: false,
-  rewind: false,
-  files: true,
-  desktop: false,
-  vaultKeys: false,
-  rooms: true,
-  questions: false,
-  plan: false,
-  memory: false,
-  keepWarm: false,
-  dispatch: false,
-  processes: false,
-  resend: false,
-  fork: false,
-  cost: false,
-  models: true,
-  remote: false,
-  bridges: false,
   isolation: false,
   container: false
 }
@@ -374,7 +348,6 @@ const CAPS: Record<Engine, EngineCaps> = {
   claude: CLAUDE_CAPS,
   codex: CODEX_CAPS,
   agy: AGY_CAPS,
-  ollama: OLLAMA_CAPS,
   grok: GROK_CAPS,
   acp: ACP_CAPS,
   'ag-ui': AGUI_CAPS,
@@ -454,18 +427,6 @@ export const AGY_REFUSALS = {
   modelFailed: (model: string) => `Antigravity could not switch to model ${model}.`
 }
 
-/** What a local Ollama chat says for a cap its engine lacks or server failure: fixed text. */
-export const OLLAMA_REFUSALS = {
-  btw: 'Side questions are not available for Ollama agents yet.',
-  compact: 'Compact is not available for Ollama agents yet.',
-  pause: 'Pause is not available for Ollama agents yet.',
-  resend: 'Edit, Resend and switching versions are not available for Ollama agents yet.',
-  fork: 'Fork is not available for Ollama agents yet.',
-  room: (name: string) => `${name} runs on Ollama, and Ollama agents can't join a room yet.`,
-  notFound: 'Ollama server is not reachable. Start Ollama in Settings › Local AI.',
-  noModel: 'No Ollama model is selected or installed. Pull a model in Settings › Local AI.'
-}
-
 /** What a Grok (`grok`) chat says for a cap its engine lacks or CLI failure: fixed text, never CLI output. */
 export const GROK_REFUSALS = {
   btw: 'Side questions are not available for Grok agents yet.',
@@ -521,8 +482,6 @@ export function roomRefusal(engine: Engine, member: string): string {
       return CODEX_REFUSALS.room(member)
     case 'agy':
       return AGY_REFUSALS.room(member) // never while AGY rooms are on
-    case 'ollama':
-      return OLLAMA_REFUSALS.room(member) // never while Ollama rooms are on
     case 'grok':
       return GROK_REFUSALS.room(member) // never while Grok rooms are on
     case 'acp':
@@ -557,8 +516,6 @@ export function capRefusal(engine: Engine, cap: RefusedCap): string {
       return CODEX_REFUSALS[cap]
     case 'agy':
       return AGY_REFUSALS[cap]
-    case 'ollama':
-      return OLLAMA_REFUSALS[cap]
     case 'grok':
       return GROK_REFUSALS[cap]
     case 'acp':
@@ -584,8 +541,6 @@ export function spendCapRefusal(engine: Engine, agent: string): string {
       return `${agent} runs on Codex, which reports no cost here, so a spend cap can't hold for it.` // never today
     case 'agy':
       return `${agent} runs on Antigravity, which may omit billable usage, so a spend cap can't hold for it.`
-    case 'ollama':
-      return `${agent} runs locally on Ollama at $0 cost, so a spend cap does not apply.`
     case 'grok':
       return `${agent} runs on Grok, which may omit billable usage, so a spend cap can't hold for it.`
     case 'acp':
@@ -611,8 +566,6 @@ export function bridgeRefusal(engine: Engine, agent: string): string {
       return `${agent} runs on Codex, which gets none of ZumiBot's to-do, vault, ask or browser tools here, so it can't be given cards.` // never today
     case 'agy':
       return `${agent} runs on Antigravity and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.` // never today
-    case 'ollama':
-      return `${agent} runs on Ollama and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.`
     case 'grok':
       return `${agent} runs on Grok and gets none of ZumiBot's to-do, vault, ask or browser tools, so it can't be given cards.` // never today
     case 'acp':
@@ -639,8 +592,6 @@ export function todoRefusal(engine: Engine, agent: string): string {
       return `${agent} runs on Codex, which ${tail}` // never today
     case 'agy':
       return `${agent} runs on Antigravity and ${tail}` // never today
-    case 'ollama':
-      return `${agent} runs on Ollama and ${tail}`
     case 'grok':
       return `${agent} runs on Grok and ${tail}` // never today
     case 'acp':
@@ -669,10 +620,6 @@ export function isolationRefusal(engine: Engine, level: 'sandbox' | 'container' 
       return level === null
         ? 'Isolation is not available for Antigravity agents yet.'
         : `${level === 'sandbox' ? 'Sandboxed' : 'Container'} isolation is not available for Antigravity agents, so the run was not started. Set this agent's Isolation to Off in Agent Studio to run it.`
-    case 'ollama':
-      return level === null
-        ? 'Isolation is not available for Ollama agents yet.'
-        : `${level === 'sandbox' ? 'Sandboxed' : 'Container'} isolation is not available for Ollama agents, so the run was not started. Set this agent's Isolation to Off in Agent Studio to run it.`
     case 'grok':
       return level === null
         ? 'Isolation is not available for Grok agents yet.'
@@ -707,8 +654,6 @@ export function commentAskRefusal(engine: Engine, agent: string): string {
       return `${agent} runs on Codex, which ${tail}` // never today
     case 'agy':
       return `${agent} runs on Antigravity and ${tail}` // never today
-    case 'ollama':
-      return `${agent} runs on Ollama and ${tail}`
     case 'grok':
       return `${agent} runs on Grok and ${tail}` // never today
     case 'acp':

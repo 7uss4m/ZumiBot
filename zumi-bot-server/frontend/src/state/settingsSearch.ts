@@ -193,18 +193,16 @@ export const SETTINGS_ITEMS: Record<SettingsSection, Entry[]> = {
     { label: 'Include shared user facts', keywords: 'mem0 recall' },
     { label: 'Memory API key / bearer token', keywords: 'mem0 recall' }
   ],
-  'local-ai': [
-    { label: 'Server status', keywords: 'ollama' },
-    { label: 'Ollama URL', keywords: 'ollama' },
-    { label: 'Installed models', keywords: 'ollama' },
-    { label: 'Recommended models', keywords: 'ollama' },
-    { label: 'Pull custom model', keywords: 'ollama' },
-    { label: 'Offline voice stack', keywords: 'ollama' }
-  ],
   local: [
     { label: 'Model server', testId: 'local-address', keywords: 'ollama lm studio offline address url' },
     { label: 'Server token', testId: 'local-token', keywords: 'api key secret' },
-    { label: 'Models on this server', keywords: 'context size window', or: ['Model server'] }
+    { label: 'Models on this server', keywords: 'context size window', or: ['Model server'] },
+    { label: 'Server status', group: 'Ollama server', keywords: 'ollama start stop running' },
+    { label: 'Ollama URL', group: 'Ollama server', keywords: 'ollama address' },
+    { label: 'Installed models', group: 'Ollama models', keywords: 'ollama unload pulled' },
+    { label: 'Recommended models', group: 'Ollama models', keywords: 'ollama pull download' },
+    { label: 'Pull custom model', group: 'Ollama models', keywords: 'ollama pull download' },
+    { label: 'Offline voice stack', group: 'Local speech runtime (STT + TTS)', keywords: 'ollama speech kokoro whisper offline voice' }
   ],
   jev: [
     { label: 'Use Jev', keywords: 'turn on off' },
