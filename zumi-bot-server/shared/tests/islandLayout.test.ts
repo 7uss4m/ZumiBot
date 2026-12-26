@@ -178,6 +178,14 @@ describe('dynamic island pill', () => {
     expect(pillSize('rest', 8).width).toBeGreaterThan(pillSize('rest', 4).width)
     expect(pillSize('all', 5).width).toBeGreaterThanOrEqual(5 * PILL_ICON)
   })
+  it('working is a compact pill just wider than rest, not a wide bar with an empty middle', async () => {
+    const { pillSize } = await import('@zumibot/shared/islandLayout')
+    for (const n of [1, 4, 8]) {
+      const w = pillSize('working', n).width
+      expect(w).toBeGreaterThan(pillSize('rest', n).width)
+      expect(w).toBeLessThanOrEqual(pillSize('rest', n).width + 16)
+    }
+  })
   it('cleanIslandSize rounds and caps page input and refuses junk', async () => {
     const { cleanIslandSize, PILL_MAX } = await import('@zumibot/shared/islandLayout')
     expect(cleanIslandSize({ width: 100.4, height: 30 })).toEqual({ width: 100, height: 30 })

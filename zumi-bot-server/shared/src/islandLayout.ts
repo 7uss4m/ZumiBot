@@ -154,11 +154,13 @@ export const PILL_MAX: IslandSize = { width: 420, height: 64 }
 /** The pill's size for what it shows; `icons` counts every button the expanded pill draws (agents and the voice orb). */
 export function pillSize(kind: IslandPillKind, icons: number): IslandSize {
   const n = Math.max(1, icons)
+  const rest = Math.max(72, n * 15 + 30)
   switch (kind) {
     case 'rest':
-      return { width: Math.max(72, n * 15 + 30), height: 30 }
+      return { width: rest, height: 30 }
     case 'working':
-      return { width: 150, height: 30 }
+      // Just wider than rest, so it reads as the same pill splitting (icon left, spinner right), not a wide bar with an empty middle.
+      return { width: rest + 12, height: 30 }
     case 'listening':
       return { width: 190, height: 30 }
     case 'ask':

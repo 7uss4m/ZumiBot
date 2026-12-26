@@ -54,7 +54,9 @@ export function DynamicIsland({ rect, activity, icons, openName, ask, liveVoice,
         aria-label={`${displayName(activity.agent)}, working`}
         onClick={() => onIcon(activity.agent)}
       >
-        {a && <BotIcon icon={a.agent.icon} color={a.agent.color} builtIn={a.agent.builtIn} working={false} size={20} />}
+        <span className="dyn-chip" aria-hidden="true">
+          {a && <BotIcon icon={a.agent.icon} color={a.agent.color} builtIn={a.agent.builtIn} working={false} size={14} />}
+        </span>
         <span className="dyn-spinner" aria-hidden="true" />
       </button>
     )
