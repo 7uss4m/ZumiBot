@@ -119,7 +119,7 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 - [Peer asks](docs/architecture/peer-asks.md), [hub](docs/architecture/hub.md): `core/{peers,hub}/`, `Peer*.tsx`; [Teleport](docs/architecture/teleport.md): `core/teleport/`, `Teleport*.tsx`
 - [Chat and card references](docs/architecture/references.md): `#` list, `state/refInput.ts`, `RefMenu.tsx`, `core/refs/`, `shared/src/refs.ts`
 - [Zumi Bot automations](docs/architecture/zumi-bot-automations.md): `core/automations/`, `zumiBot.ts` prompt
-- [Voice input](docs/architecture/voice-input.md): `core/voice/`, `useDictation.ts`, `useSpeech.ts`
+- [Voice input](docs/architecture/voice-input.md): `core/voice/`, `useDictation.ts`, `useSpeech.ts`; [Jarvis](docs/architecture/live-voice.md)
 - [Voice requests](docs/architecture/voice-conversations.md): `voiceTalk*`, `useVoiceTalk.ts`, `voice{Route,Title,Words}.ts`, `VoiceTalkView.tsx`
 - [Autoskill](docs/architecture/autoskill.md): `core/autoskill/`
 - [Agent Coach](docs/architecture/agent-coach.md): `core/coach/`, `shared/src/coach.ts`, `*Coach*.tsx`

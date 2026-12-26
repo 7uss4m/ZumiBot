@@ -6,7 +6,7 @@ Saves one Markdown file per day (0700 folder, 0600 files):
   ## 17:10
   17:10 You: what time is it
   17:10 Assistant: Ten past five.
-  17:10 Timing: first reply 1.9 s, full reply 3.4 s (speech recognition 0.3 s, first text 1.2 s)
+  17:10 Timing: first reply 1.9 s, full reply 3.4 s (speech recognition 0.3 s, first text 1.2 s, end of turn 0.4 s, memory 0.2 s, voice 0.3 s)
 
 Each "##" is one voice session. "Timing" lines are measured from the end of the
 user's speech; `timings()` lists them with averages, and `recent()` leaves them out. `recent()` returns the latest exchanges to carry over
@@ -27,6 +27,7 @@ LINE = re.compile(r"^(\d\d:\d\d) (You|Assistant|Jarvis): (.*)$")
 MAX_LINE = 300
 SEARCH_LIMIT = 20
 INTERRUPTED = "[interrupted]"
+STEPS = ("end of turn", "memory", "voice")
 
 
 def _clean(text: object) -> str:
@@ -84,14 +85,28 @@ class ConversationLog:
         text_ms: float = 0.0,
         note: str = "",
         when: datetime | None = None,
+        turn_wait_ms: float | None = None,
+        recall_ms: float | None = None,
+        voice_ms: float | None = None,
     ) -> None:
         """Append one turn's timing, from the end of the user's speech: to the first
-        spoken audio (None when nothing was spoken) and to the end of the reply."""
+        spoken audio (None when nothing was spoken) and to the end of the reply.
+
+        "first text" is speech recognition plus Claude's wait for its first word. The
+        steps after it are the rest of the first reply: the silence Jarvis waited to be
+        sure the user had finished, the memory lookup before the turn is sent, and the
+        voice (from the first word of text to the first audio). A step not measured
+        this turn is left out."""
         when = when or datetime.now()
         first = f"{first_ms / 1000:.1f} s" if first_ms is not None else "none"
+        steps = "".join(
+            f", {name} {ms / 1000:.1f} s"
+            for name, ms in (("end of turn", turn_wait_ms), ("memory", recall_ms), ("voice", voice_ms))
+            if ms is not None
+        )
         line = (
             f"{when:%H:%M} Timing: first reply {first}, full reply {total_ms / 1000:.1f} s"
-            f" (speech recognition {stt_ms / 1000:.1f} s, first text {text_ms / 1000:.1f} s)"
+            f" (speech recognition {stt_ms / 1000:.1f} s, first text {text_ms / 1000:.1f} s{steps})"
             + (f" {note}" if note else "")
         )
         try:
@@ -110,8 +125,14 @@ class ConversationLog:
         firsts = [float(m.group(2)) for m in map(TIMING.match, lines) if m and m.group(2)]
         totals = [float(m.group(3)) for m in map(TIMING.match, lines) if m]
         avg = lambda v: f"{sum(v) / len(v):.1f} s" if v else "none"
+        steps = []
+        for name in STEPS:
+            vals = [float(m.group(1)) for m in (re.search(rf", {name} ([\d.]+) s", x) for x in lines) if m]
+            if vals:
+                steps.append(f"{name} {avg(vals)}")
         return "\n".join(lines + [
             f"{len(lines)} turns. Average first reply {avg(firsts)}, average full reply {avg(totals)}."
+            + (f" Steps: {', '.join(steps)}." if steps else "")
         ])
 
     def _days(self) -> list[tuple[date, Path]]:

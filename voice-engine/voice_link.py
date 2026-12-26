@@ -469,8 +469,11 @@ class JarvisZumiVoice:
         with self._lock:
             if self._turn_active and not self._first_audio_logged and self._speech_end_ts > 0:
                 self._first_audio_logged = True
-                ttfa_ms = (time.monotonic() - self._speech_end_ts) * 1000
+                now = time.monotonic()
+                ttfa_ms = (now - self._speech_end_ts) * 1000
                 self._first_audio_ms = ttfa_ms
+                if self._first_text_ts > 0:
+                    self._voice_ms = (now - self._first_text_ts) * 1000
                 print(
                     f"\033[90m  [TTFA: {ttfa_ms:.0f} ms | STT: {self._stt_ms:.0f} ms | LLM TTFT: {self._ttft_ms:.0f} ms]\033[0m",
                     flush=True,
@@ -480,7 +483,10 @@ class JarvisZumiVoice:
         if self._convo_log is None:
             return
         total_ms = (time.monotonic() - t["speech_end"]) * 1000
-        self._convo_log.record_timing(t["first_ms"], total_ms, t["stt_ms"], t["text_ms"], note)
+        self._convo_log.record_timing(
+            t["first_ms"], total_ms, t["stt_ms"], t["text_ms"], note,
+            turn_wait_ms=t.get("turn_wait_ms"), recall_ms=t.get("recall_ms"), voice_ms=t.get("voice_ms"),
+        )
         if not self.control_stdio:
             print(f"\033[90m  [Turn total: {total_ms:.0f} ms]\033[0m", flush=True)
 
@@ -510,6 +516,11 @@ class JarvisZumiVoice:
         self._ttft_ms = 0.0
         self._first_audio_logged = False
         self._first_audio_ms: float | None = None
+        # The steps behind the first spoken word, for the voice log's timing line.
+        self._turn_wait_ms: float | None = None   # silence waited before the turn ended
+        self._recall_ms: float | None = None      # memory lookup before the send
+        self._first_text_ts = 0.0                 # first word of reply text
+        self._voice_ms: float | None = None       # first text -> first audio
         # A finished turn's timing, waiting for its speech to end (see _on_tts_idle).
         self._timing_pending: dict[str, Any] | None = None
         self._block_had_delta = False
@@ -547,7 +558,8 @@ class JarvisZumiVoice:
                         if not self._turn_active:
                             return
                         if self._ttft_ms == 0.0 and self._send_ts > 0:
-                            self._ttft_ms = (time.monotonic() - self._send_ts) * 1000
+                            self._first_text_ts = time.monotonic()
+                            self._ttft_ms = (self._first_text_ts - self._send_ts) * 1000
                         self._block_had_delta = True
                         self._reply_buf.append(delta)
                         pieces = self._chunker.feed(delta)
@@ -588,7 +600,8 @@ class JarvisZumiVoice:
                             # Fallback: if this assistant item wasn't streamed via `delta`, speak it now
                             if txt and not self._block_had_delta:
                                 if self._ttft_ms == 0.0 and self._send_ts > 0:
-                                    self._ttft_ms = (time.monotonic() - self._send_ts) * 1000
+                                    self._first_text_ts = time.monotonic()
+                                    self._ttft_ms = (self._first_text_ts - self._send_ts) * 1000
                                 self._reply_buf.append(txt)
                                 fb = chunker.Chunker()
                                 to_speak.extend(fb.feed(txt))
@@ -725,6 +738,7 @@ class JarvisZumiVoice:
                 timing = {
                     "speech_end": self._speech_end_ts, "first_ms": self._first_audio_ms,
                     "stt_ms": self._stt_ms, "text_ms": self._stt_ms + self._ttft_ms,
+                    "turn_wait_ms": self._turn_wait_ms, "recall_ms": self._recall_ms, "voice_ms": self._voice_ms,
                 }
                 with self._lock:
                     # Still speaking: _on_tts_idle logs it when the last piece ends.
@@ -739,7 +753,13 @@ class JarvisZumiVoice:
             if not self.control_stdio:
                 print("\033[90m  [ignored]\033[0m", flush=True)
 
-    def _send_turn(self, text: str, *, stt_ms: float, speech_end_ts: float, addressed: bool) -> None:
+    def _log_dropped(self, why: str, text: str) -> None:
+        log.info("dropped %s, not a turn: %r", why, text[:80])
+        if not self.control_stdio:
+            print(f"\033[90m  [dropped {why}: {text[:80]}]\033[0m", flush=True)
+
+    def _send_turn(self, text: str, *, stt_ms: float, speech_end_ts: float, addressed: bool,
+                   turn_wait_ms: float | None = None) -> None:
         body = self._recall.correct_text(text) if self._recall is not None else text
         prefixes: list[str] = []
         if self._convo_log is not None and not self._carryover_sent:
@@ -747,8 +767,11 @@ class JarvisZumiVoice:
             self._carryover_sent = True
             if recent:
                 prefixes.append(f"[Recent voice conversation carryover]\n{recent}")
+        recall_ms: float | None = None
         if self._recall is not None:
+            t_recall = time.monotonic()
             facts = self._recall.fetch(body)
+            recall_ms = (time.monotonic() - t_recall) * 1000
             if facts:
                 prefixes.append("[Relevant saved memory]\n" + "\n".join(f"- {f}" for f in facts))
         base = body if addressed else f"[heard without the wake word] {body}"
@@ -767,6 +790,8 @@ class JarvisZumiVoice:
             self._stt_ms = stt_ms
             self._send_ts = time.monotonic()
             self._ttft_ms = 0.0
+            self._turn_wait_ms, self._recall_ms = turn_wait_ms, recall_ms
+            self._first_text_ts, self._voice_ms = 0.0, None
             self._first_audio_logged = False
             self._first_audio_ms = None
             rid = self.rpc.fire(
@@ -957,6 +982,14 @@ class JarvisZumiVoice:
                     stt_ms = (time.monotonic() - t0) * 1000
                     if not text:
                         continue
+                    raw_text = text
+                    # Jarvis's own voice leaking past echo cancellation: only while it was
+                    # speaking (or just after), so a reply that reuses its words still counts.
+                    seg_start = speech_end_ts + s.silence - dur_sec
+                    spoke_over = self.tts.speaking or seg_start <= self.tts.last_heard() + 0.5
+                    if spoke_over and spotter.is_echo(text, self.tts.recently_said(20.0), self._wake_phrase):
+                        self._log_dropped("echo", text)
+                        continue
                     if self._smart_spotter:
                         if spotter.is_noise(text):
                             continue
@@ -993,6 +1026,13 @@ class JarvisZumiVoice:
                             if len(words) <= 3:
                                 continue
                         addressed = (not self.use_wake) or self._wake_pending or (self._wake_phrase.lower().split()[-1] in text.lower())
+                    # A fragment ("yeah, yeah", "and") nobody addressed to Jarvis must not cut
+                    # off its reply or start a turn; the brain's [ignore] would come too late.
+                    busy = self.tts.speaking or self._turn_active
+                    if ((self.use_wake and not addressed) or busy) and spotter.is_fragment(raw_text) \
+                            and not spotter.is_stop(raw_text) and spotter.addressed(raw_text, self._wake_phrase) is None:
+                        self._log_dropped("fragment", raw_text)
+                        continue
                     self._last_heard = text
                     self._last_reply = ""
                     if not self.control_stdio:
@@ -1006,7 +1046,8 @@ class JarvisZumiVoice:
                             continue
                     self._wake_pending = False
                     self._emit_state("thinking", force=True)
-                    self._send_turn(text, stt_ms=stt_ms, speech_end_ts=speech_end_ts, addressed=addressed)
+                    self._send_turn(text, stt_ms=stt_ms, speech_end_ts=speech_end_ts, addressed=addressed,
+                                    turn_wait_ms=s.silence * 1000)
         except KeyboardInterrupt:
             pass
         finally:

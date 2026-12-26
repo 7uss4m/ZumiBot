@@ -33,6 +33,18 @@ _NOISE = re.compile(
     r"^(?:you|\.+|uh+|um+|hmm+|mm+|ah+|oh|huh|okay|ok|yeah|yes|no)[.!?]*$",
     re.I,
 )
+# What Whisper-style recognizers "hear" in silence or hum (their subtitle training data).
+_HALLUCINATION = re.compile(
+    r"^(?:(?:thanks|thank you)(?: so much)? for watching|please subscribe|subscribe to (?:my|the) channel|"
+    r"like and subscribe|see you (?:in the )?next (?:time|video)|subtitles? by\b.*|captions? by\b.*|"
+    r"transcribed by\b.*|amara\.org.*|you(?:[\s,.]+you)+|bye[.!]*)[.!?]*$",
+    re.I,
+)
+# Words that carry no request on their own ("And.", "So, um...").
+_FILLER = {
+    "and", "so", "but", "or", "then", "well", "like", "um", "uh", "er", "ah", "oh", "hmm", "mm",
+    "the", "a", "an", "i", "you", "it", "just", "actually", "anyway", "because", "if",
+}
 _END_ANYWHERE = re.compile(
     r"\b(?:stop listening|go to sleep|that'?s all|that will be all|that'?ll be all|"
     r"no,? thank you|no thanks|never ?mind|good ?bye|bye bye|i'?m done|we'?re done|"
@@ -121,7 +133,19 @@ def is_reset(text: str) -> bool:
 
 def is_noise(text: str) -> bool:
     t = text.strip()
-    return not t or bool(_NOISE.match(t))
+    return not t or bool(_NOISE.match(t)) or bool(_HALLUCINATION.match(t))
+
+
+def is_fragment(text: str) -> bool:
+    """Too little to be a request when nobody said the wake word: a backchannel
+    ("yeah, yeah"), only filler words ("and", "so um"), or one word that isn't a question."""
+    t = text.strip()
+    if is_noise(t) or is_backchannel(t):
+        return True
+    words = _words(t)
+    if all(w in _FILLER for w in words):
+        return True
+    return len(words) == 1 and not t.endswith("?")
 
 
 def is_backchannel(text: str) -> bool:
@@ -134,5 +158,11 @@ def is_echo(heard: str, said: list[str], wake_phrase: str | None = None) -> bool
     if not words or not said or addressed(heard, wake_phrase) is not None or is_stop(heard):
         return False
     spoken = set(_words(" ".join(said)))
-    hits = sum(w in spoken for w in words)
+    stems = {w[:3] for w in spoken if len(w) >= 3}
+
+    def hit(w: str) -> bool:
+        # "can't" for a spoken "can": the recognizer often bends the echo slightly.
+        return w in spoken or (len(w) >= 3 and w[:3] in stems)
+
+    hits = sum(hit(w) for w in words)
     return hits / len(words) >= 0.6

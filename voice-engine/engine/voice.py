@@ -56,6 +56,14 @@ def split_heard(pieces, now: float, lag: float = PLAYBACK_LAG) -> "tuple[str, st
     return " ".join(heard), " ".join(unheard)
 
 
+def worker_env(base) -> dict:
+    """Environment for the Kokoro worker. MALLOC_ARENA_MAX: glibc gives each thread
+    that allocates its own malloc arena, and torch's threads keep the memory they free
+    in theirs, so the worker's RSS creeps up reply after reply. Two arenas cap that.
+    A value already set by the user wins."""
+    return dict(base, HF_HUB_OFFLINE="1", MALLOC_ARENA_MAX=base.get("MALLOC_ARENA_MAX", "2"))
+
+
 class Voice:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -63,7 +71,11 @@ class Voice:
         self.gen = 0               # bumped by stop(); the worker drops older pieces
         self.next_id = 0
         self.last_id = None        # the last piece queued in this generation
-        self.history: "list[tuple[float, str]]" = []  # what he said recently, for the echo guard
+        # What he said recently, for the echo guard: [time last heard, text]. Stamped when
+        # queued, then again as the piece plays, so a sentence queued early in a long reply
+        # still counts as "just said" while it is coming out of the speakers.
+        self.history: "list[list]" = []
+        self._heard_at: "dict[int, list]" = {}  # piece id -> its history entry
         self.pieces: "dict[int, list]" = {}  # id -> [text, t, dur, done] of what's queued/playing
         self.on_start = None       # called when audio starts after a quiet spell
         self.on_idle = None        # called when the last queued piece has finished playing
@@ -82,7 +94,7 @@ class Voice:
         self.proc = subprocess.Popen(
             limit + [self.cfg.tts_python, "-I", "-W", "ignore", str(WORKER), "--voice", self.cfg.tts_voice,
                      "--speed", str(self.cfg.tts_speed), "--threads", str(threads)],
-            env=dict(os.environ, HF_HUB_OFFLINE="1"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            env=worker_env(os.environ), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, bufsize=1)
         proc = self.proc
         threading.Thread(target=self._events, args=(proc,), daemon=True, name="voice").start()
@@ -125,11 +137,15 @@ class Voice:
                     piece = self.pieces.get(ev.get("id"))
                     if piece is not None and ev.get("gen") == self.gen:
                         piece[1:] = [ev.get("t"), ev.get("dur", 0.0), ev.get("done", False)]
+                    entry = self._heard_at.get(ev.get("id"))
+                    if entry is not None:
+                        entry[0] = time.monotonic()
             elif kind == "idle":
                 with self.lock:
                     if ev.get("gen") == self.gen and ev.get("id") == self.last_id:
                         self._busy.clear()
                         self.pieces.clear()  # all of it was heard
+                        self._stamp_heard()
                         done = True
                     else:
                         done = False
@@ -157,8 +173,10 @@ class Voice:
             return
         with self.lock:
             self.history = [h for h in self.history if time.monotonic() - h[0] < 60][-40:]
-            self.history.append((time.monotonic(), text))
+            entry = [time.monotonic(), text]
+            self.history.append(entry)
             self.next_id += 1
+            self._heard_at[self.next_id] = entry
             self.last_id = self.next_id
             self.pieces[self.next_id] = [text, None, 0.0, False]
             self._busy.set()
@@ -176,6 +194,9 @@ class Voice:
         """What Jarvis said in the last `seconds` (including anything still queued or playing)."""
         cutoff = time.monotonic() - seconds
         recent = [t for ts, t in self.history if ts >= cutoff]
+        with self.lock:  # still queued or playing: about to be (or being) heard
+            pending = [p[0] for _, p in sorted(self.pieces.items())]
+        recent += [t for t in pending if t not in recent]
         if self.speaking and self.history and not recent:
             recent = [self.history[-1][1]]  # a long sentence that started earlier
         return recent
@@ -189,11 +210,25 @@ class Voice:
             fixed = set(self._prerender)
             pieces = [p for _, p in sorted(self.pieces.items()) if p[0] not in fixed]
             self.pieces.clear()
+            self._stamp_heard()
             self.gen += 1
             self.last_id = None
             self._send(cmd="stop", gen=self.gen)
             self._busy.clear()
         return split_heard(pieces, now)
+
+    def last_heard(self) -> float:
+        """monotonic() time Jarvis's voice was last coming out (0 if never)."""
+        with self.lock:
+            return max((h[0] for h in self.history), default=0.0)
+
+    def _stamp_heard(self):
+        """Mark every piece of this reply as heard just now (it finished or was cut off).
+        Call with the lock held."""
+        now = time.monotonic()
+        for entry in self._heard_at.values():
+            entry[0] = now
+        self._heard_at.clear()
 
     @property
     def speaking(self) -> bool:
