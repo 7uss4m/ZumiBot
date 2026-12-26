@@ -4345,19 +4345,21 @@ export class ChatService {
               guessRisk()
             }
             this.d
-              .agyJudge!.judge(chatId, { toolName, input, folder: runCwd }, ac.signal)
+              .agyJudge!.judge(chatId, { toolName, input, shown: shownInput, folder: runCwd }, ac.signal)
               .then((v) => {
                 judging.delete(requestId)
                 if (gone()) return
+                // A rule quotes the raw path and the check words its own reason: either can carry a key.
+                const why = scrubText(v.reason, scrub)
                 if (v.verdict === 'allow') {
                   const ok = reply(allowResponse(requestId, input))
                   if (ok) answered = true
-                  place({ ...card, status: ok ? 'auto-allowed-mode' : 'unanswered', autoReason: v.reason })
+                  place({ ...card, status: ok ? 'auto-allowed-mode' : 'unanswered', autoReason: why })
                   tap?.decided(requestId, ok ? { kind: 'allowedByMode' } : { kind: 'unanswered' })
                   saveAndPush(false)
                   return
                 }
-                hold(v.reason)
+                hold(why)
               })
               .catch(() => {
                 judging.delete(requestId)

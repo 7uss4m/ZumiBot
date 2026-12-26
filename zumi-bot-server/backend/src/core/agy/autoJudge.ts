@@ -8,7 +8,15 @@ export interface JudgeResult {
   reason: string
 }
 export interface AgyJudge {
-  judge(chatId: string, req: { toolName: string; input: unknown; folder: string }, signal: AbortSignal): Promise<JudgeResult>
+  judge(chatId: string, req: JudgeRequest, signal: AbortSignal): Promise<JudgeResult>
+}
+export interface JudgeRequest {
+  toolName: string
+  /** As the agent sent it, for the fixed rules. */
+  input: unknown
+  /** The same with API keys scrubbed: all that the check and its cache get. */
+  shown: unknown
+  folder: string
 }
 
 export const CHECK_FAILED_REASON = 'The safety check gave no answer'
@@ -37,9 +45,9 @@ export function createAgyJudge(d: {
     if (rule.verdict !== 'check') return { verdict: rule.verdict, by: 'rule', reason: rule.reason }
     const failed: JudgeResult = { verdict: 'ask', by: 'check', reason: CHECK_FAILED_REASON }
     if (signal.aborted) return failed
-    const raw = req.input as { cwd?: unknown } | null
-    const cwd = typeof raw?.cwd === 'string' && raw.cwd.trim() !== '' ? raw.cwd.trim() : req.folder
-    const call: AutoCheckCall = { toolName: req.toolName, input: req.input, cwd, folder: req.folder }
+    const shown = req.shown as { cwd?: unknown } | null
+    const cwd = typeof shown?.cwd === 'string' && shown.cwd.trim() !== '' ? shown.cwd.trim() : req.folder
+    const call: AutoCheckCall = { toolName: req.toolName, input: req.shown, cwd, folder: req.folder }
     // The check refuses a cut call too; asking here says why.
     if (!autoCheckFits(call)) return { verdict: 'ask', by: 'check', reason: TOO_LONG_REASON }
     const key = JSON.stringify([call.toolName, call.input, call.cwd, call.folder])
@@ -52,9 +60,9 @@ export function createAgyJudge(d: {
       v = null
     }
     if (!v || signal.aborted) return failed
-    const shown = { verdict: v.verdict, reason: v.reason || (v.verdict === 'allow' ? 'judged safe' : 'judged risky') }
-    remember(chatId, key, shown)
-    return { ...shown, by: 'check' }
+    const answer = { verdict: v.verdict, reason: v.reason || (v.verdict === 'allow' ? 'judged safe' : 'judged risky') }
+    remember(chatId, key, answer)
+    return { ...answer, by: 'check' }
   }
   return {
     // Never rejects: a call that breaks the rules or the measuring is one to ask about.

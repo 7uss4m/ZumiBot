@@ -4,7 +4,7 @@ import { CHECK_FAILED_REASON, TOO_LONG_REASON, createAgyJudge } from '../../../s
 
 const folder = '/home/u/repo'
 const sig = () => new AbortController().signal
-const bash = (command: string) => ({ toolName: 'Bash', input: { command }, folder })
+const bash = (command: string) => ({ toolName: 'Bash', input: { command }, shown: { command }, folder })
 
 describe('createAgyJudge', () => {
   it('answers from the rules without calling the check', async () => {
@@ -26,10 +26,27 @@ describe('createAgyJudge', () => {
     expect(check).toHaveBeenCalledTimes(2)
   })
 
+  it('gives the check, its cache and its cwd the scrubbed input; the rules see the raw one', async () => {
+    const check = vi.fn(async (_chatId: string, _call: AutoCheckCall) => ({ verdict: 'allow' as const, reason: 'runs the tests' }))
+    const j = createAgyJudge({ home: '/home/u', check })
+    const req = (key: string) => ({
+      toolName: 'Bash',
+      input: { command: `npm test --token=${key}`, cwd: `/w/${key}` },
+      shown: { command: 'npm test --token=[vault: T]', cwd: '/w/[vault: T]' },
+      folder
+    })
+    await j.judge('c', req('sk-one'), sig())
+    await j.judge('c', req('sk-two'), sig())
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(check.mock.calls[0]![1]).toEqual({ toolName: 'Bash', input: req('x').shown, cwd: '/w/[vault: T]', folder })
+    expect(await j.judge('c', { ...req('x'), input: { command: 'rm x' } }, sig())).toMatchObject({ verdict: 'ask', by: 'rule' })
+  })
+
   it('checks the same call again when the chat folder changes', async () => {
     const check = vi.fn(async () => ({ verdict: 'allow' as const, reason: 'runs the tests' }))
     const j = createAgyJudge({ home: '/home/u', check })
-    const at = (f: string) => ({ toolName: 'Bash', input: { command: 'npm test', cwd: folder }, folder: f })
+    const input = { command: 'npm test', cwd: folder }
+    const at = (f: string) => ({ toolName: 'Bash', input, shown: input, folder: f })
     await j.judge('c', at(folder), sig())
     await j.judge('c', at('/home/u/other'), sig())
     expect(check).toHaveBeenCalledTimes(2)
@@ -81,7 +98,7 @@ describe('createAgyJudge', () => {
     }
     // The first throws in the rules, the second when the call is measured for the check.
     for (const input of [unreadable, { command: 'npm test', n: 1n }]) {
-      expect(await j.judge('c', { toolName: 'Bash', input, folder }, sig())).toEqual({
+      expect(await j.judge('c', { toolName: 'Bash', input, shown: input, folder }, sig())).toEqual({
         verdict: 'ask',
         by: 'rule',
         reason: CHECK_FAILED_REASON

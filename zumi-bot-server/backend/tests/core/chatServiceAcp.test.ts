@@ -771,6 +771,34 @@ describe('ACP agents in ChatService', () => {
         expect((await cards(c.id)).map((x) => [x.status, x.autoReason])).toEqual([['auto-allowed-mode', 'runs the tests']])
       }, 20_000)
 
+      it('neither the check nor the stored reason sees an API key', async () => {
+        const KEY = 'sk-test-0123456789abcdef'
+        const calls: unknown[] = []
+        svc = makeService({
+          permissionMode: 'auto',
+          engineOf: async () => 'agy',
+          agy: native(),
+          vaultEnv: () => ({ env: {}, scrub: new Map([[KEY, '[vault: Token]']]) }),
+          agyJudge: createAgyJudge({
+            home: os.homedir(),
+            check: async (_chatId, call) => {
+              calls.push(call)
+              return { verdict: 'allow', reason: `sends ${KEY}` }
+            }
+          })
+        })
+        script = { steps: [run('j11', `npm test --token=${KEY}`), run('j12', `echo x > /etc/${KEY}`), { text: 'ok' }] }
+        const c = await store.create('gem', dir)
+        const turn = svc.send(c.id, 'test')
+        const card = await pendingCard(c.id)
+        expect(card.autoReason).toBe('writes /etc/[vault: Token]')
+        svc.answer(c.id, card.id, 'deny')
+        await turn
+        expect((await cards(c.id))[0]).toMatchObject({ status: 'auto-allowed-mode', autoReason: 'sends [vault: Token]' })
+        expect(JSON.stringify(calls)).not.toContain(KEY)
+        expect(calls).toHaveLength(1)
+      }, 20_000)
+
       it('Ask permissions still asks, even for ls', async () => {
         const check = judged('manual')
         script = { steps: [run('j5', 'ls'), { text: 'ok' }] }
