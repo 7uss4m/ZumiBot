@@ -64,6 +64,8 @@ const MODEL_COPY: Record<SpeechModel, string> = {
 const PREVIEW_ID = 'settings-speech-preview'
 const PREVIEW_TEXT = SPEECH_PREVIEW_TEXT
 const voiceName = (v: string): string => v.charAt(0).toUpperCase() + v.slice(1)
+import type { Effort } from '@zumibot/shared/chatRun'
+import { voiceEffortOptions } from '../state/runPickers'
 
 const CHECK_COPY: Record<Exclude<VoiceCheck, { ok: true }>['reason'], string> = {
   invalid: 'OpenRouter refused the key.',
@@ -815,6 +817,29 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
                 />
               )}
             </label>
+
+            {voiceEffortOptions(live.brainEngine).length > 0 && (
+              <label className="set-row">
+                <span className="set-text">
+                  <span className="set-label">Brain effort</span>
+                  <span className="set-hint">
+                    How much the Voice Assistant thinks before it answers. Lower is faster to speak. A level picked in the voice chat itself wins.
+                  </span>
+                </span>
+                <select
+                  className="field"
+                  data-testid="voice-brain-effort"
+                  value={voiceEffortOptions(live.brainEngine).some((o) => o.value === live.brainEffort) ? live.brainEffort : 'medium'}
+                  onChange={(e) => updateLive('brainEffort', e.target.value as Effort)}
+                >
+                  {voiceEffortOptions(live.brainEngine).map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             <div className="set-row">
               <span className="set-text">

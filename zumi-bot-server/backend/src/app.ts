@@ -957,6 +957,7 @@ export async function startServer(
       },
       recallTurns: { create: (owner) => recallIpc.createRecallTurn(owner), scopeOf: recallScopeOf },
       semanticRecall: new SemanticRecallService(() => liveVoice.getMemoryRuntimeConfig()),
+      voiceEffort: () => liveVoice.getSettings().brainEffort,
       mem0Turns: { create: (agent) => createMem0Turn(resolveBrowserRuntime(), liveVoice.getMemoryRuntimeConfig(), agent, mem0Http) },
       onRunCost: (e) => {
         usage.recordRun(e)

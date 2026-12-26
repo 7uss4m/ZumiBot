@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { effortPicker, modePicker, runMenuLayout, runSummary } from '../src/state/runPickers'
+import { effortPicker, modePicker, runMenuLayout, runSummary, voiceEffortOptions } from '../src/state/runPickers'
 import { styleFile } from './stylesheet'
 
 const values = (v: { options: { value: string | null }[] } | null) => v?.options.map((o) => o.value)
@@ -189,5 +189,15 @@ describe('runMenuLayout', () => {
   it('styles two-column wide menus without an empty third track', () => {
     const css = styleFile('menus.css')
     expect(css).toMatch(/\.run-menu\.wide\[data-cols=['"]2['"]\]/)
+  })
+})
+
+describe('voiceEffortOptions', () => {
+  it("lists the voice brain engine's levels, and none for engines without effort", () => {
+    expect(voiceEffortOptions('claude').map((o) => o.value)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(voiceEffortOptions('agy').map((o) => o.value)).toEqual(['low', 'medium', 'high', 'xhigh'])
+    expect(voiceEffortOptions('codex')).toEqual([])
+    expect(voiceEffortOptions('ollama')).toEqual([])
+    expect(voiceEffortOptions('claude')[0].label).toBe('Low · Quick answers, the least thinking')
   })
 })

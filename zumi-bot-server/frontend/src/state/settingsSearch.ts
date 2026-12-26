@@ -170,6 +170,7 @@ export const SETTINGS_ITEMS: Record<SettingsSection, Entry[]> = {
     { label: 'Auto-start Voice Assistant' },
     { label: 'Brain engine' },
     { label: 'Brain model' },
+    { label: 'Brain effort', keywords: 'voice assistant thinking reasoning effort speed low medium high' },
     { label: 'Persona &amp; standing context' },
     { label: 'Smart utterance spotter &amp; control phrases' },
     { label: 'Daily voice transcripts &amp; session carryover' },

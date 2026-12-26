@@ -1,3 +1,5 @@
+import type { Effort } from './chatRun'
+
 export const VOICE_ASSISTANT_NAME = 'voice-assistant'
 export const isVoiceAssistant = (agent: { name: string } | string | null | undefined): boolean =>
   (typeof agent === 'string' ? agent : agent?.name) === VOICE_ASSISTANT_NAME
@@ -54,6 +56,8 @@ export interface LiveVoiceSettings {
   brainEngine: LiveVoiceBrainEngine
   /** Model ID for the chosen brainEngine (e.g. 'sonnet'; blank = engine default). */
   brainModel: string
+  /** Reasoning effort for the voice chat's turns, when the chat has none of its own (engines with effort: Claude, Antigravity). */
+  brainEffort: Effort
   defaultMode: LiveVoiceMode
   ollamaUrl: string
   geminiModel: string
@@ -147,6 +151,7 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = {
   pipeline: 'local',
   brainEngine: 'claude',
   brainModel: 'sonnet',
+  brainEffort: 'medium',
   defaultMode: 'wake',
   ollamaUrl: 'http://127.0.0.1:11434',
   geminiModel: 'gemini-4-live',

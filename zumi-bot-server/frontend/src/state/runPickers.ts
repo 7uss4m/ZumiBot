@@ -134,6 +134,11 @@ const EFFORT_LINE: Record<Effort, string> = {
   max: 'Thinks as long as it needs, slowest, uses the most'
 }
 
+/** Settings > Voice's effort list for the voice brain's engine: empty when it has no effort (Codex, Ollama). */
+export function voiceEffortOptions(engine: Engine): { value: Effort; label: string }[] {
+  return engineEfforts(engine).map((e) => ({ value: e, label: `${EFFORT_LABEL[e]} · ${EFFORT_LINE[e]}` }))
+}
+
 /**
  * The effort picker of a single chat or the new-chat screen; null for engines with no effort control (chatRun.ts).
  * An ACP chat shows one only for the thought levels its last session advertised (`offered`).

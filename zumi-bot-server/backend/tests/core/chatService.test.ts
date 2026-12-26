@@ -1,4 +1,5 @@
 import { LaterSends } from '../../src/core/chat/laterSends'
+import type { Effort } from '@zumibot/shared/chatRun'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -1172,6 +1173,21 @@ describe('ChatService', () => {
       await svc.send(c.id, 'b')
       expect([argOf(calls[0], '--permission-mode'), argOf(calls[0], '--effort')]).toEqual(['auto', 'medium'])
       expect([argOf(calls[1], '--permission-mode'), argOf(calls[1], '--effort')]).toEqual(['acceptEdits', 'max'])
+    })
+
+    it("the voice chat runs at Settings > Voice's effort until the chat picks its own; other chats stay on Medium", async () => {
+      let voice: Effort = 'low'
+      svc = makeService({ voiceEffort: () => voice })
+      const v = await store.create('voice-assistant', dir)
+      const h = await store.create('helper', dir)
+      scripts.push({ events: pong }, { events: pong }, { events: pong }, { events: pong })
+      await svc.send(v.id, 'a')
+      await svc.send(h.id, 'b')
+      voice = 'high'
+      await svc.send(v.id, 'c')
+      await svc.setEffort(v.id, 'max')
+      await svc.send(v.id, 'd')
+      expect(calls.map((c) => argOf(c, '--effort'))).toEqual(['low', 'medium', 'high', 'max'])
     })
 
     it('null puts the chat back on the defaults, and each change pushes the meta', async () => {

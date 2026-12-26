@@ -16,6 +16,7 @@ import {
   type LocalRuntimeStatus
 } from '@zumibot/shared/liveVoice'
 import type { SemanticMemoryConfig } from '../memory/semanticRecall'
+import { isEffort } from '@zumibot/shared/chatRun'
 
 export interface LiveVoiceDeps {
   dataDir: string
@@ -261,6 +262,7 @@ export class LiveVoiceService {
         pipeline,
         brainEngine,
         ...(brain.resetModel ? { brainModel: DEFAULT_LIVE_VOICE_SETTINGS.brainModel } : {}),
+        brainEffort: isEffort(rest.brainEffort) ? rest.brainEffort : DEFAULT_LIVE_VOICE_SETTINGS.brainEffort,
         hasGeminiKey: Boolean(this.geminiApiKey || process.env['GEMINI_API_KEY'] || process.env['GOOGLE_API_KEY']),
         hasMemoryToken: Boolean(this.memoryToken || process.env['ZUMIBOT_MEMORY_TOKEN'])
       }
@@ -317,10 +319,11 @@ export class LiveVoiceService {
     if (patch.memoryToken !== undefined) {
       this.memoryToken = patch.memoryToken && patch.memoryToken.trim() ? patch.memoryToken.trim() : null
     }
-    const { geminiApiKey: _dropKey, memoryToken: _dropMem, ...rest } = patch
+    const { geminiApiKey: _dropKey, memoryToken: _dropMem, brainEffort, ...rest } = patch
     this.settings = {
       ...this.settings,
       ...rest,
+      ...(isEffort(brainEffort) ? { brainEffort } : {}),
       hasGeminiKey: Boolean(this.geminiApiKey || process.env['GEMINI_API_KEY'] || process.env['GOOGLE_API_KEY']),
       hasMemoryToken: Boolean(this.memoryToken || process.env['ZUMIBOT_MEMORY_TOKEN'])
     }

@@ -544,6 +544,8 @@ export interface ChatServiceDeps {
   }
   // Opt-in per-agent + shared semantic memory RAG (Mem0 / CortexDB) injected before regular chat turns (off by default).
   semanticRecall?: { recallNote(chatId: string, agentName: string, userText: string): Promise<string | null> }
+  /** Settings > Voice's effort for the voice chat when it has none of its own. Absent: Medium, as any chat. */
+  voiceEffort?: () => Effort
   // Opt-in per-agent Mem0 MCP bridge attached to Claude/Codex runs when enabled in Settings (off by default).
   mem0Turns?: { create(agentName: string): Mem0Turn | null }
   // The agent's engine, read per turn, so a provider change applies from each chat's next message. Absent: every agent is Claude's.
@@ -2342,6 +2344,12 @@ export class ChatService {
     return { rules, text, agent }
   }
 
+  /** The effort a turn runs at: the chat's own, else for the voice chat the Voice setting, else Medium (engineChatEffort). */
+  private turnEffort(engine: Engine, meta: { agentName: string; effort?: Effort }): Effort | undefined {
+    const voice = meta.effort === undefined && isVoiceAssistant(meta.agentName) ? this.d.voiceEffort?.() : undefined
+    return voice !== undefined && effortFits(engine, voice) ? voice : engineChatEffort(engine, meta)
+  }
+
   /** A single chat's reasoning effort from its next turn (Claude / Antigravity); null or Medium puts it back on the default (stored as absent). */
   async setEffort(chatId: string, effort: Effort | null): Promise<void> {
     let cur = await this.d.store.get(chatId)
@@ -2618,7 +2626,7 @@ export class ChatService {
           agentName: meta.agentName,
           model: engineChatModel(engine, meta),
           // The chat's effort, as for the model (another may write the cache again); it runs no tools, so the mode is the server's.
-          effort: engineChatEffort(engine, meta),
+          effort: this.turnEffort(engine, meta),
           sessionId: fresh ? null : meta.sessionId,
           prompt: fresh ? compactSeedPrompt(items) : prompt,
           seedPrompt: emulated ? compactSeedPrompt : () => prompt,
@@ -2869,7 +2877,7 @@ export class ChatService {
         agentName: meta.agentName,
         model: model.run,
         permissionMode: engineChatMode(engine, meta),
-        effort: engineChatEffort(engine, meta),
+        effort: this.turnEffort(engine, meta),
         sessionId: stale ? null : meta.sessionId,
         prompt: withImages(promptText, blocks),
         seedPrompt: () => {
@@ -5433,7 +5441,7 @@ export class ChatService {
         const claudeConfig = (): ClaudeTurnConfig => ({
           agentName: spec.agentName,
           model: spec.model,
-          effort: spec.effort ?? (voiceLean ? 'low' : undefined),
+          effort: spec.effort,
           permissionMode: runModeNow,
           // Several --mcp-config flags all load. The browser's stays first, then to-dos, vault, asks, screen and Zumi Bot's automations: the
           // order sideBrowser joins them in for side runs; the desktop's server goes after them. buildArgs merges the automations' and
