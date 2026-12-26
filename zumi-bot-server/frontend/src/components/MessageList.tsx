@@ -39,7 +39,7 @@ import type { SendNotice } from '../state/sendNotices'
 import { askLive, liveAskCall, mentionHandles, peerAgentSummaries, userAuthor } from '../state/agentAsk'
 import { useOnce } from '../useOnce'
 import { stepChoiceFor, type ApprovalReply } from '../state/approvals'
-import { suggestAgent } from '../state/ruleSuggest'
+import { suggestAgent, type SuggestTarget } from '../state/ruleSuggest'
 import { resumeRow } from '../state/pause'
 import {
   CONTINUE_TEXT,
@@ -329,8 +329,8 @@ function AgentItemView({
   miniApp?: { chatId: string; cwd: string | null; readOnly: boolean }
   whiteboard?: { chatId: string; readOnly: boolean; onOpen: () => void }
   whiteboardAgent?: string
-  /** The agent a Bash card may suggest an "Always allow" rule for (suggestAgent), or null. */
-  suggestFor?: string | null
+  /** The agent and engine a Bash card may offer a prefix rule for (suggestAgent), or null. */
+  suggestFor?: SuggestTarget | null
 }) {
   switch (item.type) {
     case 'previewOffer':

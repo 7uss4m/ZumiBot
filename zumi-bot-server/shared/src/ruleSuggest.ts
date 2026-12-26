@@ -1,5 +1,15 @@
-import { checkPrefix, commandParts, coveredBy, isSafePart, programError, ruleOfPrefix, suggestPrefix } from './allowRules'
+import {
+  checkPrefix,
+  commandParts,
+  coveredBy,
+  isSafePart,
+  prefixRulesAllow,
+  programError,
+  ruleOfPrefix,
+  suggestPrefix
+} from './allowRules'
 import type { AuditRecord } from './audit'
+import type { Engine } from './engine'
 
 // Remembered-rule suggestions: an approval card for a Bash command offers "Always allow" once the user has approved commands
 // starting the same way often enough for this agent. The counts come from the audit log. See docs/architecture/agents.md.
@@ -50,4 +60,37 @@ export function suggestRules(
     if (count >= min) out.push({ part, prefix, count })
   }
   return out.sort((a, b) => b.count - a.count).slice(0, SUGGEST_MAX)
+}
+
+/** The engines whose Bash asks an agent's prefix rules answer: Claude's CLI takes them as allow rules, and ZumiBot applies
+ *  them itself to an ACP agent's (Antigravity, ACP, Grok) asks (prefixRulesAllow). */
+export const PREFIX_RULE_ENGINES: readonly Engine[] = ['claude', 'acp', 'agy', 'grok']
+/** More parts than this and one click would grant too much at once: the card offers no quick prefix. */
+export const QUICK_PREFIX_MAX = 3
+// Read-only helpers whose later words are patterns and paths, not subcommands: their program alone is the useful rule. Not
+// sed, awk or sort, which can write (`-i`, `system()`, `-o`), so those keep suggestPrefix's narrower prefix.
+const READ_HEADS = new Set(['grep', 'ls', 'cat', 'head', 'tail', 'wc', 'echo', 'pwd', 'printf', 'sleep', 'true', 'cut', 'tr'])
+
+/**
+ * The prefixes a Bash card's "Allow <prefix>:* for this agent" button stores so that commands starting like `command` stop
+ * asking, or [] when no such set exists. One suggestPrefix per part, skipping `cd`; a shell or wrapper part can never be
+ * allowed, so it offers nothing. A read-only helper (`grep`, `ls`, `cat` …) gets its program alone. On Claude a read-only helper part needs no rule. On an ACP engine ZumiBot decides, with no
+ * free pass for helpers, so the set must make prefixRulesAllow pass the very command on the card.
+ */
+export function quickPrefixes(command: string, engine: Engine): string[] {
+  if (typeof command !== 'string' || !PREFIX_RULE_ENGINES.includes(engine)) return []
+  const zumiDecides = engine !== 'claude'
+  const out: string[] = []
+  for (const part of commandParts(command)) {
+    if (/^cd(\s|$)/.test(part.trim())) continue
+    if (!zumiDecides && isSafePart(part)) continue
+    if (programError(part) !== null) return []
+    const head = part.trim().split(/\s+/)[0] ?? ''
+    const prefix = READ_HEADS.has(head) && isSafePart(part) ? head : suggestPrefix(part)
+    if (prefix === '' || checkPrefix(prefix, command) !== null) return []
+    if (!out.includes(prefix)) out.push(prefix)
+  }
+  if (out.length === 0 || out.length > QUICK_PREFIX_MAX) return []
+  if (zumiDecides && !prefixRulesAllow(command, out.map(ruleOfPrefix))) return []
+  return out
 }
