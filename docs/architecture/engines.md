@@ -293,7 +293,7 @@ must decide:
 (`shared/src/engine.ts`), which needs its turn to run a Claude agent file's body as instructions, reseed from `next.seed`, and
 drop a Claude file model. Joining it, typecheck then asks `foundTargets` (`shared/src/engineSwitch.ts`) where its CLI report comes
 from, and App must load that report while a loaded chat's last turn hit the limit. Decide its Auto mode for a moved chat too: a
-permission-skipping flag must stay off there, as Antigravity's Turbo does (Grok has none) ([Usage limit waits](usage-limit-waits.md)).
+permission-skipping flag must stay off there (Antigravity runs ask-first and Grok has no Auto) ([Usage limit waits](usage-limit-waits.md)).
 
 The launch and "prompt reached" switches in the attempt appear once the side-base switch above them handles the new engine. That
 one's `assertNever` narrows the rest of the attempt, so TypeScript reports them on the next pass.
@@ -322,7 +322,7 @@ located via `core/agy/agyLocator.ts` (`ZUMIBOT_AGY_BIN`, PATH, `~/.local/bin/agy
 through `startAcp` with native Antigravity extensions: system prompt injection via `_meta.antigravity.systemPrompt.append`,
 model and thought-level selection via `session/set_config_option` (`modelConfigSwitches`), Antigravity tool input classification
 (`CommandLine`, `Path`, `TargetFile`, `AbsolutePath`, `Url` in `acpTools.ts`), and `AGY_REFUSALS` for missing CLI / sign-in.
-`AGY_CAPS` (`shared/src/engine.ts`; the table is in [Protocol engines](protocol-engines.md)) enables `btw` and `compact` (each a fresh read-only session in `plan` mode, every permission rejected, no bridges; refused in Turbo `auto` mode), `files`, `rooms`, `questions`, `models`, `resend`, `fork`, `memory`, `bridges`, `processes` and `desktop` (stdio MCP bridges with server-side guards), and `pause` (ZumiBot sends `session/cancel`, then the runner's process-tree kill, and rejects a permission that arrives while pausing); `rewind`, `steer`, `cost`, `vaultKeys`, `plan`, `keepWarm`, `dispatch`, `remote` and `isolation` stay off.
+`AGY_CAPS` (`shared/src/engine.ts`; the table is in [Protocol engines](protocol-engines.md)) enables `btw` and `compact` (each a fresh read-only session in `plan` mode, every permission rejected, no bridges), `files`, `rooms`, `questions`, `models`, `resend`, `fork`, `memory`, `bridges`, `processes` and `desktop` (stdio MCP bridges with server-side guards), and `pause` (ZumiBot sends `session/cancel`, then the runner's process-tree kill, and rejects a permission that arrives while pausing); `rewind`, `steer`, `cost`, `vaultKeys`, `plan`, `keepWarm`, `dispatch`, `remote` and `isolation` stay off.
 
 Antigravity and Grok share ACP turn accounting. Usage prices known models when billable tokens are reported. Spend caps require dependable measurement during a turn, so both engines still refuse them. See [Usage](usage.md) and [Spend caps](spend-caps.md).
 
@@ -335,7 +335,7 @@ ACP `plan` still takes over) through `startAcp` (ACP v1; model by `session/set_c
 has no slot; `GROK_REFUSALS` for a missing CLI or sign-in). `GROK_CAPS` is `AGY_CAPS` plus `plan` (its plan request waits for an answer, see [Chat mode and effort](chat-mode-and-effort.md)), `dispatch` ([Dispatched agents](dispatched-agents.md)) and `vaultKeys` (a guarded turn's argv is `grok --permission-mode default agent --no-leader --plugin-dir <data>/grok-guard/vault-guard stdio`; a side question or Compact names `side-guard`, which blocks every tool; see [Vault](vault.md), Guard). Probed on grok 2.0.15
 (2026-12-10): modes `default`, `plan`, `ask`; models `grok-4.7`, `grok-4.6`, `composer-2.5`, `grok-4.5`; `grok agent` rejects
 `--no-auto-update`; `--reasoning-effort` warns "has no effect on Grok's background service", so `engineEfforts('grok')` is
-`[]` (no effort picker). Modes: `manual` runs ACP `default`, `plan` runs `plan`; there is no Turbo and no accept-edits
+`[]` (no effort picker). Modes: `manual` runs ACP `default`, `plan` runs `plan`; there is no Auto and no accept-edits
 (`AUTO_OFFERED.grok` false, `modeFits` only `manual` and `plan`), so never `--always-approve` or `bypassPermissions`: edits
 and commands ask as Grok's `default` mode decides (read-only tools and commands may run without a card; an `AcpEdit` card for a write). `npm run smoke:grok` against the real CLI, all PASS (2026-12-10): models listed, a chat
 answers, an edit card then Allow writes and Deny does not, `model: grok-4.6` is the session's `primaryModelId`, Plan mode

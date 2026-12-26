@@ -10,7 +10,7 @@ These have no native compaction, so ZumiBot asks for a dense summary (`compactSu
 - **A session of its own** (`compactsFresh`), seeded with the visible history (a member's is what it has seen). The chat's own session may hold "always allow" grants the agent would act on without asking.
 - **A confirmed plan or read-only mode** (`requireNonWritingMode`). An agent that offers none, or does not confirm the switch, is refused before the prompt is sent.
 - **Nothing to act with:** no MCP bridges and no Vault keys, and every permission request and elicitation is rejected.
-- **No auto-write mode.** An Antigravity chat in Auto (Turbo) is refused with `ACP_TEXT.compactTurboMode`, and the run never gets Turbo arguments.
+- **No auto-write mode.** An Antigravity Compact runs in Plan mode whatever the chat's mode, Auto included.
 - **On Grok, a hook that blocks every tool**, confirmed before the prompt (not on Windows). Unconfirmed, the Compact fails and the chat keeps its session.
 
 Two limits. What remains on trust is the same as for `/btw`: a tool the agent runs in its plan mode without asking is not seen by ZumiBot (Grok's hook closes this; on Linux and macOS the tool finds the disk read-only, elsewhere the run stops at it, see [Protocol engines](protocol-engines.md)). And the summary is made from what the chat shows, so tool output the session held and the chat does not show is not in it; history past `SEED_MAX_CHARS` drops its oldest part, and the chat then gets a `compactCut` notice once the summary is in (`SeedOptions.onCut`).

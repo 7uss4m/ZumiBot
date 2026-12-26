@@ -28,7 +28,7 @@ Every tool call already passes through one of two event loops, so the log is fed
 | Dispatched subagent | Claude, Codex | same loop, `subToolUse` / `subToolResult` (Codex: `subAgentActivity`) | `subagent` + `parentToolUseId` link to the Agent row and its dispatch entry |
 | Compact, keep-warm ping, moderator, room summary, voice title | — | — | run no tools; not recorded |
 
-**ACP and remote agents** ([Protocol engines](protocol-engines.md), Governance, connectors and card comments). `engine` is any `Engine`. An ACP agent's rows, cards and answers come through the same loop and branches as a Claude agent's, so its records read the same (a call it ran without asking is `allowedByMode`: its own mode allowed it). A remote (AG-UI) agent's tools run on its own server: each of its rows is recorded as `ranRemotely`, a call it asked ZumiBot to run (which ZumiBot never does) as `deniedByZumiBot {remoteTools}`, and a row an interrupt's question card answered keeps `approvedByUser`. The tap picks this by the `remote` cap. Neither engine has side questions or dispatch, so neither has records of those kinds.
+**ACP and remote agents** ([Protocol engines](protocol-engines.md), Governance, connectors and card comments). `engine` is any `Engine`. An ACP agent's rows, cards and answers come through the same loop and branches as a Claude agent's, so its records read the same (a call it ran without asking is `allowedByMode`: its own mode allowed it; so is an Antigravity call the Auto judge allowed, [Chat mode and effort](chat-mode-and-effort.md)). A remote (AG-UI) agent's tools run on its own server: each of its rows is recorded as `ranRemotely`, a call it asked ZumiBot to run (which ZumiBot never does) as `deniedByZumiBot {remoteTools}`, and a row an interrupt's question card answered keeps `approvedByUser`. The tap picks this by the `remote` cap. Neither engine has side questions or dispatch, so neither has records of those kinds.
 
 One class, `AuditTap` (`core/audit/auditTap.ts`), is handed every `RunEvent` of a run (both sinks call `tap.event(e)` next to their own handling, after the vault scrub) plus the outcome of each permission answer (`tap.decided(requestId, decision, answer?)`), so the record logic lives in one place. `AuditService.tap(run, deps)` (`auditService.ts`) makes one per run: `ChatService.agentTurn` once the chat's meta is read (never for a Compact), and `SideQuestions` for each side run (keep-warm pings run no tools and get none). A routine run's link comes from `RoutineRunner.routineOfChat`; a workflow step's from the chat's `workflow` meta. The run kind is `workflow` (meta.workflow), `asked`, `room` (a member turn has an author), `routine` (`spec.auto`), else `chat`.
 
@@ -42,7 +42,7 @@ Decisions as built:
 
 | kind | when |
 | --- | --- |
-| `allowedByMode` | no permission request reached ZumiBot (the CLI's mode, its own allow rules, rules added from a blocked command's Allow card ([Allow a refused call](chat-mode-and-effort.md#allow-a-refused-call)) or the auto classifier), or a failed call the result did not list as denied |
+| `allowedByMode` | Antigravity's Auto judge allowed the request, or no permission request reached ZumiBot (the CLI's mode, its own allow rules, rules added from a blocked command's Allow card ([Allow a refused call](chat-mode-and-effort.md#allow-a-refused-call)) or the auto classifier), or a failed call the result did not list as denied |
 | `allowedByChatRule` | "Allow for this chat" (card `auto-allowed`) |
 | `allowedByAgentRule {rule}` | a remembered agent rule, with its `approvals.json` key |
 | `allowedByWorkflowRule` | a workflow step rule |
@@ -69,7 +69,7 @@ Phase 2 adds `allowedByAllowlist {host}` and `deniedBySandbox {host?, path?}`.
 - Codex: a `CODEX_BLOCKED_TOOL` row is `deniedByHook` by its stderr text; `auto_review` approvals are `allowedByMode` (Codex's reviewer, trusted as Claude's classifier is).
 - Turn end: what is still open is written as `interrupted` (stopped) or `noResult`.
 
-**Honest limit.** `allowedByMode` cannot tell the CLI's mode apart from an allow rule in the user's own Claude Code settings or the auto-mode classifier's yes: none of them reaches ZumiBot. The record carries `mode`, which is what is known.
+**Honest limit.** Apart from the Antigravity judge's allows, `allowedByMode` cannot tell the CLI's mode apart from an allow rule in the user's own Claude Code settings or the auto-mode classifier's yes: none of them reaches ZumiBot. The record carries `mode`, which is what is known.
 
 ### 1.3 What is not recorded
 
