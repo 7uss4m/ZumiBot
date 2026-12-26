@@ -2335,25 +2335,20 @@ describe('pickShot', () => {
   })
 })
 
+// The software case skips the GPU try: forced onto software EGL, Mesa 26.3.2 crashes Chrome's GPU process on every run, and
+// the desktop reports each crash. browserLaunch.test.ts covers falling back from a failed try.
 for (const software of [false, true])
   it(`film launch reports its actual scale (software=${software})`, async () => {
-    if (software) {
-      vi.stubEnv('__EGL_VENDOR_LIBRARY_FILENAMES', '/usr/share/glvnd/egl_vendor.d/50_mesa.json')
-      vi.stubEnv('LIBGL_ALWAYS_SOFTWARE', '1')
-    }
+    const i = await createChromiumAdapter(software ? false : undefined).launch(dir, { ...config, film: true })
+    instances.push(i)
+    const page = (i as any).context.pages()[0] as import('playwright-core').Page
+    expect(await page.evaluate(() => devicePixelRatio)).toBe(i.scale)
+    if (software) expect(i.scale).toBe(1)
+    const cdp = await (i as any).context.browser().newBrowserCDPSession()
     try {
-      const i = await launch(dir, { film: true } as Partial<typeof config>)
-      const page = (i as any).context.pages()[0] as import('playwright-core').Page
-      expect(await page.evaluate(() => devicePixelRatio)).toBe(i.scale)
-      if (software) expect(i.scale).toBe(1)
-      const cdp = await (i as any).context.browser().newBrowserCDPSession()
-      try {
-        const info = await cdp.send('SystemInfo.getProcessInfo')
-        expect(info.processInfo.filter((p: { type: string }) => p.type === 'browser')).toHaveLength(1)
-      } finally {
-        await cdp.detach()
-      }
+      const info = await cdp.send('SystemInfo.getProcessInfo')
+      expect(info.processInfo.filter((p: { type: string }) => p.type === 'browser')).toHaveLength(1)
     } finally {
-      vi.unstubAllEnvs()
+      await cdp.detach()
     }
   })
