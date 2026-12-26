@@ -3775,6 +3775,7 @@ export class ChatService {
     if (cancelOnPause)
       slot.onPause = () => {
         capStopped = true
+        for (const c of judging.values()) c.abort()
         const entries = [...slot.pending.entries()]
         for (const [id, p] of entries) {
           slot.pending.delete(id)
@@ -4341,11 +4342,12 @@ export class ChatService {
               .agyJudge!.judge(chatId, { toolName, input, folder: runCwd }, ac.signal)
               .then((v) => {
                 judging.delete(requestId)
-                if (ac.signal.aborted) return
+                // A pause or Stop that came while it was judged wins, even if its abort did not reach here first.
+                if (ac.signal.aborted || r.reason || capStopped || (cancelOnPause && this.pauseFlags.has(chatId))) return
                 if (v.verdict === 'allow') {
                   const ok = reply(allowResponse(requestId, input))
                   place({ ...card, status: ok ? 'auto-allowed-mode' : 'unanswered', autoReason: v.reason })
-                  if (ok) tap?.decided(requestId, { kind: 'allowedByMode' })
+                  tap?.decided(requestId, ok ? { kind: 'allowedByMode' } : { kind: 'unanswered' })
                   saveAndPush(false)
                   return
                 }
@@ -4425,8 +4427,11 @@ export class ChatService {
         }
         case 'permissionCancel':
           // Withdrawn while judged: no card comes of it.
-          judging.get(e.requestId)?.abort()
-          judging.delete(e.requestId)
+          if (judging.has(e.requestId)) {
+            judging.get(e.requestId)!.abort()
+            judging.delete(e.requestId)
+            tap?.decided(e.requestId, { kind: 'unanswered' })
+          }
           if (slot.pending.delete(e.requestId)) {
             tap?.decided(e.requestId, { kind: 'unanswered' })
             setApproval(e.requestId, 'unanswered')

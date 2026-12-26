@@ -803,6 +803,58 @@ describe('ACP agents in ChatService', () => {
         expect(await cards(c.id)).toEqual([])
         expect(answers()).not.toContainEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
       }, 20_000)
+
+      it('an allow the CLI cannot take any more leaves the row unanswered', async () => {
+        // The CLI is gone by the time the verdict comes: every send fails.
+        svc = makeService({
+          permissionMode: 'auto',
+          engineOf: async () => 'agy',
+          agy: {
+            ...native(),
+            run: (o: AcpRunOptions) => ({ ...acpRun({ ...o, bin: process.execPath, args: [FAKE] }), send: () => false })
+          },
+          agyJudge: createAgyJudge({ home: os.homedir(), check: async () => null })
+        })
+        script = { steps: [run('j8', 'ls'), { sleep: 30000 }] }
+        const c = await store.create('gem', dir)
+        const turn = svc.send(c.id, 'list')
+        await vi.waitFor(
+          () => {
+            const p = [...pushes].reverse().find((x): x is Extract<ChatPush, { kind: 'items' }> => x.chatId === c.id && x.kind === 'items')
+            expect(p?.items.some((i) => i.type === 'approval')).toBe(true)
+          },
+          { timeout: 10_000, interval: 20 }
+        )
+        svc.stop(c.id)
+        await turn.catch(() => {})
+        expect((await cards(c.id)).map((x) => [x.status, x.autoReason])).toEqual([['unanswered', 'read-only command']])
+        expect(answers()).not.toContainEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
+      }, 20_000)
+
+      it('a pause while the check runs aborts it: the request is denied, never allowed', async () => {
+        // The verdict lands right after the pause, before the run has ended: it must not be acted on.
+        let seen: AbortSignal | null = null
+        let release: (v: { verdict: 'allow'; reason: string }) => void = () => {}
+        judged(
+          'auto',
+          (_c, _call, signal) =>
+            new Promise((resolve) => {
+              seen = signal
+              release = resolve
+            })
+        )
+        script = { steps: [run('j7', 'npm test'), { sleep: 30000 }] }
+        const c = await store.create('gem', dir)
+        const turn = svc.send(c.id, 'test')
+        await vi.waitFor(() => expect(seen).not.toBeNull(), { timeout: 10_000, interval: 20 })
+        await store.patchInPlace(c.id, () => ({ pause: 'pausing', held: true }))
+        await svc.setPauseFlag(c.id, true)
+        release({ verdict: 'allow', reason: 'too late' })
+        await turn
+        expect(seen!.aborted).toBe(true)
+        expect((await cards(c.id)).filter((x) => x.status === 'auto-allowed-mode')).toEqual([])
+        expect(answers()).not.toContainEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
+      }, 20_000)
     })
   })
 
