@@ -9,8 +9,9 @@ import type { PanelShell } from '../usePanelShell'
 import { BotIcon } from './BotIcon'
 import { MemberStack } from './MemberStack'
 import { MenuIcon } from './MenuIcon'
+import { UiPrefSwitch } from './UiPrefSwitch'
 
-// The app in Chrome's side panel (docs/architecture/chrome-extension.md): a list of chats, or one chat.
+// The app in Chrome's side panel (docs/architecture/chrome-extension.md): a list of chats, one chat, or a few settings.
 
 function ChatIcon({ chat, agents, size }: { chat: ChatMeta; agents: AgentSummary[]; size: number }) {
   if (chat.group)
@@ -32,33 +33,36 @@ export function PanelHeader({
   chat,
   agents,
   shell,
-  onBack,
-  onOpenFull
+  settings,
+  onSettings,
+  onBack
 }: {
   chat: ChatMeta | null
   agents: AgentSummary[]
   shell: PanelShell
+  /** The panel's settings are open, over the list or the chat. */
+  settings: boolean
+  onSettings: () => void
   onBack: () => void
-  onOpenFull: () => void
 }) {
-  const title = chat ? chatTitle(chat, agents) : 'ZumiBot'
+  const title = settings ? 'Settings' : chat ? chatTitle(chat, agents) : 'ZumiBot'
   return (
     <>
       <header className="popout-head panel-head" data-testid="panel-head">
-        {chat && (
+        {(chat || settings) && (
           <button
             type="button"
             className="head-btn popout-btn"
             data-testid="panel-back"
-            aria-label="All chats"
-            data-tip="All chats"
+            aria-label={settings ? 'Back' : 'All chats'}
+            data-tip={settings ? 'Back' : 'All chats'}
             onClick={onBack}
           >
             <MenuIcon name="arrowLeft" className="glyph" />
           </button>
         )}
         <div className="chat-title">
-          {chat && <ChatIcon chat={chat} agents={agents} size={22} />}
+          {chat && !settings && <ChatIcon chat={chat} agents={agents} size={22} />}
           <h1 className="chat-title-text" data-tip={title}>
             {title}
           </h1>
@@ -74,16 +78,18 @@ export function PanelHeader({
         >
           <MenuIcon name="cursor" className="glyph" />
         </button>
-        <button
-          type="button"
-          className="head-btn popout-btn"
-          data-testid="panel-full"
-          aria-label="Open in ZumiBot"
-          data-tip="Open in ZumiBot"
-          onClick={onOpenFull}
-        >
-          <MenuIcon name="popout" className="glyph" />
-        </button>
+        {!settings && (
+          <button
+            type="button"
+            className="head-btn popout-btn"
+            data-testid="panel-settings-open"
+            aria-label="Settings"
+            data-tip="Settings"
+            onClick={onSettings}
+          >
+            <MenuIcon name="settings" className="glyph" />
+          </button>
+        )}
       </header>
       {shell.picking && (
         <div className="connection-bar panel-note" role="status" data-testid="panel-picking">
@@ -102,6 +108,20 @@ export function PanelHeader({
         </div>
       )}
     </>
+  )
+}
+
+/** The switches a paired browser may change; everything else is in ZumiBot's own Settings. */
+export function PanelSettings() {
+  return (
+    <div className="panel-settings" data-testid="panel-settings">
+      <div className="set-card">
+        <UiPrefSwitch name="snow" />
+        <UiPrefSwitch name="undoSend" />
+        <UiPrefSwitch name="timeLeft" />
+      </div>
+      <p>These are the same switches as in ZumiBot: a change here shows there too. The theme and all other settings are in ZumiBot.</p>
+    </div>
   )
 }
 

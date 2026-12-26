@@ -1,5 +1,6 @@
 import type { ChannelService } from '../../core/channels/channelService'
 import type { ChannelStore } from '../../core/channels/channelStore'
+import type { UiPrefs } from '@zumibot/shared/uiPrefs'
 import type { ChannelPlatform } from '@zumibot/shared/channels'
 import type { CoachActions } from '../../core/coach/coachActions'
 import type { EmbedAdmin } from '../../core/embeds/embedAdmin'
@@ -27,6 +28,8 @@ import type { CouncilService } from '../../core/chat/councilService'
 import type { ReadMarks } from '../../core/chat/readMarks'
 import type { CatchUps } from '../../core/chat/catchUpService'
 import type { WelcomeBack } from '../../core/welcome/welcomeBack'
+import type { CommitMessages } from '../../core/git/commitMessages'
+import type { GitStaging } from '../../core/git/staging'
 import type { Rewrites } from '../../core/chat/rewriteService'
 import type { TurnTimes } from '../../core/usage/turnTimes'
 import type { TurnCosts } from '../../core/usage/turnCosts'
@@ -100,6 +103,7 @@ import type { ConnectorsService } from '../../core/connectors/connectorsService'
 import type { VaultStore } from '../../core/vault/vaultStore'
 import type { VaultApprovals } from '../../core/vault/vaultApprovals'
 import type { ScreenRequests } from '../../core/screen/screenRequests'
+import type { TabRequests } from '../../core/webtab/tabRequests'
 import type { InputRequests } from '../../core/terminalInput/inputRequests'
 import type { UpdateService } from '../../core/update/updateService'
 import type { RestoreService } from '../../core/backup/restoreService'
@@ -296,6 +300,8 @@ export interface HandlerDeps {
   /** Tells every tab the sidebar layout changed. */
   sidebarChanged(layout: SidebarLayout): void
   suggestedRepliesChanged(on: boolean): void
+  /** Tells every page the look-and-feel switches as they are now. */
+  uiPrefsChanged(prefs: Partial<UiPrefs>): void
   /** Rename with AI (Haiku, chatTitle.ts); pushes the new meta itself. Absent: the method is refused. */
   chatTitles?: Pick<ChatTitles, 'rename'>
   chatService: ChatService
@@ -382,6 +388,9 @@ export interface HandlerDeps {
   }
   /** The Changes panel's list and diffs (`core/git/changes.ts`); absent in tests that do not look at them. */
   gitChanges?: Pick<GitChangesService, 'list' | 'diff'>
+  /** The Changes panel's stage, discard and commit (`core/git/staging.ts`), and Haiku's commit message; absent as gitChanges is. */
+  gitStaging?: Pick<GitStaging, 'stage' | 'unstage' | 'discard' | 'commit'>
+  commitMessages?: Pick<CommitMessages, 'write'>
   /** Guided tours of a chat's diff (`core/tour/tourService.ts`). */
   tours: Pick<DiffTours, 'get' | 'start' | 'cancel' | 'forget'>
   /** Cross-worktree conflict radar (`core/git/conflictRadar.ts`); absent in tests that do not look at it. */
@@ -448,6 +457,7 @@ export interface HandlerDeps {
   vaultApprovals: Pick<VaultApprovals, 'answer'>
   /** A screen look's Deny or Stop, answered from its chat card (the frame itself goes up over HTTP). Absent in tests that build handlers without it. */
   screenRequests?: Pick<ScreenRequests, 'answer'>
+  tabRequests?: Pick<TabRequests, 'answer'>
   inputRequests?: Pick<InputRequests, 'answer'>
   /** Check mailbox: one IMAP sign-in with the trigger's Vault login (`checkMailbox`); absent in tests that do not look at it. */
   checkMail?(trigger: Extract<WorkflowTrigger, { kind: 'email' }>): Promise<{ messages: number } | { error: string }>

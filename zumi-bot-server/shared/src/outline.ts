@@ -1,6 +1,7 @@
 import type { ChatItem, ChatMeta } from './types'
 import { fold, plainText } from './search'
 import { cardAskText } from './todos'
+import { withoutBoard } from './whiteboard'
 import { sentByWorkflow } from './workflowPrompt'
 
 // The chat outline (docs/architecture/outline.md): the user's own messages in a chat, as short rows. The server builds them
@@ -60,7 +61,7 @@ function extras(item: UserItem): string {
 }
 
 function rowText(item: UserItem, agent: string): string {
-  const typed = (item.cardAsk ? cardAskText(item.text, agent) : item.text).trimStart().slice(0, READ_MAX)
+  const typed = (item.cardAsk ? cardAskText(item.text, agent) : withoutBoard(item.text)).trimStart().slice(0, READ_MAX)
   // A command reads as typed: `__init__` in its arguments is no emphasis.
   const line = (item.command ? '' : firstLine(plainText(typed))) || firstLine(typed) || firstLine(extras(item))
   return cut(line) || 'Message'

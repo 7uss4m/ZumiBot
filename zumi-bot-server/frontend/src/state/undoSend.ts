@@ -2,6 +2,7 @@
 // One held send per chat; a second Send there sends the first at once, so order never changes.
 
 import type { CommandPick } from '@zumibot/shared/commands'
+import type { TabOffer } from '@zumibot/shared/webTab'
 import type { PickChip } from '@zumibot/shared/picks'
 import type { DraftFiles } from './draftFiles'
 import type { SendHow } from './sendKeys'
@@ -15,29 +16,11 @@ export interface HeldMessage {
   messageId?: string
   how?: SendHow
   picks: PickChip[]
+  /** The side panel's tab as it was at Send, not when the wait ends. */
+  tab?: TabOffer | null
 }
 
 export const UNDO_SEND_MS = 5000
-
-const KEY = 'zumibot.undoSend'
-
-/** On unless this device turned it off: it is a feel of typing here, so it lives in localStorage, not on the server. */
-export function loadUndoSend(): boolean {
-  try {
-    return localStorage.getItem(KEY) !== 'off'
-  } catch {
-    return true
-  }
-}
-
-export function saveUndoSend(on: boolean): void {
-  try {
-    if (on) localStorage.removeItem(KEY)
-    else localStorage.setItem(KEY, 'off')
-  } catch {
-    // storage unavailable: the choice just isn't remembered
-  }
-}
 
 type Timer = ReturnType<typeof setTimeout>
 

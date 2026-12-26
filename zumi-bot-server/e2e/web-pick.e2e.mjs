@@ -160,8 +160,14 @@ async function main() {
   await blocked.view.locator(tid('panel-home')).waitFor({ timeout: T })
   await blocked.view.locator(tid('panel-new')).click()
   await blocked.view.locator(`${tid('panel-agent')}[data-agent="${AGENT}"]`).waitFor({ timeout: T })
+  assert((await blocked.panel.locator(tid('wp-update')).count()) === 0, 'an extension that is up to date asks for an update')
   await ctx.close()
   ok('the panel opens with third-party cookies blocked')
+
+  // From here on the extension says it is an older build than the one the server offers.
+  assert(/^\d+\.\d+\.\d+ \([0-9a-f]{12}\)$/.test(manifest.version_name), `no build in the manifest: ${manifest.version_name}`)
+  const older = { ...manifest, host_permissions: ['<all_urls>'], version_name: '0.0.1 (000000000000)' }
+  await writeFile(join(dir, 'manifest.json'), JSON.stringify(older))
 
   await app.goto(`${h.origin}/settings/chrome`)
   await app.locator(tid('chrome-pair')).click()
@@ -171,9 +177,34 @@ async function main() {
   await panel.locator(tid('wp-code')).fill(await app.locator(tid('chrome-code')).inputValue())
   await panel.locator(tid('wp-connect')).click()
   await view.locator(tid('panel-home')).waitFor({ timeout: T })
+  await panel.locator(tid('wp-update')).waitFor({ timeout: T })
+  assert((await panel.locator(tid('wp-update-get')).getAttribute('href')) === `${h.origin}/settings/chrome`, 'the notice links elsewhere')
+  if (shots) await panel.screenshot({ path: join(shots, 'update.png') })
+  await panel.locator(tid('wp-update-skip')).click()
+  await panel.reload()
+  await view.locator(tid('panel-home')).waitFor({ timeout: T })
+  assert((await panel.locator(tid('wp-update')).count()) === 0, 'a refused update is offered again')
+  ok('an older extension offers the new one, once')
   await until('both browsers in Settings', async () => (await app.locator(tid('chrome-browser')).count()) === 2)
   assert((await app.locator(tid('chrome-code')).count()) === 0, 'a used code is still shown')
   ok('the extension pairs, and Settings shows it without a reload')
+
+  // The look-and-feel switches: one choice for the app and the panel, whose framed page has a storage of its own.
+  const flakes = view.locator('canvas.snow-layer')
+  await until('snow in the panel', async () => (await flakes.count()) === 1)
+  await app.goto(`${h.origin}/settings/general`)
+  await app.locator(tid('snow')).uncheck()
+  await until('the panel without snow', async () => (await flakes.count()) === 0)
+  await view.locator(tid('panel-settings-open')).click()
+  assert(!(await view.locator(tid('snow')).isChecked()), 'the panel shows snow as on')
+  assert(!(await view.locator(tid('undo-send-switch')).isChecked()), "the app's Undo send choice did not reach the panel")
+  if (shots) await panel.screenshot({ path: join(shots, 'panel-settings.png') })
+  await view.locator(tid('time-left-switch')).uncheck()
+  await until('the app to follow the panel', async () => !(await app.locator(tid('time-left-switch')).isChecked()))
+  await view.locator(tid('panel-back')).click()
+  await view.locator(tid('panel-home')).waitFor({ timeout: T })
+  await app.goto(`${h.origin}/settings/chrome`)
+  ok('the panel follows the switches of the app, and changes them')
 
   // 3. Picking on the page.
   const page = await ctx.newPage()

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { QueuedTask } from '@zumibot/shared/types'
+import { withoutBoard } from '@zumibot/shared/whiteboard'
 import { focusAfterRemoval, taskLabel, taskName } from '../state/tasks'
 import { ReplyIcon } from './MessageIcons'
 import { TrayHead } from './TrayHead'
@@ -74,7 +75,7 @@ export function TasksTray({ tasks, steering = [], open, onToggle, onDrop, onSend
           steering.map((task) => (
             <div key={task.id} className="task-row steer-row" data-testid="steer-row">
               <span className="steer-dot" aria-hidden="true" />
-              <span className="task-text" data-tip={task.text || undefined}>
+              <span className="task-text" data-tip={withoutBoard(task.text) || undefined}>
                 {taskLabel(task)}
               </span>
               <span className="steer-note">{STEER_WAITING}</span>
@@ -89,7 +90,7 @@ export function TasksTray({ tasks, steering = [], open, onToggle, onDrop, onSend
             return (
               <div key={task.id} className="task-row" data-testid="task-row">
                 <span className="task-dot" aria-hidden="true" />
-                <span className="task-text" data-tip={task.text || undefined}>
+                <span className="task-text" data-tip={withoutBoard(task.text) || undefined}>
                   {taskLabel(task)}
                 </span>
                 {task.replyTo !== undefined && (

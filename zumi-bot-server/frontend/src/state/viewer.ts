@@ -1,10 +1,11 @@
 import { attachmentUrl, isThumbnail } from '@zumibot/shared/attachments'
 import type { Attachment } from '@zumibot/shared/types'
+import type { Board } from '@zumibot/shared/whiteboard'
 import type { DraftFile } from './draftFiles'
 import { isTextAttachment } from './filesPanel'
 
-/** How the viewer shows a file: the image itself, its text, or a card offering Open and Download. */
-export type ViewerKind = 'image' | 'text' | 'file'
+/** How the viewer shows a file: the image itself, its text, a sent whiteboard's drawing, or a card offering Open and Download. */
+export type ViewerKind = 'image' | 'text' | 'board' | 'file'
 
 export interface ViewerItem {
   /** Stable within one list: the attachment id, or the image's address. */
@@ -14,6 +15,8 @@ export interface ViewerItem {
   /** What is shown: the image's source, or the address the text is read from. */
   url: string
   size?: number
+  /** A sent whiteboard, drawn from the message itself (`url` is empty). */
+  board?: Board
   /** A link that saves the file; absent when there is nothing to save it from. */
   download?: string
   /** A sent attachment, which the shell can also open in the default app (the browser in a new tab). */
@@ -57,6 +60,15 @@ export function draftItems(files: DraftFile[], localUrl: (id: string) => string 
     return [{ key: a.id, kind, name: f.name, url, size: a.size, download: downloadOf(null, a.id) }]
   })
 }
+
+/** The whiteboard a message was sent with, as it was then: the chat's own board may have changed since. */
+export const boardItem = (messageId: string, board: Board): ViewerItem => ({
+  key: messageId,
+  kind: 'board',
+  name: 'Whiteboard',
+  url: '',
+  board
+})
 
 /** The last part of an address's path, decoded; '' when it has none (a `data:` image). */
 export function fileNameOf(src: string): string {

@@ -366,23 +366,6 @@
   display: flex;
   align-items: center;
 }
-.change-row-editor {
-  position: absolute;
-  inset-inline-end: 6px;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  opacity: 0;
-}
-.change-row-wrap:hover .change-row-editor,
-.change-row-editor:focus-visible {
-  opacity: 1;
-}
-.change-row-editor:focus-visible {
-  outline: 2px solid var(--ring);
-}
 
 /* Multi-file revert: checkboxes in the Files panel, the preview modal, and the result toast. */
 .files-section-row {

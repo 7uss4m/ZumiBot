@@ -86,12 +86,41 @@ describe('GitChangesService.list', () => {
       const got = (await service().list(meta({ cwd })))!
       expect(got.top).toBe(repo)
       expect(got.files).toEqual([
-        { path: 'gone.ts', kind: 'deleted', staged: false, added: 0, removed: 2 },
-        { path: 'logo.png', kind: 'modified', staged: false, added: null, removed: null },
-        { path: 'new dir/one.md', kind: 'untracked', staged: false, added: 1, removed: 0 },
-        { path: 'new dir/two.md', kind: 'untracked', staged: false, added: 2, removed: 0 },
-        { path: 'renamed.ts', from: 'old.ts', kind: 'renamed', staged: true, added: 0, removed: 0 },
-        { path: 'src/app.ts', kind: 'modified', staged: false, added: 2, removed: 1 }
+        { path: 'gone.ts', kind: 'deleted', staged: false, added: 0, removed: 2, work: { kind: 'deleted', added: 0, removed: 2 } },
+        {
+          path: 'logo.png',
+          kind: 'modified',
+          staged: false,
+          added: null,
+          removed: null,
+          work: { kind: 'modified', added: null, removed: null }
+        },
+        {
+          path: 'new dir/one.md',
+          kind: 'untracked',
+          staged: false,
+          added: 1,
+          removed: 0,
+          work: { kind: 'untracked', added: 1, removed: 0 }
+        },
+        {
+          path: 'new dir/two.md',
+          kind: 'untracked',
+          staged: false,
+          added: 2,
+          removed: 0,
+          work: { kind: 'untracked', added: 2, removed: 0 }
+        },
+        {
+          path: 'renamed.ts',
+          from: 'old.ts',
+          kind: 'renamed',
+          staged: true,
+          added: 0,
+          removed: 0,
+          index: { kind: 'renamed', added: 0, removed: 0 }
+        },
+        { path: 'src/app.ts', kind: 'modified', staged: false, added: 2, removed: 1, work: { kind: 'modified', added: 2, removed: 1 } }
       ])
     }
   })
@@ -109,13 +138,38 @@ describe('GitChangesService.list', () => {
     sh(repo, 'add', 'a.txt')
     const got = (await service().list(meta({ cwd: repo })))!
     expect(got.files).toEqual([
-      { path: 'a.txt', kind: 'added', staged: true, added: null, removed: null },
-      { path: 'b.txt', kind: 'untracked', staged: false, added: 2, removed: 0 }
+      { path: 'a.txt', kind: 'added', staged: true, added: null, removed: null, index: { kind: 'added', added: null, removed: null } },
+      { path: 'b.txt', kind: 'untracked', staged: false, added: 2, removed: 0, work: { kind: 'untracked', added: 2, removed: 0 } }
     ])
   })
 })
 
 describe('GitChangesService.diff', () => {
+  it('splits a file staged and then edited again into its two parts', async () => {
+    const repo = await makeRepo({ 'a.ts': 'one\n' })
+    await write(repo, { 'a.ts': 'one\ntwo\n' })
+    sh(repo, 'add', 'a.ts')
+    await write(repo, { 'a.ts': 'one\ntwo\nthree\nfour\n' })
+    const m = meta({ cwd: repo })
+    expect((await service().list(m))!.files).toEqual([
+      {
+        path: 'a.ts',
+        kind: 'modified',
+        staged: true,
+        added: 3,
+        removed: 0,
+        index: { kind: 'modified', added: 1, removed: 0 },
+        work: { kind: 'modified', added: 2, removed: 0 }
+      }
+    ])
+    const of = (area?: 'index' | 'work') => service().diff(m, 'a.ts', 'uncommitted', undefined, area)
+    expect(await of('index')).toMatchObject({ before: { text: 'one\n' }, after: { text: 'one\ntwo\n' } })
+    expect(await of('work')).toMatchObject({ before: { text: 'one\ntwo\n' }, after: { text: 'one\ntwo\nthree\nfour\n' } })
+    expect(await of()).toMatchObject({ before: { text: 'one\n' }, after: { text: 'one\ntwo\nthree\nfour\n' } })
+    sh(repo, 'add', 'a.ts')
+    await expect(of('work')).rejects.toThrow(NO_CHANGE)
+  })
+
   it('reads HEAD and the folder for a modified file', async () => {
     const repo = await makeRepo({ 'src/app.ts': 'a\nb\n' })
     await write(repo, { 'src/app.ts': 'a\nc\n' })

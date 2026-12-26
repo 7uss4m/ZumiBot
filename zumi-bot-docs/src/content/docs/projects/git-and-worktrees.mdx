@@ -34,7 +34,27 @@ If the agent makes a worktree of its own with git and works there, the chip and 
 
 This panel reads git as it is now. It lists everything that is not committed, whether an agent changed it, a command did, or you did. An empty folder reads "No uncommitted changes. Everything is committed."
 
-The panel only reads. Nothing is staged, committed or changed by looking at it.
+Looking at the panel changes nothing. Staging, discarding and committing happen only when you press their buttons.
+
+## Stage, discard and commit
+
+The panel works like Source Control in Visual Studio Code. Files are grouped under **Staged Changes**, which go into the next commit, and **Changes**, which do not. A file you staged and then edited again is in both, each with its own diff. Files with merge conflicts come first, under **Merge Changes**.
+
+<Steps>
+
+1. **Point at a file** and choose **+** to stage it, or **−** under Staged Changes to take it out again. The same buttons beside a group's name act on the whole group. On a phone or tablet the buttons always show.
+
+2. **Write a message** in the box at the top, or choose the sparkle button to have Claude write one from the staged changes, in the style of your last commits. With nothing staged, it describes all changes. You can edit it before you commit.
+
+3. **Press Ctrl+Enter** (⌘Enter on a Mac) or choose **Commit**. If nothing is staged, ZumiBot asks whether to stage everything and commit it.
+
+</Steps>
+
+To throw a change away, choose the curved arrow on its row. ZumiBot asks first, because this cannot be undone: a file git tracks goes back to its staged version or the last commit, and an untracked file is deleted for good.
+
+Commits use the name and email set in git on the computer where ZumiBot runs, and your repository's hooks run as usual. If git refuses the commit, the reason shows under the button and your message stays. Nothing is pushed.
+
+These buttons show for **Uncommitted** changes only, not in the **Since start** view of a worktree. Writing a message uses a small amount of your Claude usage. The text of files that look like secrets, such as `.env`, is not sent. In a private chat, which runs on a local model, the sparkle button does not show.
 
 ## Open a file in VS Code
 

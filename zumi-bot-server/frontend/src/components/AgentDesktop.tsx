@@ -3,6 +3,7 @@ import type { DesktopStatus } from '@zumibot/shared/desktop'
 import { displayName, type AgentFields } from '@zumibot/shared/frontmatter'
 import { api } from '../api'
 import { errorMessage } from '../errors'
+import { myComputerLine } from '../state/myComputer'
 import { useConnected } from '../useConnected'
 import { useDesktop } from '../useAgentDesktop'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -47,6 +48,8 @@ export function AgentDesktop({ agentName, fields, onFields }: Props) {
   }, [agentName, connected])
   const savedOn = status !== null && status.state !== 'off'
   const missing = status?.state === 'unavailable' ? (status.missing ?? []) : null
+  const myComputer = myComputerLine(status?.myComputer)
+  const command = myComputer?.command
   return (
     <div className="browser-settings desktop-settings" data-testid="desktop-settings">
       <div>
@@ -56,6 +59,35 @@ export function AgentDesktop({ agentName, fields, onFields }: Props) {
           <p className="desktop-missing" role="status">
             Desktop unavailable on this server{missing.length ? ` (missing: ${missing.join(', ')})` : ''}
           </p>
+        )}
+        {isOn && myComputer && (
+          <>
+            <p role="status">{myComputer.text}</p>
+            {myComputer.warning && <p className="desktop-missing">{myComputer.warning}</p>}
+            {command && (
+              <div className="markdown">
+                <div className="code-block runnable">
+                  <pre>
+                    <code>{command}</code>
+                  </pre>
+                  <div className="code-tools">
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() =>
+                        void navigator.clipboard.writeText(command).then(
+                          () => setNotice('Setup command copied.'),
+                          () => setNotice('Could not copy. Select the command and copy it.')
+                        )
+                      }
+                    >
+                      Copy command
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
         )}
         {isOn && !savedOn && status !== null && <p>Save the agent to turn it on.</p>}
       </div>

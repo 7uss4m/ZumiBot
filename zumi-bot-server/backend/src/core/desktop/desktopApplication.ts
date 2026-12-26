@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+import { createPortalHands } from './portalHands'
 import { ScreenLock } from './screenLock'
 import type { BridgeHttp } from '../ipc/bridgeHttp'
 import { randomUUID } from 'node:crypto'
@@ -20,6 +22,7 @@ import { BrowserProfileStore } from '../browser/profileStore'
 import { loadDesktopConfig } from './config'
 import { DesktopManager, type HostCursor } from './desktopManager'
 import { createHostAdapter, hostMissing, resolveHostRuntime } from './hostDesktop'
+import { readHostSession } from './hostSession'
 import { serveDesktopIpc } from './desktopIpc'
 import { createProcessAdapter } from './desktopProcess'
 import { resolveDesktopRuntime, type DesktopRuntime } from './desktopRuntime'
@@ -58,7 +61,12 @@ export async function createDesktopApplication(d: {
   // Programs are looked up once, like the adapter that launches them: an install takes effect at the next start.
   const runtime = d.runtime ?? resolveDesktopRuntime(env)
   const hostRuntime = resolveHostRuntime(env, runtime.cuaDriver)
-  const missing = surface === 'host' ? hostMissing(env, hostRuntime) : process.platform === 'linux' ? [...runtime.missing] : ['Linux']
+  const missing = async (): Promise<readonly string[]> => {
+    if (process.platform !== 'linux') return ['Linux']
+    if (surface === 'own') return [...runtime.missing]
+    if (env.ZUMIBOT_MODE !== 'local') return ['Local mode']
+    return hostMissing(await readHostSession(env), hostRuntime)
+  }
   // Host profiles hold no data: only the opaque ids that name each agent's pointer.
   const profiles = new BrowserProfileStore(d.dataDir, randomUUID, surface === 'host' ? 'host-desktops' : 'desktops')
   let available = true
@@ -123,9 +131,10 @@ export async function createDesktopApplication(d: {
     }
     return { ...profile, agent: target.agent }
   }
+  const portal = surface === 'host' && !d.adapter ? createPortalHands({ file: join(d.dataDir, 'host-desktops', 'portal.json') }) : undefined
   const manager = new DesktopManager({
     profiles,
-    adapter: d.adapter ?? (surface === 'host' ? createHostAdapter({ runtime: hostRuntime, env }) : createProcessAdapter(runtime)),
+    adapter: d.adapter ?? (surface === 'host' ? createHostAdapter({ runtime: hostRuntime, env, portal }) : createProcessAdapter(runtime)),
     ...(d.onCursor ? { onCursor: d.onCursor } : {}),
     ...(surface === 'host' ? { screenLock: new ScreenLock() } : {}),
     // A diagnostic, not a dev hook: it must work in the packaged app, where the slowness is felt.
@@ -145,6 +154,7 @@ export async function createDesktopApplication(d: {
     ipc = await serveDesktopIpc({ manager, capabilities: new BrowserCapabilities(), runtime, surface, http: d.http })
   } catch (error) {
     await manager.close()
+    await portal?.close()
     await profiles.close()
     throw error
   }
@@ -152,7 +162,7 @@ export async function createDesktopApplication(d: {
     async plan(agent, chatId) {
       if (!computerUse(await summaryOf(agent))) return 'off'
       await requireMember({ agent, chatId })
-      if (missing.length > 0 || !available) return 'unavailable'
+      if ((await missing()).length > 0 || !available) return 'unavailable'
       try {
         return { profileId: (await profiles.ensure(agent)).id }
       } catch {
@@ -179,6 +189,8 @@ export async function createDesktopApplication(d: {
   let closing: Promise<void> | undefined
   return {
     surface,
+    /** What this surface lacks here, as fixed human names (empty when it can run). */
+    missing,
     manager,
     turns,
     resolveTarget,
@@ -186,7 +198,8 @@ export async function createDesktopApplication(d: {
     /** Never starts a desktop; an agent without computer use is 'off' and gets no profile. */
     async status(agent: string): Promise<DesktopStatus> {
       if (!computerUse(await requireAgent(agent))) return quiet(agent, 'off')
-      if (missing.length > 0) return quiet(agent, 'unavailable', { missing: [...missing] })
+      const reasons = await missing()
+      if (reasons.length > 0) return quiet(agent, 'unavailable', { missing: [...reasons] })
       if (!available) return quiet(agent, 'unavailable', { error: 'Desktop data could not be read' })
       return privateOperation(() => manager.status(agent))
     },
@@ -208,7 +221,7 @@ export async function createDesktopApplication(d: {
     close(): Promise<void> {
       return (closing ??= (async () => {
         // Revoking capabilities and stopping desktops go together, so neither waits behind a pending handoff.
-        const results = await Promise.allSettled([manager.close(), ipc.close()])
+        const results = await Promise.allSettled([manager.close(), ipc.close(), portal?.close()])
         await profiles.close()
         for (const result of results) if (result.status === 'rejected') throw new Error('Desktop cleanup could not be confirmed')
       })())

@@ -162,6 +162,18 @@
   overflow-wrap: anywhere;
   unicode-bidi: plaintext;
 }
+.viewer-board {
+  position: relative;
+  flex: 1;
+}
+.viewer-board .wb-preview {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  max-height: none;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
 .viewer-card {
   margin: auto;
   display: flex;

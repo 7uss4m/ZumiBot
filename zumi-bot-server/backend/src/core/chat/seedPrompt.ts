@@ -1,4 +1,5 @@
 import type { ChatItem, CompactSummary } from '@zumibot/shared/types'
+import { withoutBoard } from '@zumibot/shared/whiteboard'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { toolSummary } from '@zumibot/shared/toolSummary'
 import type { UserContent } from './controlProtocol'
@@ -145,7 +146,7 @@ export function buildSeedPrompt(history: ChatItem[], newText: string, maxChars =
 }
 
 export function makeTitle(text: string): string {
-  const chars = [...text.replace(/\s+/g, ' ').trim()]
+  const chars = [...withoutBoard(text).replace(/\s+/g, ' ').trim()]
   if (chars.length <= TITLE_MAX) return chars.join('')
   return chars.slice(0, TITLE_MAX - 1).join('') + '…'
 }

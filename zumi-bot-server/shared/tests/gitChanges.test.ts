@@ -36,18 +36,18 @@ describe('parseStatusZ', () => {
     expect(s.oid).toBe('0123456789abcdef')
     expect(s.head).toBe('main')
     expect(s.entries).toEqual([
-      { path: 'src/app.ts', kind: 'modified', staged: false, submodule: false },
-      { path: 'staged.ts', kind: 'modified', staged: true, submodule: false },
-      { path: 'new file.ts', kind: 'added', staged: true, submodule: false },
-      { path: 'added-then-edited.ts', kind: 'added', staged: true, submodule: false },
-      { path: 'gone.ts', kind: 'deleted', staged: true, submodule: false },
-      { path: 'gone-unstaged.ts', kind: 'deleted', staged: false, submodule: false },
-      { path: 'link', kind: 'typechange', staged: false, submodule: false },
-      { path: 'to/name.ts', from: 'from/name.ts', kind: 'renamed', staged: true, submodule: false },
-      { path: 'copy.ts', from: 'orig.ts', kind: 'copied', staged: true, submodule: false },
+      { path: 'src/app.ts', kind: 'modified', staged: false, submodule: false, work: 'modified' },
+      { path: 'staged.ts', kind: 'modified', staged: true, submodule: false, index: 'modified' },
+      { path: 'new file.ts', kind: 'added', staged: true, submodule: false, index: 'added' },
+      { path: 'added-then-edited.ts', kind: 'added', staged: true, submodule: false, index: 'added', work: 'modified' },
+      { path: 'gone.ts', kind: 'deleted', staged: true, submodule: false, index: 'deleted' },
+      { path: 'gone-unstaged.ts', kind: 'deleted', staged: false, submodule: false, work: 'deleted' },
+      { path: 'link', kind: 'typechange', staged: false, submodule: false, work: 'typechange' },
+      { path: 'to/name.ts', from: 'from/name.ts', kind: 'renamed', staged: true, submodule: false, index: 'renamed' },
+      { path: 'copy.ts', from: 'orig.ts', kind: 'copied', staged: true, submodule: false, index: 'copied' },
       { path: 'clash.ts', kind: 'conflicted', staged: false, submodule: false },
-      { path: 'vendor/lib', kind: 'modified', staged: false, submodule: true },
-      { path: 'notes  two spaces.md', kind: 'untracked', staged: false, submodule: false }
+      { path: 'vendor/lib', kind: 'modified', staged: false, submodule: true, work: 'modified' },
+      { path: 'notes  two spaces.md', kind: 'untracked', staged: false, submodule: false, work: 'untracked' }
     ])
   })
 
@@ -122,11 +122,44 @@ describe('listedEntries and gitChangesOf', () => {
       head: '0123456',
       more: 0,
       files: [
-        { path: 'a.ts', kind: 'untracked', staged: false, added: null, removed: null },
-        { path: 'b.ts', kind: 'modified', staged: false, added: 4, removed: 1 },
-        { path: 'c.ts', from: 'old-c.ts', kind: 'renamed', staged: true, added: 0, removed: 0 }
+        {
+          path: 'a.ts',
+          kind: 'untracked',
+          staged: false,
+          added: null,
+          removed: null,
+          work: { kind: 'untracked', added: null, removed: null }
+        },
+        { path: 'b.ts', kind: 'modified', staged: false, added: 4, removed: 1, work: { kind: 'modified', added: 4, removed: 1 } },
+        {
+          path: 'c.ts',
+          from: 'old-c.ts',
+          kind: 'renamed',
+          staged: true,
+          added: 0,
+          removed: 0,
+          index: { kind: 'renamed', added: 0, removed: 0 }
+        }
       ]
     })
+  })
+})
+
+describe('a file staged and then edited again', () => {
+  const s = parseStatusZ(z('# branch.oid 0123456789abcdef', '# branch.head main', '1 MM N... 100644 100644 100644 aaa bbb a.ts'))
+  const counts = new Map([['a.ts', { added: 5, removed: 0 }]])
+
+  it('has a row on each side with its own counts', () => {
+    const areas = { index: new Map([['a.ts', { added: 2, removed: 1 }]]), work: new Map([['a.ts', { added: 4, removed: 0 }]]) }
+    expect(gitChangesOf('/repo', s, s.entries, 0, counts, areas).files[0]).toMatchObject({
+      added: 5,
+      index: { kind: 'modified', added: 2, removed: 1 },
+      work: { kind: 'modified', added: 4, removed: 0 }
+    })
+  })
+
+  it('shows no counts rather than the total when a side was not counted', () => {
+    expect(gitChangesOf('/repo', s, s.entries, 0, counts).files[0]).toMatchObject({ index: { added: null }, work: { added: null } })
   })
 })
 

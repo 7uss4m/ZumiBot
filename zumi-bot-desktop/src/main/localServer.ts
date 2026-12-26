@@ -24,6 +24,8 @@ export interface LocalServerOptions {
   timeoutMs?: number
   killAfterMs?: number
   onStderr?(line: string): void
+  /** Stores the secret where the page reads it. Awaited before the server runs: a page still open from the last one reconnects the moment this one listens. */
+  beforeStart?(secret: string): Promise<void>
   /** The server died on its own (not through stop()). */
   onExit?(code: number | null, signal: NodeJS.Signals | null): void
   /** Windows: run `entry` inside WSL2 with its Node (wslLaunch.ts); `node` is unused. Asked and stopped over stdio. */
@@ -51,9 +53,10 @@ const TAKE_OVER_MS = 20_000
 const KILL_AFTER_MS = 10_000
 const STDERR_TAIL = 20
 
-export function startLocalServer(o: LocalServerOptions): Promise<LocalServer> {
+export async function startLocalServer(o: LocalServerOptions): Promise<LocalServer> {
   // The secret reaches the child through env only: argv and the URL are visible to other processes and logs.
   const secret = randomBytes(32).toString('hex')
+  await o.beforeStart?.(secret)
   const env: NodeJS.ProcessEnv = { ...o.env, ELECTRON_RUN_AS_NODE: '1', ZUMIBOT_MODE: 'local', ZUMIBOT_LOCAL_SECRET: secret }
   delete env[TAKE_OVER_ENV] // only the user's click asks for it, never an inherited variable
   if (o.takeOver) env[TAKE_OVER_ENV] = '1'

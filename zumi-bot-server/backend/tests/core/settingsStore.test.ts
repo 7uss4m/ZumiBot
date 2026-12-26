@@ -156,6 +156,16 @@ describe('SettingsStore', () => {
     expect((await new SettingsStore(dir).get()).suggestedReplies).toBe(true)
   })
 
+  it('snow, undo send and time left are absent until chosen, merge, and drop anything but a boolean', async () => {
+    const s = new SettingsStore(dir)
+    expect((await s.get()).uiPrefs).toBeUndefined()
+    await Promise.all([s.setUiPrefs({ snow: false }), s.setUiPrefs({ undoSend: false })])
+    expect(await s.setUiPrefs({ snow: true })).toEqual({ snow: true, undoSend: false })
+    expect((await new SettingsStore(dir).get()).uiPrefs).toEqual({ snow: true, undoSend: false })
+    await fs.writeFile(join(dir, 'settings.json'), '{"uiPrefs":{"snow":"no","timeLeft":false,"other":true}}')
+    expect((await new SettingsStore(dir).get()).uiPrefs).toEqual({ timeLeft: false })
+  })
+
   it('accent is blue by default, persists a pick, and an unknown one reads as blue', async () => {
     const s = new SettingsStore(dir)
     expect((await s.get()).accent).toBe('blue')

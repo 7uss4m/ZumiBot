@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { WEB_PICK_V, checkWebPickPair, type WebPickOpen } from '@zumibot/shared/webPick'
+import { join } from 'node:path'
+import { WEB_PICK_BUILD_FILE, WEB_PICK_V, checkWebPickPair, type WebPickOpen } from '@zumibot/shared/webPick'
 import { clientIp } from '../auth/guard'
 import type { Limiter } from '../auth/rateLimit'
 import type { PanelAccess } from '../core/webpick/panelAccess'
@@ -12,10 +14,21 @@ export interface WebPickHandlerDeps {
   access: Pick<PanelAccess, 'code'>
   /** Its own instance, never the login one. */
   limiter: Limiter
+  webDir: string
 }
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]{43})$/
 const PAIR_BYTES = 4096
+
+/** Which build of the extension Settings offers. Undefined when the web app was built without it: the panel still opens. */
+async function offeredBuild(webDir: string): Promise<string | undefined> {
+  try {
+    const { build } = JSON.parse(await readFile(join(webDir, WEB_PICK_BUILD_FILE), 'utf8')) as { build?: unknown }
+    return typeof build === 'string' ? build : undefined
+  } catch {
+    return undefined
+  }
+}
 
 function reply(res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void {
   sendJson(res, status, body, { 'Cache-Control': 'no-store', ...extra })
@@ -79,7 +92,7 @@ export function createWebPickHandler(d: WebPickHandlerDeps): (req: IncomingMessa
       await d.store.remove(browser.id)
       return reply(res, 200, { v: WEB_PICK_V })
     }
-    const opened: WebPickOpen = { v: WEB_PICK_V, code: d.access.code(browser.id) }
+    const opened: WebPickOpen = { v: WEB_PICK_V, code: d.access.code(browser.id), build: await offeredBuild(d.webDir) }
     return reply(res, 200, opened)
   }
 }

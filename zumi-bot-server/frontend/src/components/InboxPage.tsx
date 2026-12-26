@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import type { InboxFilter } from '../state/inbox'
+import { HistoryButtons } from './HistoryButtons'
 
 interface Props {
   filter: InboxFilter
@@ -64,6 +65,7 @@ export function InboxPage(p: Props) {
   return (
     <section className="inbox-page" data-testid="inbox-page" aria-label="Inbox">
       <header className="inbox-head">
+        <HistoryButtons />
         <h2>Inbox</h2>
         <div className="inbox-chips" role="group" aria-label="Filter">
           {visibleChips.map(({ id, label }) => (

@@ -9,6 +9,7 @@ import { pathFor } from '../state/route'
 import { chatTitle } from '../state/sidebarTree'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
+import { HistoryButtons } from './HistoryButtons'
 import { BotIcon } from './BotIcon'
 import { ConfirmDialog } from './ConfirmDialog'
 import { FolderIcon } from './FolderIcon'
@@ -16,6 +17,7 @@ import { MemberStack } from './MemberStack'
 import { MenuIcon } from './MenuIcon'
 import { archivedMenuItems } from '../state/embeds'
 import { Glyph } from './Sidebar'
+import { SidebarToggle } from './SidebarToggle'
 
 interface Props {
   /** On a small screen the list is a drawer; this is whether it is out. */
@@ -177,6 +179,7 @@ export function ArchivedNav(p: Props) {
       onKeyDown={onKey}
     >
       <div className="sidebar-head">
+        <HistoryButtons />
         <button type="button" className="settings-back" data-testid="archived-back" onClick={p.onBack}>
           <MenuIcon name="arrowLeft" />
           Back to chats
@@ -184,6 +187,7 @@ export function ArchivedNav(p: Props) {
           {!p.pending && p.unread && <span className="unread-dot" role="status" aria-label="Unread messages" data-tip="Unread messages" />}
         </button>
         <span className="grow" />
+        <SidebarToggle />
         <button
           ref={closeRef}
           type="button"

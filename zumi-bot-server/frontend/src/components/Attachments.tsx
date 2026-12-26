@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import type { Attachment } from '@zumibot/shared/types'
 import { attachmentUrl, formatSize, isThumbnail } from '@zumibot/shared/attachments'
+import type { Board } from '@zumibot/shared/whiteboard'
 import type { DraftFile } from '../state/draftFiles'
 import { previewUrl } from '../state/localPreviews'
-import { draftItems, sentItems, viewer } from '../state/viewer'
+import { boardItem, draftItems, sentItems, viewer } from '../state/viewer'
 
 const MISSING = 'File missing'
 
@@ -23,6 +24,18 @@ const RemoveButton = ({ name, onRemove }: { name: string; onRemove: () => void }
 const FileIcon = () => (
   <svg className="attach-file-icon" viewBox="0 0 16 16" aria-hidden="true">
     <path d="M4 1.75h5l3 3v9.5H4z M9 1.75v3h3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+  </svg>
+)
+
+const BoardIcon = () => (
+  <svg className="attach-file-icon" viewBox="0 0 16 16" aria-hidden="true">
+    <path
+      d="M1.75 2.75h5v4h-5z M9.25 9.25h5v4h-5z M4.25 6.75v4.5h5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+    />
   </svg>
 )
 
@@ -141,6 +154,29 @@ export function SentAttachments({ chatId, attachments }: { chatId: string; attac
           </span>
         )
       )}
+    </div>
+  )
+}
+
+/** The whiteboard a message was sent with, above its bubble like a file. A click shows the drawing as it was sent. */
+export function SentBoard({ messageId, board }: { messageId: string; board: Board }) {
+  const count = board.shapes.length
+  return (
+    <div className="sent-attachments" data-testid="sent-board">
+      <span className="sent-item">
+        <span className="attach-chip">
+          <button
+            type="button"
+            className="attach-open"
+            data-tip="Show the sketch"
+            onClick={() => viewer.open([boardItem(messageId, board)], 0)}
+          >
+            <BoardIcon />
+            <span className="picker-text">Whiteboard</span>
+            <span className="attach-size">{count === 1 ? '1 shape' : `${count} shapes`}</span>
+          </button>
+        </span>
+      </span>
     </div>
   )
 }

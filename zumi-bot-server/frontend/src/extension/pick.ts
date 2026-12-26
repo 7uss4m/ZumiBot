@@ -223,4 +223,6 @@ globalThis.__zumibotPick?.release()
 const mine = picker()
 globalThis.__zumibotPick = mine
 // The panel holds this open while it waits: closing the panel takes the outline away.
-chrome.runtime.onConnect.addListener((port) => port.onDisconnect.addListener(() => mine.cancel()))
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === 'pick') port.onDisconnect.addListener(() => mine.cancel())
+})

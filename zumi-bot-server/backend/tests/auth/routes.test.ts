@@ -77,7 +77,7 @@ async function startRig(
   const limiter = o.limiter ? o.limiter(createLimiter({ now })) : createLimiter({ now })
   const logs: string[] = []
   let hub!: Hub
-  const gate = createGate({ config, auth, limiter, hub: () => hub, log: (l) => logs.push(l), sessionEnded: o.sessionEnded })
+  const gate = createGate({ config, auth, limiter, hub: () => hub, log: (l) => logs.push(l), now, sessionEnded: o.sessionEnded })
   hub = createHub(
     {},
     { pingMs: o.pingMs ?? 30_000, closeGraceMs: 200, isValid: mode === 'vps' ? (k) => auth.checkSessionKey(k) : async () => true }
@@ -556,11 +556,29 @@ describe('login concurrency', () => {
 describe('local mode', () => {
   it('has no /login (404) and no /api/login (404)', async () => {
     rig = await startRig({ mode: 'local' })
+    rig.clock.now += 60_000 // just after a start /login waits for the cookie instead, below
     expect((await fetch(`${rig.base}/login`, { redirect: 'manual' })).status).toBe(404)
     expect((await fetch(`${rig.base}/login.js`, { redirect: 'manual' })).status).toBe(404)
     const res = await rig.login({ password: PASSWORD, code: '123456' }, { origin: 'http://127.0.0.1' })
     expect(res.status).toBe(404)
     expect((await fetch(`${rig.base}/api/logout`, { method: 'POST' })).status).toBe(404)
+  })
+
+  // An update's restart: the open page reconnects before the shell has stored the new server's cookie.
+  it('just after a start, /login retries itself and goes back to the page once the cookie is there', async () => {
+    rig = await startRig({ mode: 'local' })
+    const url = `${rig.base}/login?next=%2Fchat%2Fabc`
+    const wait = await fetch(url, { redirect: 'manual' })
+    expect(wait.status).toBe(200)
+    expect(wait.headers.get('refresh')).toBe('1')
+    expect(wait.headers.get('cache-control')).toBe('no-store')
+    expect(await wait.text()).toContain('Starting ZumiBot')
+    const cookie = `cb_local=${'L'.repeat(40)}`
+    const back = await fetch(url, { redirect: 'manual', headers: { cookie } })
+    expect(back.status).toBe(302)
+    expect(back.headers.get('location')).toBe('/chat/abc')
+    const away = await fetch(`${rig.base}/login?next=%2F%2Fevil.test`, { redirect: 'manual', headers: { cookie } })
+    expect(away.headers.get('location')).toBe('/')
   })
 
   it('serves /favicon.png from the web dir, and only with the secret', async () => {

@@ -82,6 +82,19 @@ input {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.wp-update {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-raised);
+  font-size: 12px;
+}
+.wp-update p {
+  flex-basis: 100%;
+  margin: 0;
+}
 .wp-link {
   padding: 0;
   border: 0;
@@ -89,7 +102,7 @@ input {
   color: var(--link);
   cursor: pointer;
 }
-:is(.wp button, .wp a, .wp textarea, .wp select, .wp input, .wp summary):focus-visible {
+:is(.wp button, .wp a, .wp textarea, .wp select, .wp input, .wp summary, .wp-link):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }

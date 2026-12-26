@@ -180,6 +180,9 @@ import type { InputTurns } from '../terminalInput/inputApplication'
 import type { InputTurn } from '../terminalInput/inputIpc'
 import { INPUT_SYSTEM } from '../terminalInput/inputPrompt'
 import { screenRowResult } from '../screen/screenRow'
+import { TAB_SERVER, type TabRequest } from '@zumibot/shared/webTab'
+import type { TabTurn, TabTurns } from '../webtab/tabApplication'
+import { tabRowResult } from '../webtab/tabTools'
 import { automationTool, confirmOnly, WRITE_REFUSED } from '@zumibot/shared/automations'
 import type { StepRule } from '@zumibot/shared/workflows'
 import { stepRuleFits, stepRuleRefused, withStepRule } from '@zumibot/shared/stepRules'
@@ -517,6 +520,8 @@ export interface ChatServiceDeps {
   // that turns its looks into chat cards. screenStopChat ends the chat's pending looks as stopped, where its running state ends.
   screenTurns?: ScreenTurns
   screenStopChat?(chatId: string): void
+  // The tab beside Chrome's side panel (docs/architecture/chrome-extension.md): only for a run the user drives whose message came with one.
+  tabTurns?: TabTurns
   // Terminal input (docs/architecture/terminal-input.md): askpass and BROWSER helper env on every attempt of a Claude run the
   // user drives, never a sandboxed or contained one. Each attempt registers the callback that turns its prompts into chat cards.
   inputTurns?: InputTurns
@@ -641,6 +646,8 @@ const PRIVATE_ENV = {
     'ZUMIBOT_ASKS_IPC',
     'ZUMIBOT_SCREEN_CAPABILITY',
     'ZUMIBOT_SCREEN_IPC',
+    'ZUMIBOT_TAB_CAPABILITY',
+    'ZUMIBOT_TAB_IPC',
     'ZUMIBOT_AUTOMATIONS_CAPABILITY',
     'ZUMIBOT_AUTOMATIONS_IPC',
     'ZUMIBOT_RECALL_CAPABILITY',
@@ -780,6 +787,7 @@ export const keptGroupCompact = (
 /** The engine a side base runs on: Codex, an ACP-based engine (`agy`, `grok`, `acp`), or Claude. */
 export const sideBaseEngine = (base: Pick<SideBase, 'codex' | 'acp'>): Engine =>
   base.codex !== undefined ? 'codex' : base.acp !== undefined ? base.acp.engine : 'claude'
+const tabTool = (name: string) => name.startsWith(`mcp__${TAB_SERVER}__`)
 const browserTool = (name: string) => name.startsWith('mcp__zumibot_browser__')
 // Unlike browser calls, a desktop call is shown as it is (a click is meaningless to approve unseen); only its result,
 // which may hold a screenshot, is replaced (own desktop and host "My computer" alike).
@@ -787,7 +795,7 @@ const desktopTool = (name: string) => name.startsWith('mcp__zumibot_desktop__') 
 const MINIAPP_GATED_TOOLS = new Set<string>([MINIAPP_CREATE_TOOL, MINIAPP_SET_DATA_TOOL, MINIAPP_UPDATE_TOOL, MINIAPP_SET_REFRESH_TOOL])
 const DESKTOP_ACTION_SET = new Set<string>(DESKTOP_ASK_RULES)
 /** How a dispatched subagent's tool is stored: browser, desktop and vault_items calls the way chat items store them. */
-export const privateToolOf = (name: string): 'browser' | 'desktop' | 'vault' | 'screen' | null =>
+export const privateToolOf = (name: string): 'browser' | 'desktop' | 'vault' | 'screen' | 'tab' | null =>
   browserTool(name)
     ? 'browser'
     : desktopTool(name)
@@ -796,7 +804,9 @@ export const privateToolOf = (name: string): 'browser' | 'desktop' | 'vault' | '
         ? 'vault'
         : name === SCREEN_TOOL_NAME
           ? 'screen'
-          : null
+          : tabTool(name)
+            ? 'tab'
+            : null
 const noDesktopTurn = (): DesktopTurn => ({ args: [], mcp: NO_MCP, env: {}, prompt: desktopUnavailablePrompt, dispose: async () => {} })
 // The risk hint goes to an outside service: typed text (passwords slip in) leaves as its length only. The card shows it all.
 function riskInput(toolName: string, input: unknown): unknown {
@@ -866,6 +876,8 @@ export interface TurnSlot {
   vaultPending: Set<string>
   // Pending screen look cards: they count as waiting too.
   screenPending: Set<string>
+  // Pending cards for the use of a tab: they count as waiting too.
+  tabPending: Set<string>
   // Pending terminal input cards (a sudo password): they count as waiting too.
   inputPending: Set<string>
   // Question cards the twin is still weighing: in `pending` (the user may answer them), but not counted, so nobody is told yet.
@@ -904,6 +916,7 @@ const pendingOf = (r: Running) =>
       s.browserPending.size +
       s.vaultPending.size +
       s.screenPending.size +
+      s.tabPending.size +
       s.inputPending.size,
     0
   )
@@ -1647,6 +1660,16 @@ export class ChatService {
     }
   }
 
+  /** The bridge of a turn whose message came with a tab, or null; a failure only costs the run the tab. */
+  private tabTurn(...args: Parameters<TabTurns['create']>): TabTurn | null {
+    try {
+      return this.d.tabTurns?.create(...args) ?? null
+    } catch {
+      console.error('tab tools unavailable for this run')
+      return null
+    }
+  }
+
   /** One attempt's screen bridge, or null: an IPC that is gone (the server is stopping) only costs the run the tool. */
   private screenTurn(owner: ScreenOwner, onCard: (request: ScreenRequest) => Promise<void>): ScreenTurn | null {
     if (!this.d.screenTurns) return null
@@ -1705,7 +1728,8 @@ export class ChatService {
           .map((i) =>
             i.type === 'browser-action' && i.agent === from
               ? { ...i, agent: to, handoff: { ...i.handoff, agent: to } }
-              : (i.type === 'vault-approval' || i.type === 'screen-request' || i.type === 'input-request') && i.agent === from
+              : (i.type === 'vault-approval' || i.type === 'screen-request' || i.type === 'tab-request' || i.type === 'input-request') &&
+                  i.agent === from
                 ? { ...i, agent: to }
                 : i
           )
@@ -3048,6 +3072,7 @@ export class ChatService {
       browserPending: new Set(),
       vaultPending: new Set(),
       screenPending: new Set(),
+      tabPending: new Set(),
       inputPending: new Set(),
       twinHeld: new Map(),
       disposeBrowser: null,
@@ -3205,6 +3230,8 @@ export class ChatService {
     // The same runs as the screen, on Claude only (the env reaches its Bash), never sandboxed or contained: the helper talks to a
     // socket on the host, and sudo cannot raise a sandboxed process anyway. A function: the isolation level is read later.
     const inputable = () => this.d.inputTurns !== undefined && screenableRun && engine === 'claude' && isolationOf() === 'off'
+    let tabBridged = false // as todoBridged: only our own bridge's tools skip the CLI's card, since the first call has its own
+    const ownTab = (name: string) => tabBridged && tabTool(name)
     const ownScreen = (name: string) => screenBridged && name === SCREEN_TOOL_NAME
     // Zumi Bot, and the Voice Assistant read-only, never a Compact. Neither joins a room; the author check keeps a room turn out.
     // Only a message the user typed to Zumi Bot may change routines and workflows: Jarvis hands a change to Zumi Bot.
@@ -3461,7 +3488,7 @@ export class ChatService {
     // screen's: those stay out of the chat on purpose (vault-filled pages, the user's own screen).
     const keepImages = (toolUseId: string, images: ToolImage[]) => {
       const tool = ref.get().find((i) => i.type === 'tool' && i.id === toolUseId && i.turn === spec.turnId)
-      if (tool?.type !== 'tool' || browserTool(tool.name) || desktopTool(tool.name) || tool.name === SCREEN_TOOL_NAME) return
+      if (tool?.type !== 'tool' || privateToolOf(tool.name) !== null) return
       const sink = this.d.files
       if (!sink.saveImage) return
       later(async () => {
@@ -4003,7 +4030,7 @@ export class ChatService {
             type: 'tool',
             id: e.id,
             name: e.name,
-            input: e.name === FILL_TOOL ? fillRowInput(e.input) : browserTool(e.name) ? {} : e.input,
+            input: e.name === FILL_TOOL ? fillRowInput(e.input) : browserTool(e.name) || tabTool(e.name) ? {} : e.input,
             result: null,
             isError: false,
             blocked: false,
@@ -4039,7 +4066,9 @@ export class ChatService {
                       : // Shared or not, never the frame or the tool's text.
                         tool.name === SCREEN_TOOL_NAME
                         ? screenRowResult(e.content, e.isError)
-                        : e.content,
+                        : tabTool(tool.name)
+                          ? tabRowResult(e.content, e.isError)
+                          : e.content,
             isError: e.isError,
             doneTs: now(),
             ...(e.isError && e.content === APPROVAL_REQUIRED && !unansweredCard(e.toolUseId) ? { blocked: true } : {})
@@ -4104,6 +4133,12 @@ export class ChatService {
           if (ownScreen(e.toolName)) {
             reply(allowResponse(e.requestId, e.input))
             tap?.decided(e.requestId, { kind: 'allowedByZumiBot', why: 'screen' })
+            break
+          }
+          // The user allows the tab on its own card, before anything of it is read, so no CLI card, rule or risk hint covers it.
+          if (ownTab(e.toolName)) {
+            reply(allowResponse(e.requestId, e.input))
+            tap?.decided(e.requestId, { kind: 'allowedByZumiBot', why: 'tab' })
             break
           }
           // An ask runs nothing itself: every tool the asked agent uses goes through that agent's own approvals.
@@ -4660,6 +4695,38 @@ export class ChatService {
         pushApprovals()
       }
     }
+    // The use of a tab becomes a card the same way, under the attempt's turn id; once the attempt is over it writes nothing.
+    const tabCard = (open: { value: boolean }) => async (request: TabRequest) => {
+      if (!open.value) return
+      const same = (i: ChatItem): i is Extract<ChatItem, { type: 'tab-request' }> => i.type === 'tab-request' && i.id === request.id
+      const card: ChatItem = {
+        type: 'tab-request',
+        id: request.id,
+        ts: now(),
+        agent: spec.author ?? spec.agentName,
+        request: { ...request },
+        ...(spec.turnId === undefined ? {} : { turn: spec.turnId })
+      }
+      ref.set(ref.get().some(same) ? ref.get().map((i) => (same(i) ? { ...i, request: { ...request } } : i)) : [...ref.get(), card])
+      if (request.status === 'pending') slot.tabPending.add(request.id)
+      else slot.tabPending.delete(request.id)
+      saveAndPush(false)
+      pushApprovals()
+      await pending
+    }
+    // What a turn that ends leaves behind: its waiting tab cards read interrupted, never pending.
+    const closeTabCards = (turnId: string) => {
+      const counted = slot.tabPending.size > 0
+      slot.tabPending.clear()
+      const mine = (i: ChatItem): i is Extract<ChatItem, { type: 'tab-request' }> =>
+        i.type === 'tab-request' && i.request.turnId === turnId && i.request.status === 'pending'
+      const changed = ref.get().some(mine)
+      if (changed) ref.set(ref.get().map((i) => (mine(i) ? { ...i, request: { ...i.request, status: 'interrupted' } } : i)))
+      if (changed || counted) {
+        saveAndPush(false)
+        pushApprovals()
+      }
+    }
     // A terminal prompt or login link becomes a card the same way, under the attempt's turn id; once the attempt is over it
     // writes nothing. The card never holds the answer: only the prompt, the program and its status.
     const inputCard = (open: { value: boolean }) => async (request: InputRequest) => {
@@ -4718,6 +4785,7 @@ export class ChatService {
       vaultBridged = false
       askBridged = false
       screenBridged = false
+      tabBridged = false
       automationBridged = false
       sandboxNet = null
       container = null
@@ -4745,6 +4813,7 @@ export class ChatService {
       let ask: AskTurn | null = null
       let screen: ScreenTurn | null = null
       let input: InputTurn | null = null
+      let tab: TabTurn | null = null
       let automation: AutomationTurn | null = null
       let proc: ProcessTurn | null = null
       let recall: RecallTurn | null = null
@@ -4756,6 +4825,7 @@ export class ChatService {
       const vaultOpen = { value: true }
       const unregisterVault = this.d.vaultApprovals?.registerTurn(turnId, vaultCard(vaultOpen))
       const screenOpen = { value: true }
+      const tabOpen = { value: true }
       const inputOpen = { value: true }
       // The Voice Assistant skips only the heavy bridges (browser, desktop, screen, terminal input): each starts a session per
       // turn. It keeps the core ones (board, asks, vault, processes, recall, Mem0) so it can act; they start in parallel.
@@ -4883,6 +4953,12 @@ export class ChatService {
         if (screenable && !voiceLean) screen = this.screenTurn({ chatId, turnId, agent: ruleAgent }, screenCard(screenOpen))
         screenBridged = screen !== null
         for (const value of [screen?.env.ZUMIBOT_SCREEN_CAPABILITY, screen?.env.ZUMIBOT_SCREEN_IPC])
+          if (value) privateValues.set(value, '[private browser value]')
+        // Only with a message that came with a tab, so an ordinary turn never sees these tools.
+        if (screenableRun && !embed && !emulatedCompact && turnMessage !== null)
+          tab = this.tabTurn({ chatId, turnId, agent: ruleAgent, messageId: turnMessage }, tabCard(tabOpen))
+        tabBridged = tab !== null
+        for (const value of [tab?.env.ZUMIBOT_TAB_CAPABILITY, tab?.env.ZUMIBOT_TAB_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // Also on every attempt, so the prompt never varies between a chat's turns. Env only: no tool, no MCP server.
         if (inputable() && !voiceLean) input = this.inputTurn({ chatId, turnId, agent: ruleAgent }, inputCard(inputOpen))
@@ -5203,6 +5279,7 @@ export class ChatService {
           vault ||
           ask ||
           screen ||
+          tab ||
           input ||
           automation ||
           proc ||
@@ -5225,6 +5302,7 @@ export class ChatService {
                 ...vault?.env,
                 ...ask?.env,
                 ...screen?.env,
+                ...tab?.env,
                 ...input?.env,
                 ...automation?.env,
                 ...proc?.env,
@@ -5283,6 +5361,7 @@ export class ChatService {
           vault?.mcp,
           ask?.mcp,
           screen?.mcp,
+          tab?.mcp,
           proc?.mcp,
           recall?.mcp,
           memory?.mcp,
@@ -5323,7 +5402,7 @@ export class ChatService {
               model: codexModel(spec.model ?? def?.model),
               permissionMode: spec.permissionMode === 'manual' ? 'manual' : this.d.permissionMode,
               ...(codexCompactAt !== null ? { autoCompactTokenLimit: codexCompactAt } : {}),
-              baseInstructions: [def?.body ?? '', system, browser?.prompt, desktop?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
+              baseInstructions: [def?.body ?? '', system, browser?.prompt, desktop?.prompt, tab?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
               mcpServers: [...bridgeServers, ...ownCodex],
               ...(codexProfile ? { profile: codexProfile } : {}),
               ...(guarded ? { hooks: codexHooks } : {})
@@ -5338,6 +5417,7 @@ export class ChatService {
             ...(vault?.args ?? []),
             ...(ask?.args ?? []),
             ...(screen?.args ?? []),
+            ...(tab?.args ?? []),
             ...(automation?.args ?? []),
             ...(proc?.args ?? []),
             ...(recall?.args ?? []),
@@ -5372,7 +5452,7 @@ export class ChatService {
             // turn, and one unreachable user-level server cost each voice turn ~26 s (CLI 2.1.352).
             ...(voiceLean ? ['--strict-mcp-config'] : [])
           ],
-          appendSystemPrompt: [system, browser?.prompt, desktop?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
+          appendSystemPrompt: [system, browser?.prompt, desktop?.prompt, tab?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
           thinking,
           ...(steering ? { replayUser: true } : {})
         })
@@ -5409,7 +5489,7 @@ export class ChatService {
               ...(spec.effort !== undefined ? { effort: spec.effort } : {}),
               permissionMode: agyRunMode,
               addDirs: addDirsOf(spec.extraArgs),
-              systemPrompt: [def?.body ?? '', system, browser?.prompt, desktop?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
+              systemPrompt: [def?.body ?? '', system, browser?.prompt, desktop?.prompt, tab?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
               ...acpServersOf(false),
               requestTag: randomUUID()
             }
@@ -5427,7 +5507,7 @@ export class ChatService {
               ...protocolBaseline,
               ...(pickedModel !== undefined ? { model: pickedModel } : {}),
               permissionMode: runModeNow,
-              systemPrompt: [def?.body ?? '', system, browser?.prompt, desktop?.prompt].filter(Boolean).join('\n\n'),
+              systemPrompt: [def?.body ?? '', system, browser?.prompt, desktop?.prompt, tab?.prompt].filter(Boolean).join('\n\n'),
               ...acpServersOf(guarded),
               ...(guarded && grokGuard ? { guard: grokGuard } : {}),
               requestTag: randomUUID()
@@ -5442,7 +5522,7 @@ export class ChatService {
             { ...turnOf(env), bin: own.bin, env: env ?? {} },
             {
               args: own.launch.args,
-              systemPrompt: [own.body, system, browser?.prompt, desktop?.prompt].filter(Boolean).join('\n\n'),
+              systemPrompt: [own.body, system, browser?.prompt, desktop?.prompt, tab?.prompt].filter(Boolean).join('\n\n'),
               ...acpServersOf(false),
               // Agents number their requests from 0 in every process: a fresh tag per attempt keeps a card from answering another's.
               requestTag: randomUUID(),
@@ -5609,6 +5689,7 @@ export class ChatService {
         // Revokes the capability and aborts a call still open, which stops the asked agent.
         ask?.dispose()
         screen?.dispose()
+        tab?.dispose()
         input?.dispose()
         todo?.dispose()
         vault?.dispose()
@@ -5625,6 +5706,8 @@ export class ChatService {
         // The screen turn's own dispose unregistered its callback; a look it aborted is closed here as interrupted.
         screenOpen.value = false
         closeScreenCards(turnId)
+        tabOpen.value = false
+        closeTabCards(turnId)
         inputOpen.value = false
         closeInputCards(turnId)
         // Both, even when one fails: no capability may outlive its attempt. The container too (its proxies, a leftover container).

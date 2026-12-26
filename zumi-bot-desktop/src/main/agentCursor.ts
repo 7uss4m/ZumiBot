@@ -222,12 +222,15 @@ export function createAgentCursors(o: { onStop(viewId: string, chatId: string): 
         t = tag
       t.x = c.x
       t.y = c.y
+      // On its way the tooltip can pass over the very point the agent is about to click.
+      if (!t.win.isDestroyed()) t.win.setIgnoreMouseEvents(true)
       t.glide = setInterval(() => {
         const k = Math.min(1, (Date.now() - start) / GLIDE_MS)
         place(t, from.x + (c.x - from.x) * k, from.y + (c.y - from.y) * k)
         if (k >= 1 && t.glide) {
           clearInterval(t.glide)
           t.glide = undefined
+          if (!t.win.isDestroyed()) t.win.setIgnoreMouseEvents(false)
         }
       }, 16)
     },

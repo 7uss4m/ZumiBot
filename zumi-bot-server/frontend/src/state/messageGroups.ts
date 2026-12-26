@@ -15,6 +15,7 @@ export type AgentItem = Extract<
       | 'approval'
       | 'browser-action'
       | 'vault-approval'
+      | 'tab-request'
       | 'screen-request'
       | 'input-request'
       | 'peerReply'

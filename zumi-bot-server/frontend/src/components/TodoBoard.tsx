@@ -65,6 +65,7 @@ import { TodoFilters } from './TodoFilters'
 import { TodoGrid } from './TodoGrid'
 import { NightShiftPanel } from './NightShiftPanel'
 import { TodoAddForm, TodoUndoToast, useTodoActions } from './TodoParts'
+import { HistoryButtons } from './HistoryButtons'
 
 // Per device; storage can be blocked or throw, and the board works without it.
 function loadCollapsed(): TodoStatus[] {
@@ -363,6 +364,7 @@ export function TodoBoard({
           </p>
         )}
         <header className="todos-page-head board-head">
+          <HistoryButtons />
           <div className="todos-page-title">
             <h2>To-dos</h2>
             <span className="todos-page-who">Every task, wherever it was made</span>

@@ -1,4 +1,5 @@
 import { Suspense, createContext, lazy, memo, useContext, useMemo, useState, type ComponentProps } from 'react'
+import { appHistory } from '../net/appHistory'
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options } from 'react-markdown'
 import { mediaRouteImage, replyFileUrl } from '@zumibot/shared/media'
 import rehypeKatex from 'rehype-katex'
@@ -162,7 +163,7 @@ function AppAnchor({ node: _node, ...props }: ComponentProps<'a'> & ExtraProps) 
           if (card !== null) return openCard?.(card)
           // The same address is the same view (the address follows it), so there is nothing to push or open.
           if (path === window.location.pathname + window.location.search + window.location.hash) return
-          history.pushState(null, '', path)
+          appHistory.push(path)
           window.dispatchEvent(new PopStateEvent('popstate'))
         }}
       />

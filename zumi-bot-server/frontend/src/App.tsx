@@ -1,5 +1,5 @@
 import { useTurnEtas } from './net/useTurnEtas'
-import { useTimeLeftOn } from './state/timeLeftPref'
+import { loadUiPref, useUiPref } from './state/uiPrefs'
 import { AUTOPILOT_REFUSALS } from '@zumibot/shared/autopilot'
 import {
   useCallback,
@@ -44,6 +44,7 @@ import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { ZUMI_LEARN_COMMAND } from '@zumibot/shared/learn'
 import { ZUMI_TEACH_COMMAND } from '@zumibot/shared/teach'
 import type { PickChip, PickRole } from '@zumibot/shared/picks'
+import type { TabOffer } from '@zumibot/shared/webTab'
 import { addPick, removePick, setRole, changeLocal, isLocal, keepPicks } from './state/draftPicks'
 import { AgentDesktopContext, DesktopShowContext, useAgentDesktop } from './useAgentDesktop'
 import { BrowserPanel } from './components/BrowserPanel'
@@ -200,6 +201,8 @@ import { NewChatView } from './components/NewChatView'
 import { RoutineEditor } from './components/RoutineEditor'
 import { RoutinesSidebar } from './components/RoutinesSidebar'
 import { Sidebar } from './components/Sidebar'
+import { SidebarToggle, SidebarToggleContext } from './components/SidebarToggle'
+import { HistoryButtons } from './components/HistoryButtons'
 import { SettingsNav, SettingsPage } from './components/Settings'
 import { jumpToSetting } from './settingsJump'
 import type { SettingsItem } from './state/settingsSearch'
@@ -223,6 +226,7 @@ import { miniAppUpdateDraft } from './state/miniApps'
 import type { PinnedMiniApp } from '@zumibot/shared/miniApps'
 import { ProcessMark, SidePanelMenu, SidePanelToggle } from './components/SidePanelMenu'
 import { saveRailMode as storeRailMode, type RailMode } from './state/railMode'
+import { isSidebarKey, loadSidebarCollapsed, saveSidebarCollapsed } from './state/sidebarCollapsed'
 import { anyWaiting } from './state/routinesList'
 import { errorMessage } from './errors'
 import { NARROW_QUERY, useNarrow } from './media'
@@ -230,11 +234,12 @@ import { refFileName, type RefTarget } from '@zumibot/shared/refs'
 import { islandBridge } from './net/island'
 import { SplitPane } from './components/SplitPane'
 import { loadSplitChat, saveSplitChat, splitStillValid } from './state/splitView'
+import { appHistory, historyKey } from './net/appHistory'
 import { openChatWindow, popoutBridge, popoutChatId } from './net/popout'
 import { panelPage } from './net/panel'
 import { NOT_IN_PANEL, lastPanelChat, rememberPanelChat } from './state/panel'
 import { usePanelShell } from './usePanelShell'
-import { PanelHeader, PanelHome } from './components/PanelPage'
+import { PanelHeader, PanelHome, PanelSettings } from './components/PanelPage'
 import { canPopOutMission, openChatFromMessage, openFromPopout, popOutMission } from './net/missionWindow'
 import { onBeforeSignedOut } from './net/signedOut'
 import type { ApprovalReply } from './state/approvals'
@@ -273,13 +278,14 @@ import { barTitle, pendingElsewhere } from './state/mobileBar'
 import { settingsLabel, shownSection, visibleSections } from './state/settings'
 import { sendsAsTask } from './state/tasks'
 import type { SendHow } from './state/sendKeys'
-import { createUndoSends, loadUndoSend, type HeldMessage } from './state/undoSend'
+import { createUndoSends, type HeldMessage } from './state/undoSend'
 import { explainText } from './state/reply'
 import { explainFileText, filesCount, withFileQuote } from './state/filesPanel'
 import { isChatView, isOpenBrowser, isOpenDesktop, panelLive, pendingHandoff, shownSide, type LiveView } from './state/sidePanel'
 import { useGitStatus } from './useGitStatus'
 import { useConflicts } from './useConflicts'
 import { SnowLayer } from './components/SnowLayer'
+import { PanelTabContext } from './components/TabChip'
 import { desktopApprovalPending } from './state/desktopView'
 import { screenPending } from './state/screenShare'
 import {
@@ -348,19 +354,24 @@ function MainContexts({
   todoCardEnv,
   openInAgentBrowser,
   openCard,
+  toggleSidebar,
   children
 }: {
   todoCardEnv: ComponentProps<typeof TodoCardEnvContext.Provider>['value']
   openInAgentBrowser?: (url: string) => void
   /** Opens a card's link over the page; null where it goes to the board instead (the board itself). */
   openCard: ((taskId: string) => void) | null
+  /** Hides or shows the column beside the rail; null where the view has none to hide. */
+  toggleSidebar: (() => void) | null
   children: ReactNode
 }) {
   return (
     <TodoCardEnvContext.Provider value={todoCardEnv}>
       <LinkMenuContext.Provider value={{ openInAgentBrowser }}>
         <AppLinkContext.Provider value={popout ? openOutsidePopout : null}>
-          <CardLinkContext.Provider value={popout ? null : openCard}>{children}</CardLinkContext.Provider>
+          <CardLinkContext.Provider value={popout ? null : openCard}>
+            <SidebarToggleContext.Provider value={popout ? null : toggleSidebar}>{children}</SidebarToggleContext.Provider>
+          </CardLinkContext.Provider>
         </AppLinkContext.Provider>
       </LinkMenuContext.Provider>
     </TodoCardEnvContext.Provider>
@@ -832,6 +843,42 @@ export default function App() {
       go(...args)
     }
 
+  // The column beside the rail, hidden for more room (wide screens only: on a small one it is the drawer). The Inbox and
+  // To-dos have no column, and Settings keep theirs, since their section list is the only way around them.
+  const [sidebarCollapsed, setCollapsed] = useState<boolean>(loadSidebarCollapsed)
+  const setSidebarCollapsed = (collapsed: boolean): void => {
+    setCollapsed(collapsed)
+    saveSidebarCollapsed(collapsed)
+  }
+  // The pressed button goes away with the press, so the focus moves to the one that takes its place.
+  const refocusToggle = useRef(false)
+  const toggleSidebar = (): void => {
+    refocusToggle.current = true
+    setSidebarCollapsed(!sidebarCollapsed)
+  }
+  useEffect(() => {
+    if (!refocusToggle.current) return
+    refocusToggle.current = false
+    document.querySelector<HTMLElement>(sidebarCollapsed ? '.sidebar-show' : '#sidebar .sidebar-toggle')?.focus()
+  }, [sidebarCollapsed])
+  const canCollapse = settings === null && inboxPage === null && todosPage === null
+  useEffect(() => {
+    if (pageMode || !canCollapse) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (!isSidebarKey(e) || window.matchMedia(NARROW_QUERY).matches) return
+      // A terminal's Ctrl+B is its own (tmux's prefix); an open dialog or menu may sit in the column.
+      const target = e.target instanceof Element ? e.target : null
+      if (target?.closest('.xterm')) return
+      // ProseMirror cancels Ctrl+B even with no bold to toggle, so from the message box a cancelled key is still ours.
+      if (e.defaultPrevented && !target?.closest('.ProseMirror')) return
+      if (document.querySelector('.modal-backdrop, [role="dialog"], .menu, [role="menu"]')) return
+      e.preventDefault()
+      if (!e.repeat) setSidebarCollapsed(!sidebarCollapsed)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [canCollapse, sidebarCollapsed])
+
   // Every move away from the editor goes through here so unsaved edits are never dropped silently.
   const navigate = (go: () => void): void => {
     if (navigating.current) return
@@ -879,6 +926,7 @@ export default function App() {
   // the list, which is its drawer.
   const openArchived = (): void => {
     navigate(() => {
+      setSidebarCollapsed(false) // the archived list is the column: hidden, the pick would seem to do nothing
       navigationStore.openArchived(window.matchMedia(NARROW_QUERY).matches)
     })
   }
@@ -933,7 +981,7 @@ export default function App() {
       history.back() // the popstate handler hides the page
       return
     }
-    history.replaceState(null, '', '/')
+    history.replaceState(history.state, '', '/')
     navigationStore.closeMission()
   }, [])
 
@@ -1075,9 +1123,29 @@ export default function App() {
       const parsed = parseLocation(location.pathname, location.search)
       navigate(() => navigationStore.applyPopState(parsed))
     }
+    const stop = appHistory.start()
     window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
+    return () => {
+      stop()
+      window.removeEventListener('popstate', onPop)
+    }
   }, []) // navigate reads only refs and store actions, so the first render's copy stays right
+
+  // The top bar's Back and Forward by key. With nowhere to go the key stays the browser's.
+  useEffect(() => {
+    if (pageMode) return
+    const onKey = (e: KeyboardEvent): void => {
+      const step = historyKey(e, isMac())
+      if (step === null || e.defaultPrevented || document.querySelector('.modal-backdrop')) return
+      const { canBack, canForward } = appHistory.getState()
+      if (step === 'back' ? !canBack : !canForward) return
+      e.preventDefault()
+      if (step === 'back') appHistory.back()
+      else appHistory.forward()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // The address follows the open chat, Settings section, To-dos page, Archived page, routine or Workflows view. Not while a URL's chat waits for the
   // lists or a routine is not in the list, nor while the unsaved-changes dialog decides whether a Back goes through (a cancelled one
@@ -1116,8 +1184,8 @@ export default function App() {
   useEffect(() => {
     if (pageMode || wantPath === null || pendingNav) return
     const step = historyStep(location.pathname, wantPath, lastPath.current)
-    if (step === 'push') history.pushState(null, '', wantPath)
-    else if (step === 'replace') history.replaceState(null, '', wantPath)
+    if (step === 'push') appHistory.push(wantPath)
+    else if (step === 'replace') history.replaceState(history.state, '', wantPath)
     lastPath.current = wantPath
   })
 
@@ -1647,7 +1715,9 @@ export default function App() {
     messageId?: string,
     how?: SendHow,
     picks: PickChip[] = NO_PICKS,
-    boxCleared = false
+    boxCleared = false,
+    // The side panel's open tab, read at the click; a held message brings its own.
+    tab: TabOffer | null = panelShell.takeTab()
   ): Promise<void> => {
     const at = latest.current
     const chat = at.chats.find((c) => c.id === chatId)
@@ -1698,7 +1768,8 @@ export default function App() {
         item.id,
         command,
         how === 'steer' ? true : undefined,
-        kept.refs.length > 0 ? kept.refs : undefined
+        kept.refs.length > 0 ? kept.refs : undefined,
+        tab ?? undefined
       )
       chatsStore.updatePending(chatId, drop)
     } catch (e) {
@@ -1820,13 +1891,13 @@ export default function App() {
       const { draftFiles: currentFiles, draftPicks: currentPicks } = chatsStore.getState()
       const files = currentFiles[chatId] ?? emptyDraftFiles
       const picks = currentPicks[chatId] ?? NO_PICKS
-      if (!loadUndoSend()) {
+      if (!loadUiPref('undoSend')) {
         await sendMessage(chatId, text, files, replies[chatId], true, pick, messageId, how, picks)
         return
       }
       // Undo send: the box empties now and the message waits a few seconds, its Undo pill over the box.
       chatsStore.clearComposer(chatId, picks.length > 0)
-      heldSends.hold(chatId, { text, files, replyTo: replies[chatId], pick, messageId, how, picks })
+      heldSends.hold(chatId, { text, files, replyTo: replies[chatId], pick, messageId, how, picks, tab: panelShell.takeTab() })
       return
     }
     if (route.kind === 'workflow') {
@@ -1866,7 +1937,19 @@ export default function App() {
   }
 
   fireHeld.current = (chatId, held) =>
-    void sendMessage(chatId, held.text, held.files, held.replyTo, true, held.pick, held.messageId, held.how, held.picks, true)
+    void sendMessage(
+      chatId,
+      held.text,
+      held.files,
+      held.replyTo,
+      true,
+      held.pick,
+      held.messageId,
+      held.how,
+      held.picks,
+      true,
+      held.tab ?? null
+    )
   const undoSend = (chatId: string): void => {
     const held = heldSends.undo(chatId)
     if (held === null) return
@@ -2259,6 +2342,13 @@ export default function App() {
   // Nor has the browser's side panel one inside it.
   const panelChatId = panelPage ? null : chatPanelId(shownChat)
   const panelShell = usePanelShell(shownChat?.id ?? null, onPicked)
+  const [panelSettings, setPanelSettings] = useState(false)
+  // A pick goes to a chat or waits on the list: neither shows under the settings.
+  useEffect(() => {
+    if (panelShell.picking) setPanelSettings(false)
+  }, [panelShell.picking])
+  const { tab: shellTab, setTabOff } = panelShell
+  const panelTab = useMemo(() => (panelPage ? { tab: shellTab, setOff: setTabOff } : null), [shellTab, setTabOff])
   // Chrome's side panel opens on the chat it was left on, once.
   const panelOpened = useRef(!panelPage)
   useEffect(() => {
@@ -2431,7 +2521,7 @@ export default function App() {
     if (connection !== 'connected' || missionRunning === '') return
     for (const id of missionRunning.split(',')) chatsStore.ensureItems(id)
   }, [missionRunning, connection])
-  const timeLeftOn = useTimeLeftOn()
+  const timeLeftOn = useUiPref('timeLeft')
   const turnEtas = useTurnEtas(connection === 'connected' && timeLeftOn)
   const turnCosts = useTurnCosts(connection === 'connected' && missionOpen)
   // Only the newest page of a chat loads, and a card can sit above it (a room member waits while the others work on):
@@ -2475,7 +2565,7 @@ export default function App() {
   const inboxFocused = (): void => {
     navigationStore.inboxFocused()
     if (settings === null && inboxFromPath(location.pathname)?.messageId != null) {
-      history.replaceState(null, '', inboxPath(null))
+      history.replaceState(history.state, '', inboxPath(null))
       lastPath.current = inboxPath(null)
     }
   }
@@ -2783,7 +2873,7 @@ export default function App() {
       api.desktop?.onOpenPath?.((path) => {
         const p = pathToOpen(path, location.origin, location.pathname + location.search + location.hash)
         if (p === null) return
-        history.pushState(null, '', p)
+        appHistory.push(p)
         window.dispatchEvent(new PopStateEvent('popstate'))
       }),
     []
@@ -3452,8 +3542,9 @@ export default function App() {
             todoCardEnv={todoCardEnv}
             openInAgentBrowser={openUrlInBrowser}
             openCard={todosPage === null ? setCardDialog : null}
+            toggleSidebar={canCollapse ? toggleSidebar : null}
           >
-            <div className={popout ? 'shell popout' : 'shell'}>
+            <div className={popout ? 'shell popout' : sidebarCollapsed ? 'shell nav-collapsed' : 'shell'}>
               {!popout && (
                 <Rail
                   active={railActive}
@@ -3653,11 +3744,13 @@ export default function App() {
                     chat={shownChat}
                     agents={agents}
                     shell={panelShell}
+                    settings={panelSettings}
+                    onSettings={() => setPanelSettings(true)}
                     onBack={() => {
+                      if (panelSettings) return setPanelSettings(false)
                       rememberPanelChat(null)
                       navigationStore.setView({ kind: 'empty' })
                     }}
-                    onOpenFull={() => openOutsidePopout(shownChat ? pathFor(shownChat.id) : null)}
                   />
                 ) : popout ? (
                   <PopoutHeader
@@ -3730,11 +3823,21 @@ export default function App() {
                 {claudePath === null && <ClaudeBanner onPathFound={setClaudePath} />}
                 <div className="browser-workspace">
                   <div className="browser-chat">
-                    {routeChat !== null ? null : popout ? (
+                    {!popout && sidebarCollapsed && canCollapse && (
+                      <div className="sidebar-show-bar">
+                        <SidebarToggle hidden />
+                        <HistoryButtons />
+                      </div>
+                    )}
+                    {routeChat !== null ? null : panelPage && panelSettings ? (
+                      <PanelSettings />
+                    ) : popout ? (
                       shownChat ? (
                         <DispatchLinkContext.Provider value={dispatchLink}>
                           <RunLinkContext.Provider value={runLink}>
-                            <ChatView key={shownChat.id} {...chatViewProps(shownChat, openChatAgent ?? null)} popout />
+                            <PanelTabContext.Provider value={panelTab}>
+                              <ChatView key={shownChat.id} {...chatViewProps(shownChat, openChatAgent ?? null)} popout />
+                            </PanelTabContext.Provider>
                           </RunLinkContext.Provider>
                         </DispatchLinkContext.Provider>
                       ) : panelPage ? (

@@ -15,6 +15,7 @@ import {
 import type { RunEvent } from '../chat/streamParser'
 import { vaultRowResult } from '../vault/vaultTools'
 import { screenRowResult } from '../screen/screenRow'
+import { tabRowResult } from '../webtab/tabTools'
 
 export interface RecorderOptions {
   turn: string
@@ -22,7 +23,7 @@ export interface RecorderOptions {
   now: () => number
   onChange: () => void
   /** Browser, desktop and vault tools are stored the way chat items store them: their results never hold page, screen or vault text. */
-  privateTool: (name: string) => 'browser' | 'desktop' | 'vault' | 'screen' | null
+  privateTool: (name: string) => 'browser' | 'desktop' | 'vault' | 'screen' | 'tab' | null
 }
 
 type ToolStep = Extract<DispatchStep, { kind: 'tool' }>
@@ -100,7 +101,7 @@ export class DispatchRecorder {
           kind: 'tool',
           id: e.id,
           name: e.name,
-          input: priv === 'browser' ? {} : capInput(e.input),
+          input: priv === 'browser' || priv === 'tab' ? {} : capInput(e.input),
           result: null,
           isError: false,
           ts: this.o.now()
@@ -131,7 +132,9 @@ export class DispatchRecorder {
                 : // Shared or not, never the frame or the tool's text.
                   priv === 'screen'
                   ? screenRowResult(e.content, e.isError)
-                  : capText(e.content, DISPATCH_TEXT_MAX)
+                  : priv === 'tab'
+                    ? tabRowResult(e.content, e.isError)
+                    : capText(e.content, DISPATCH_TEXT_MAX)
         step.isError = e.isError
         step.doneTs = this.o.now()
         this.touch(parent)

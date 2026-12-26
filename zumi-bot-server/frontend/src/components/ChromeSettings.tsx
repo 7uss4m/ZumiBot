@@ -89,7 +89,8 @@ export function ChromeSettings() {
     <div data-testid="settings-chrome">
       <p className="set-intro">
         Your agents beside any page: chat with them in Chrome’s side panel, and click an element to tell one “fix this” or “build one like
-        this”. Of the sites you visit, only elements you click are sent, with your message, after you have seen them.
+        this”. Of the sites you visit, only elements you click are sent, with your message, after you have seen them. An agent can also use
+        the tab beside the panel, but only after you allow it for that message.
       </p>
       {error !== null && (
         <p className="set-note bad" role="alert" data-testid="chrome-error">
@@ -129,7 +130,7 @@ export function ChromeSettings() {
             <span className="set-label">Connect a browser</span>
             <span className="set-hint">
               Makes a code to paste into the extension. A connected browser can read your chats, write in them and approve what agents ask
-              for, until you remove it here. It cannot open your settings, vault or terminals.
+              for, until you remove it here. It cannot open your vault or terminals, and can change only a few display settings.
             </span>
           </span>
           <button type="button" className="btn small" data-testid="chrome-pair" disabled={busy} onClick={() => void pair()}>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatWorktree, GitChangedFile, GitChanges, GitFileDiff } from '@zumibot/shared/types'
-import { changeRows, copyText, filesLine, lineTotals, pathLine, shownPath, sinceStart } from '../src/state/gitChanges'
+import { changeRows, copyText, filesLine, lineTotals, pathLine, sinceStart } from '../src/state/gitChanges'
 
 const diff = (before: GitFileDiff['before'], after: GitFileDiff['after']): GitFileDiff => ({ path: 'a.ts', before, after })
 const file = (path: string, extra: Partial<GitChangedFile> = {}): GitChangedFile => ({
@@ -66,13 +66,6 @@ describe('list helpers', () => {
     expect(filesLine(changes([]))).toBe('No uncommitted changes')
     expect(filesLine(changes([file('a')]))).toBe('1 file changed')
     expect(filesLine(changes([file('a'), file('b')], 3))).toBe('5 files changed')
-  })
-  it('keeps the pick while it is listed, else shows the first', () => {
-    const files = [file('a'), file('b')]
-    expect(shownPath(files, 'b')).toBe('b')
-    expect(shownPath(files, 'gone')).toBe('a')
-    expect(shownPath(files, null)).toBe('a')
-    expect(shownPath([], 'a')).toBeNull()
   })
   it("names a rename's old path", () => {
     expect(pathLine(file('new.ts', { kind: 'renamed', from: 'old.ts' }))).toBe('old.ts → new.ts')

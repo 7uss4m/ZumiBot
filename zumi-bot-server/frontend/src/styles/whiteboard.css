@@ -1,6 +1,8 @@
 /* Whiteboard mode: palette tokens (--wb-1..--wb-6), side panel, React Flow canvas theme, shapes, and reply block card. */
 
-:root {
+/* Declared again in the file viewer, which is always dark: inherited, they would keep the page theme's values. */
+:root,
+.viewer-board {
   /* Six shape fills and matching borders, readable under --fg in both light and dark themes. */
   --wb-1: light-dark(#f4f6fa, #222733);
   --wb-1-border: light-dark(#b7c2d6, #4b556b);

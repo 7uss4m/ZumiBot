@@ -30,6 +30,7 @@ import { isCouncil } from '@zumibot/shared/council'
 import { ENGINE_LABEL, isRemoteAgent, type EngineCaps, type SwitchEngine, engineOfAgent } from '@zumibot/shared/engine'
 import { cardAskComment, cardAskPrompt } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatItem, ChatMeta } from '@zumibot/shared/types'
+import { splitBoardPrompt, withBoardOf, withoutBoard } from '@zumibot/shared/whiteboard'
 import type { ChatFileList } from '@zumibot/shared/files'
 import { replyRevertTargets } from '@zumibot/shared/fileRevert'
 import { revertAction, type RevertActionView } from '../state/revertDialog'
@@ -92,6 +93,7 @@ import { BrowserActionCard } from './BrowserActionCard'
 import { ItemBoundary } from './ErrorBoundary'
 import { VaultApprovalCard } from './VaultApprovalCard'
 import { ScreenRequestCard } from './ScreenRequestCard'
+import { TabRequestCard } from './TabRequestCard'
 import { InputRequestCard } from './InputRequestCard'
 import { ApprovalCard } from './ApprovalCard'
 import { AskCard, AskContext, type AskEnv } from './AskCard'
@@ -101,7 +103,7 @@ import { PeerReplyCard, PeerReplyContext } from './PeerReplyCard'
 import type { PeerReplyPress } from '../state/peerReply'
 import { PlanCard } from './PlanCard'
 import { QuestionCard } from './QuestionCard'
-import { SentAttachments } from './Attachments'
+import { SentAttachments, SentBoard } from './Attachments'
 import { SentPicks } from './PickChips'
 import { BotIcon } from './BotIcon'
 import { CardAskCard } from './CardAskCard'
@@ -408,6 +410,8 @@ function AgentItemView({
       return <BrowserActionCard item={item} />
     case 'vault-approval':
       return <VaultApprovalCard item={item} />
+    case 'tab-request':
+      return <TabRequestCard item={item} />
     case 'screen-request':
       return <ScreenRequestCard item={item} />
     case 'input-request':
@@ -472,6 +476,7 @@ export function AgentGroup({
       (i.type === 'browser-action' && i.handoff.status === 'pending') ||
       (i.type === 'vault-approval' && i.request.status === 'pending') ||
       (i.type === 'screen-request' && i.request.status === 'pending') ||
+      (i.type === 'tab-request' && i.request.status === 'pending') ||
       (i.type === 'input-request' && i.request.status === 'pending') ||
       (i.type === 'peerReply' && i.state === 'pending')
   )
@@ -754,6 +759,8 @@ interface UserMessageProps {
 function UserMessage({ item, quote, attachments, bubble, footer, editing, dimmed, readOnly, actions, editor, switcher }: UserMessageProps) {
   // A website chat's reply as Support team: labelled and drawn apart, so it is never taken for the visitor's own bubble.
   const sender = userSenderLabel(item)
+  const sketch = splitBoardPrompt(item.text)
+  const shown = sketch ? withoutBoard(item.text) : item.text
   return (
     <div
       className={`user-msg${dimmed ? ' dimmed' : ''}${sender ? ' support' : ''}`}
@@ -767,11 +774,19 @@ function UserMessage({ item, quote, attachments, bubble, footer, editing, dimmed
         </div>
       )}
       <div className="user-msg-row">
-        {!editing && (readOnly ? <CopyActions text={item.text} /> : <UserMessageActions text={item.text} {...actions} />)}
+        {!editing && (readOnly ? <CopyActions text={shown} /> : <UserMessageActions text={shown} {...actions} />)}
         <div className="user-msg-body">
           {quote}
           {attachments}
-          {editing ? <MessageEditor initial={item.text} hasAttachments={(item.attachments?.length ?? 0) > 0} {...editor} /> : bubble}
+          {editing ? (
+            <MessageEditor
+              initial={sketch ? sketch.note : item.text}
+              hasAttachments={sketch !== null || (item.attachments?.length ?? 0) > 0}
+              {...editor}
+            />
+          ) : (
+            bubble
+          )}
         </div>
       </div>
       {!editing && footer}
@@ -914,20 +929,24 @@ const UserMessageRow = memo(function UserMessageRow({
   const files = withoutCrops(item.attachments ?? [], item.picks)
   const sentFiles = files.length > 0 && <SentAttachments chatId={chatId} attachments={files} />
   const sentPicks = item.picks && item.picks.length > 0 && <SentPicks chatId={chatId} picks={item.picks} />
-  const attachments = (sentFiles || sentPicks) && (
+  // A sent whiteboard is one text for the agent; here its diagram is an attachment and only the note is the message.
+  const sketch = useMemo(() => splitBoardPrompt(item.text), [item.text])
+  const said = sketch ? sketch.note : item.text
+  const attachments = (sentFiles || sentPicks || sketch) && (
     <>
+      {sketch && <SentBoard messageId={item.id} board={sketch.board} />}
       {sentPicks}
       {sentFiles}
     </>
   )
-  const hasText = item.text.trim() !== ''
+  const hasText = said.trim() !== ''
   const flip = (): void => act.onTogglePrompt(item.id)
   const bubble =
     hasText &&
     (item.command || item.todo ? (
       <CommandBubble
         // A card comment reads as on the card, without its opening address, as below.
-        text={item.cardAsk ? cardAskText(item.text, agentName) : item.text}
+        text={item.cardAsk ? cardAskText(item.text, agentName) : said}
         command={item.command ?? null}
         todo={item.todo === true}
         agent={commandAgent}
@@ -945,7 +964,7 @@ const UserMessageRow = memo(function UserMessageRow({
       </div>
     ) : (
       <div className="bubble user" {...(from ? { 'data-from': from.name } : {})}>
-        <UserText text={item.text} mentions={mentions} />
+        <UserText text={said} mentions={mentions} />
       </div>
     ))
   // An engine command has no filled prompt behind it: the text is what it sent. A card ask's agent reads the card's context
@@ -1721,7 +1740,8 @@ const MessageListView = memo(function MessageListView({
     [chat.embed, chat.id, miniAppReadOnly, onOpenWhiteboard]
   )
   const submitEdit = (item: UserMessageItem, draft: string, pick?: CommandPick): void => {
-    const outcome = editOutcome(item.text, draft, (item.attachments?.length ?? 0) > 0, pick !== undefined)
+    // The box held only a sent whiteboard's note, so its diagram goes back under it.
+    const outcome = editOutcome(item.text, withBoardOf(item.text, draft), (item.attachments?.length ?? 0) > 0, pick !== undefined)
     if (outcome.kind === 'empty') return
     // Closes once the request settles (its error is shown by then); the message itself leaves when the new version replaces it.
     const done = (): void => setEditingId((cur) => (cur === item.id ? null : cur))

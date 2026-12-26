@@ -8,7 +8,7 @@ import { createPanelHub, type PanelHub, type PanelHubDeps } from '../rpc/panelHu
 import type { WiringContext } from './context'
 
 /** The user's own Chrome (docs/architecture/chrome-extension.md): the paired browsers, `/api/webpick/` and the side panel's hub. */
-export function wireWebPick(ctx: Pick<WiringContext, 'dataDir' | 'broadcast' | 'now' | 'undo'>, needs: WebPickRecorderDeps) {
+export function wireWebPick(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broadcast' | 'now' | 'undo'>, needs: WebPickRecorderDeps) {
   const access = new PanelAccess(ctx.now)
   const recorder = new WebPickRecorder(needs)
   let hub: PanelHub | null = null
@@ -26,7 +26,7 @@ export function wireWebPick(ctx: Pick<WiringContext, 'dataDir' | 'broadcast' | '
     }
   })
   ctx.undo.push('webPick', () => store.flush())
-  const handler = createWebPickHandler({ store, access, limiter: createLimiter({ now: Date.now }) })
+  const handler = createWebPickHandler({ store, access, limiter: createLimiter({ now: Date.now }), webDir: ctx.config.webDir })
   return {
     store,
     access,

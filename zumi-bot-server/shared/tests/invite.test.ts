@@ -255,6 +255,13 @@ describe('forGuest', () => {
         status: 'pending'
       }
     },
+    'tab-request': {
+      type: 'tab-request',
+      id: 'tr1',
+      ts: 12,
+      agent: 'coder',
+      request: { id: 't1', chatId: 'chat-1', turnId: 'turn-1', agent: 'coder', site: 'example.com', createdAt: 12, status: 'pending' }
+    },
     'screen-request': {
       type: 'screen-request',
       id: 'sr1',
@@ -302,6 +309,7 @@ describe('forGuest', () => {
     'thinking',
     'browser-action',
     'vault-approval',
+    'tab-request',
     'screen-request',
     'input-request',
     'previewOffer',

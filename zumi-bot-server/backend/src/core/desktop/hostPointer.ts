@@ -313,6 +313,10 @@ export class HostPointer {
     }
   }
 
+  async prepare(_signal: AbortSignal): Promise<PointerReply> {
+    return { ok: true }
+  }
+
   request(command: PointerCommand, signal: AbortSignal): Promise<PointerReply> {
     if (this.exited) return Promise.reject(new Error('Desktop unavailable'))
     const id = this.nextId++

@@ -25,7 +25,7 @@ Your board saves automatically shortly after each edit, persists across reloads,
 
 1. Type an optional note in the field at the bottom of the panel (for example, "Check this auth flow for gaps" or "Propose a cleaner layout").
 
-2. Choose **Send to agent**. ZumiBot sends an outline and the board's exact structure as a normal chat message.
+2. Choose **Send to agent**. ZumiBot sends an outline and the board's exact structure to the agent. In the chat, your message shows your note with a **Whiteboard** attachment above it. Click the attachment to see the sketch as you sent it.
 
 3. When an agent replies with a whiteboard diagram, the message shows a compact preview card with the shape count, **Show JSON**, and **Apply to board**.
 

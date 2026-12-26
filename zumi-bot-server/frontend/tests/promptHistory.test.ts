@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem, QueuedTask } from '@zumibot/shared/types'
+import { boardPrompt, emptyBoard } from '@zumibot/shared/whiteboard'
 import { newer, older, sentTexts } from '../src/state/promptHistory'
 
 const user = (id: string, text: string): ChatItem => ({ type: 'user', id, text, ts: 1 })
@@ -10,6 +11,10 @@ describe('sentTexts', () => {
   it('lists the user messages oldest first, then the queued ones, skipping agent items and blank texts', () => {
     const items = [user('1', 'first'), agent('2', 'reply'), user('3', '  '), user('4', 'second')]
     expect(sentTexts(items, [task('t', 'queued')])).toEqual(['first', 'second', 'queued'])
+  })
+
+  it('recalls the note of a sent whiteboard, not its diagram text', () => {
+    expect(sentTexts([user('1', boardPrompt(emptyBoard(), 'Build this'))])).toEqual(['Build this'])
   })
 
   it('keeps a repeated message once where it was sent last', () => {

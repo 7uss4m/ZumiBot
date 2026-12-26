@@ -1,4 +1,5 @@
 import { useContext, type ReactNode } from 'react'
+import { appHistory } from '../net/appHistory'
 import { appLinkClick, cardLinkId } from '../state/appLink'
 import { AppLinkContext, CardLinkContext } from './Markdown'
 
@@ -24,7 +25,7 @@ export function AppLink({ href, className, testId, children }: { href: string; c
         const card = openCard ? cardLinkId(href) : null
         if (card !== null) return openCard?.(card)
         if (action === 'same') return
-        history.pushState(null, '', href)
+        appHistory.push(href)
         window.dispatchEvent(new PopStateEvent('popstate'))
       }}
     >

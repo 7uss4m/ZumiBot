@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { displayName } from '@zumibot/shared/frontmatter'
 import type { BranchNode, ChatItem } from '@zumibot/shared/types'
+import { withoutBoard } from '@zumibot/shared/whiteboard'
 import { api } from '../api'
 import { compareBranches, nodeTag, type CompareRow } from '../state/branchMap'
 
@@ -24,7 +25,7 @@ function Side({ node, rows }: { node: BranchNode; rows: CompareRow[] }) {
         <div key={it.id} className={`branch-msg ${it.type}`}>
           <div className="branch-msg-who">{it.type === 'user' ? 'You' : it.agent ? displayName(it.agent) : 'Agent'}</div>
           <div className="branch-msg-text" dir="auto">
-            {it.text || '(no text)'}
+            {(it.type === 'user' ? withoutBoard(it.text) : it.text) || '(no text)'}
           </div>
         </div>
       ))}

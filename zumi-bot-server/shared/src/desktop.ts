@@ -149,6 +149,8 @@ export interface DesktopStatus {
   busy: boolean
   /** Names of host programs that are not installed, so the UI can say what to install. */
   missing?: string[]
+  /** Local Linux only. An empty list means My computer is ready. */
+  myComputer?: { missing: string[] }
 }
 export type DesktopHandoff = import('./browser').BrowserHandoff
 export interface DesktopConfig {
@@ -434,6 +436,7 @@ export function parseDesktopRequest(value: unknown): DesktopRequest {
 /** The status carries host text (errors, program names), so it is bounded before it is serialized. */
 export function boundDesktopStatus(s: DesktopStatus): DesktopStatus {
   const clip = (v: string, max: number) => v.slice(0, max)
+  const reasons = (missing: string[]) => missing.slice(0, 10).map((m) => clip(m, 64))
   return {
     agent: clip(s.agent, 128),
     profileId: clip(s.profileId, 128),
@@ -445,7 +448,8 @@ export function boundDesktopStatus(s: DesktopStatus): DesktopStatus {
     width: s.width,
     height: s.height,
     busy: s.busy,
-    ...(s.missing ? { missing: s.missing.slice(0, 10).map((m) => clip(m, 64)) } : {})
+    ...(s.missing ? { missing: reasons(s.missing) } : {}),
+    ...(s.myComputer ? { myComputer: { missing: reasons(s.myComputer.missing) } } : {})
   }
 }
 

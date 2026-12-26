@@ -119,6 +119,7 @@ export const isAgentItem = (i: ChatItem): i is AgentItem =>
   i.type === 'browser-action' ||
   i.type === 'vault-approval' ||
   i.type === 'screen-request' ||
+  i.type === 'tab-request' ||
   i.type === 'input-request' ||
   i.type === 'peerReply'
 
@@ -132,6 +133,7 @@ export function liveState(items: readonly AgentItem[]): LiveState {
         (i.type === 'browser-action' && i.handoff.status === 'pending') ||
         (i.type === 'vault-approval' && i.request.status === 'pending') ||
         (i.type === 'screen-request' && i.request.status === 'pending') ||
+        (i.type === 'tab-request' && i.request.status === 'pending') ||
         (i.type === 'input-request' && i.request.status === 'pending')
     )
   )

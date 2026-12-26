@@ -1282,14 +1282,15 @@ export function VoiceSettings({ agents, onSection }: { agents: AgentSummary[]; o
         <>
           <h2 className="set-group">Read replies aloud</h2>
           <p className="set-hint set-intro">
-            A play button beside each agent reply reads it with an ElevenLabs voice through OpenRouter, with the same key. Code blocks are
-            skipped; a reply is cut at 5,000 characters. Billed per character, so a reply played again is kept in memory, not fetched again.
+            Read aloud in an agent reply's More menu reads it with an ElevenLabs voice through OpenRouter, with the same key. Code blocks
+            are skipped; a reply is cut at 5,000 characters. Billed per character, so a reply played again is kept in memory, not fetched
+            again.
           </p>
           <div className="set-card" data-testid="voice-speech">
             <label className="set-row">
               <span className="set-text">
-                <span className="set-label">Play button on replies</span>
-                <span className="set-hint">{status.speech.enabled ? 'On.' : 'Off: the play buttons are hidden.'}</span>
+                <span className="set-label">Read aloud on replies</span>
+                <span className="set-hint">{status.speech.enabled ? 'On.' : 'Off: Read aloud is not in the menu.'}</span>
               </span>
               <input
                 type="checkbox"

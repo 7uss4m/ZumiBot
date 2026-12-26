@@ -879,14 +879,16 @@ export class ChatStore {
               ? { ...it, handoff: { ...it.handoff, status: 'interrupted' } }
               : it.type === 'vault-approval' && it.request.status === 'pending'
                 ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                : it.type === 'screen-request' && it.request.status === 'pending'
+                : it.type === 'tab-request' && it.request.status === 'pending'
                   ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                  : it.type === 'input-request' && it.request.status === 'pending'
+                  : it.type === 'screen-request' && it.request.status === 'pending'
                     ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                    : // The wait lived in memory (PeerReplies): nothing is left to answer it, and the asker is told `restarted`.
-                      it.type === 'peerReply' && it.state === 'pending'
-                      ? { ...it, state: 'declined' }
-                      : it
+                    : it.type === 'input-request' && it.request.status === 'pending'
+                      ? { ...it, request: { ...it.request, status: 'interrupted' } }
+                      : // The wait lived in memory (PeerReplies): nothing is left to answer it, and the asker is told `restarted`.
+                        it.type === 'peerReply' && it.state === 'pending'
+                        ? { ...it, state: 'declined' }
+                        : it
           )
           const pausing = chat.pause === 'pausing'
           // Landed `paused`, but the crash came before its notice was saved: the Resume pill sits on that notice.
@@ -900,6 +902,7 @@ export class ChatStore {
                 (it.type === 'browser-action' && it.handoff.status === 'pending') ||
                 (it.type === 'vault-approval' && it.request.status === 'pending') ||
                 (it.type === 'screen-request' && it.request.status === 'pending') ||
+                (it.type === 'tab-request' && it.request.status === 'pending') ||
                 (it.type === 'input-request' && it.request.status === 'pending') ||
                 (it.type === 'peerReply' && it.state === 'pending')
             )
@@ -926,14 +929,16 @@ export class ChatStore {
               ? { ...it, handoff: { ...it.handoff, status: 'interrupted' } }
               : it.type === 'vault-approval' && it.request.status === 'pending'
                 ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                : it.type === 'screen-request' && it.request.status === 'pending'
+                : it.type === 'tab-request' && it.request.status === 'pending'
                   ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                  : it.type === 'input-request' && it.request.status === 'pending'
+                  : it.type === 'screen-request' && it.request.status === 'pending'
                     ? { ...it, request: { ...it.request, status: 'interrupted' } }
-                    : // The wait lived in memory (PeerReplies): nothing is left to answer it, and the asker is told `restarted`.
-                      it.type === 'peerReply' && it.state === 'pending'
-                      ? { ...it, state: 'declined' }
-                      : it
+                    : it.type === 'input-request' && it.request.status === 'pending'
+                      ? { ...it, request: { ...it.request, status: 'interrupted' } }
+                      : // The wait lived in memory (PeerReplies): nothing is left to answer it, and the asker is told `restarted`.
+                        it.type === 'peerReply' && it.state === 'pending'
+                        ? { ...it, state: 'declined' }
+                        : it
         )
         // Live items of a group stay in the log mixed together; each turn becomes its own block at the end.
         const turns = new Map<string, ChatItem[]>()

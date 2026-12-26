@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { controlPath, serveControl } from '@zumibot/backend/control'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -34,6 +34,27 @@ describe('startLocalServer', () => {
     try {
       expect(s.origin).toBe('http://127.0.0.1:1234')
       expect(s.secret).toMatch(/^[0-9a-f]{64}$/)
+    } finally {
+      await s.stop()
+    }
+  })
+
+  it('hands out the secret, and waits for it to be stored, before the server runs', async () => {
+    const mark = join(dir, 'ran')
+    const f = script(`import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(mark)}, ''); ${LISTEN}`)
+    let stored = ''
+    let ranFirst = true
+    const s = await startLocalServer({
+      ...base(f),
+      beforeStart: async (secret) => {
+        await new Promise((r) => setTimeout(r, 300))
+        ranFirst = existsSync(mark)
+        stored = secret
+      }
+    })
+    try {
+      expect(ranFirst).toBe(false)
+      expect(stored).toBe(s.secret)
     } finally {
       await s.stop()
     }

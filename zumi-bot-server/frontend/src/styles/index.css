@@ -65,6 +65,7 @@
 @import './agent-loadout.css';
 @import './files-panel.css';
 @import './changes-panel.css';
+@import './commit-box.css';
 @import './conflicts.css';
 @import './review.css';
 @import './diff-tour.css';

@@ -293,6 +293,25 @@ describe('desktopPoint', () => {
 })
 
 describe('boundDesktopStatus', () => {
+  it.each([[], Array.from({ length: 15 }, (_, i) => String(i % 10).repeat(100))].map((missing) => ({ missing })))(
+    'bounds myComputer reasons while preserving readiness ($missing.length reasons)',
+    ({ missing }) => {
+      const status = boundDesktopStatus({
+        agent: 'a',
+        profileId: '',
+        generation: '',
+        state: 'off',
+        control: 'agent',
+        pendingRequestId: null,
+        error: null,
+        width: 1,
+        height: 2,
+        busy: false,
+        myComputer: { missing }
+      })
+      expect(status.myComputer?.missing).toEqual(Array.from({ length: Math.min(10, missing.length) }, (_, i) => String(i).repeat(64)))
+    }
+  )
   it('clips text fields', () => {
     const s: DesktopStatus = {
       agent: 'a'.repeat(200),
@@ -329,6 +348,7 @@ describe('boundDesktopStatus', () => {
       busy: false
     })
     expect('missing' in b).toBe(false)
+    expect('myComputer' in b).toBe(false)
     expect(b.pendingRequestId).toBe('r')
     expect(b.error).toBeNull()
     expect(b.busy).toBe(false)

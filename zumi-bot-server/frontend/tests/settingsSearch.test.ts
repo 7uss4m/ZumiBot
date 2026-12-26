@@ -72,7 +72,7 @@ describe('itemPath and landingLabels', () => {
     ).toBe('')
   })
   it('lands on the item, then its stand-ins, then its group', () => {
-    expect(landingLabels(speed)).toEqual(['Speed', 'Play button on replies', 'OpenRouter API key', 'Read replies aloud'])
+    expect(landingLabels(speed)).toEqual(['Speed', 'Read aloud on replies', 'OpenRouter API key', 'Read replies aloud'])
   })
 })
 
@@ -83,7 +83,12 @@ describe('SETTINGS_ITEMS and the pages', () => {
   const settings = read('Settings.tsx')
   const fn = (name: string): string => settings.slice(settings.indexOf(`function ${name}(`)).split(/\n}\n/, 1)[0]
   const SOURCES: Record<SettingsSection, string> = {
-    general: fn('GeneralSettings') + fn('EditorHostSetting') + read('RememberingSettings.tsx') + read('TerminalSettings.tsx'),
+    general:
+      fn('GeneralSettings') +
+      fn('EditorHostSetting') +
+      read('UiPrefSwitch.tsx') +
+      read('RememberingSettings.tsx') +
+      read('TerminalSettings.tsx'),
     notifications: read('NotificationsSettings.tsx'),
     vault: read('VaultSettings.tsx'),
     audit: read('AuditLogSettings.tsx'),

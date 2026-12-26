@@ -2,6 +2,28 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.9.2 — 2026-12-26
+
+- My computer on Wayland: agents can use your screen on GNOME 45 to 49 after you set up the GNOME helper. GNOME asks before the first click or key, and you still approve each action in ZumiBot. Your pointer stays visible and stays where the agent leaves it. The helper also lets any program running as you take screenshots and switch windows without asking, so read the setup steps in the docs first.
+- Hide the sidebar: the new button at the top of the list, or **Ctrl+B** (**⌘B** on a Mac), hides the list beside the icon rail to give your chat more room. Press it again, now at the top left of the page, to bring the list back. Each browser remembers its choice.
+- Go back and forward: two arrows at the top left step through the chats and pages you visited. **Alt+←** and **Alt+→** do the same (**⌘[** and **⌘]** on a Mac).
+- A whiteboard you send now shows in the chat as an attachment above your note, not as a long list of shapes. Click it to see the sketch as you sent it. The agent still gets every shape and arrow, and whiteboards you sent before show the same way.
+- **Read aloud** moved from the buttons beside a reply into its **More** menu, so the buttons fit on one row again. While a reply plays, a stop button shows beside **Copy**. The setting that turns it off is now called **Read aloud on replies**.
+- Commit from the Changes panel: it now works like Source Control in VS Code. Point at a file to stage, unstage or discard it, or use the buttons beside **Staged Changes** and **Changes** for all of them. Write a message at the top and press **Ctrl+Enter** or **Commit**; the sparkle button writes the message for you, in the style of your last commits. Discarding always asks first, and nothing is pushed.
+- Fixed: when an agent can't use your computer, it now tells you what is missing and how to fix it. It used to say its rules forbid it.
+- Fixed: asking an agent with computer use for your own Chrome now lets it work there with **Use my computer**, instead of insisting on the app browser.
+- Fixed: the name tag beside an agent's cursor on your screen could catch a click the agent meant for the window below it.
+- Fixed: after a server update in the desktop app's Local mode, the window could stay blank until you restarted the app. It now comes back to the page you were on.
+
+## v0.9.1 — 2026-12-26
+
+- Agents can use the tab beside the side panel: in Chrome's side panel, ask for something on the open page, such as "remove my phone number", and press **Allow** once. The agent reads, clicks and types in your own tab, with your sign-in, until its reply ends. A blue outline shows it at work, with a **Stop** button. It cannot read or fill in passwords, card numbers or one-time codes.
+- **Falling snow**, **Undo send** and **Time left** are now one choice for all your devices, not one per browser. If you had turned one off somewhere, it is off everywhere after the update.
+- Fixed: the Chrome extension ignored those three switches. It now follows them, and the new gear at the top of its panel changes them too.
+- The Chrome extension tells you when a newer version is ready: a notice at the bottom of the side panel takes you to the download in **Settings**, **Chrome extension**. **Not now** hides it until the next version. Releases that leave the extension as it is show no notice. If you installed the extension from 0.9.0, download it once more to get this.
+- In Chrome's side panel, the ZumiBot button now starts a pick only in a tab it already has access to. The first click in a tab gives that access. **Alt+Shift+Z** picks at once, as before.
+- The Chrome side panel no longer has the button that opened a chat in the full app, because it did not work. Its footer now says **Paired with ZumiBot**; hover over it to see the server's address.
+
 ## v0.9.0 — 2026-12-25
 
 - Sections in Routines and Workflows: group your routines, and your workflows, under names of your own, as in the Agents sidebar. Press **New section** at the top of the list, then drag rows in or use a row's **⋯** menu. Collapse, rename, reorder or delete a section any time; deleting one keeps everything in it. Your arrangement is the same on every device.

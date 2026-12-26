@@ -256,6 +256,7 @@ export function forGuest(item: ChatItem): ChatItem | null {
     }
     case 'browser-action':
     case 'vault-approval':
+    case 'tab-request':
     case 'screen-request':
     case 'input-request':
     case 'previewOffer':

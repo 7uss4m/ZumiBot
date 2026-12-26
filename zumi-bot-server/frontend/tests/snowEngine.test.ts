@@ -12,7 +12,6 @@ import {
   pileOf,
   pileShapes,
   snowOn,
-  snowValue,
   windAt,
   type Piles,
   type WindPhases
@@ -28,12 +27,11 @@ function seeded(seed: number): () => number {
 }
 
 describe('snow preference', () => {
-  it('is on until this browser turns it off', () => {
+  it('is on until turned off', () => {
     expect(snowOn(null)).toBe(true)
     expect(snowOn('junk')).toBe(true)
     expect(snowOn('off')).toBe(false)
-    expect(snowOn(snowValue(false))).toBe(false)
-    expect(snowOn(snowValue(true))).toBe(true)
+    expect(snowOn('on')).toBe(true)
   })
 })
 

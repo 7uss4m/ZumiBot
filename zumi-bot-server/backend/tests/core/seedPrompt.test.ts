@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildSeedPrompt, compactSummaryPrompt, makeTitle, sliceAfterCompact } from '../../src/core/chat/seedPrompt'
 import { NOTICE_TEXT, type ChatItem } from '@zumibot/shared/types'
+import { boardPrompt, emptyBoard } from '@zumibot/shared/whiteboard'
 
 const HEAD =
   "[ZumiBot] This chat's earlier session expired, so the earlier conversation is restored below from saved history. Treat it as context only."
@@ -87,6 +88,9 @@ describe('buildSeedPrompt', () => {
 
 describe('makeTitle', () => {
   it('collapses whitespace', () => expect(makeTitle('  hello\n\nworld ')).toBe('hello world'))
+  it('names a sent whiteboard by its note', () => {
+    expect(makeTitle(boardPrompt(emptyBoard(), 'Build this'))).toBe('Build this')
+  })
   it('empty', () => {
     expect(makeTitle('')).toBe('')
     expect(makeTitle(' \n\t ')).toBe('')

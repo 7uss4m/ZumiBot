@@ -25,7 +25,7 @@ export interface SettingsItem {
 type Entry = Omit<SettingsItem, 'section' | 'page'>
 
 const VOICE_ON = ['Use voice input']
-const ALOUD_ON = ['Play button on replies', 'OpenRouter API key']
+const ALOUD_ON = ['Read aloud on replies', 'OpenRouter API key']
 const QUIET_ON = ['Hold notifications at night']
 const DEVICE = 'This device'
 
@@ -144,7 +144,7 @@ export const SETTINGS_ITEMS: Record<SettingsSection, Entry[]> = {
     { label: 'Talk to your agents', group: 'Voice requests', keywords: 'speak hey zumi', or: VOICE_ON },
     { label: 'Default agent', group: 'Voice requests', or: ['Talk to your agents', ...VOICE_ON] },
     { label: 'Spoken names', keywords: 'alias nickname arabic', or: VOICE_ON },
-    { label: 'Play button on replies', group: 'Read replies aloud', keywords: 'speak listen text to speech', or: ALOUD_ON },
+    { label: 'Read aloud on replies', group: 'Read replies aloud', keywords: 'speak listen text to speech', or: ALOUD_ON },
     { label: 'Voice', group: 'Read replies aloud', keywords: 'elevenlabs preset', or: ALOUD_ON },
     { label: 'Model', group: 'Read replies aloud', keywords: 'speech', or: ALOUD_ON },
     { label: 'Speed', group: 'Read replies aloud', keywords: 'faster slower', or: ALOUD_ON },

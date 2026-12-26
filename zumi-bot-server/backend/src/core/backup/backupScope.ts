@@ -26,6 +26,7 @@ const KEPT_HERE = new Set([
   'proofs',
   'workflow-files',
   'desktops',
+  'host-desktops',
   'claude-tmp',
   'grok-guard',
   'pause-flags',

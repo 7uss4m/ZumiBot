@@ -1,4 +1,5 @@
 import type { ChatItem, ChatMeta, QueuedTask } from '@zumibot/shared/types'
+import { withoutBoard } from '@zumibot/shared/whiteboard'
 import { pausedAtEnd } from './groupChat'
 import { isSending, type PendingSend } from './pendingSends'
 
@@ -25,7 +26,8 @@ export const sendsAsTask = (
   ((chat.tasks?.length ?? 0) > 0 && !(holdsTasks(chat) || (chat.group !== undefined && pausedAtEnd(items))))
 
 /** One line for a task row: its text on a single line, or the first attachment's name when it has no text. */
-export const taskLabel = (task: QueuedTask): string => task.text.replace(/\s+/g, ' ').trim() || (task.attachments?.[0]?.name ?? '')
+export const taskLabel = (task: QueuedTask): string =>
+  withoutBoard(task.text).replace(/\s+/g, ' ').trim() || (task.attachments?.[0]?.name ?? '')
 
 /**
  * Whether the rows offer Send now: only while the queue holds its tasks, in a chat an edit or resend held, one waiting

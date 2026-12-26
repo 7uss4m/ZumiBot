@@ -5,7 +5,10 @@ declare namespace chrome {
     removeListener(cb: F): void
   }
   interface Port {
+    name: string
     disconnect(): void
+    postMessage(m: unknown): void
+    onMessage: Event<(m: unknown) => void>
     onDisconnect: Event<() => void>
   }
   interface Tab {
@@ -13,6 +16,7 @@ declare namespace chrome {
     windowId: number
     url?: string
     active: boolean
+    status?: 'unloaded' | 'loading' | 'complete'
   }
   interface StorageArea {
     get(key: string): Promise<Record<string, unknown>>
@@ -29,10 +33,10 @@ declare namespace chrome {
     contains(o: { origins: string[] }): Promise<boolean>
     remove(o: { origins: string[] }): Promise<boolean>
   }
-  const runtime: { onConnect: Event<(port: Port) => void> }
+  const runtime: { onConnect: Event<(port: Port) => void>; getManifest(): { version_name?: string } }
   const scripting: {
-    executeScript<T>(
-      o: { target: { tabId: number }; files: string[] } | { target: { tabId: number }; func: () => T }
+    executeScript<T, A extends unknown[] = []>(
+      o: { target: { tabId: number }; injectImmediately?: boolean } & ({ files: string[] } | { func: (...args: A) => T; args?: A })
     ): Promise<{ result?: Awaited<T> }[]>
   }
   const sidePanel: { open(o: { windowId: number }): Promise<void> }
@@ -42,6 +46,10 @@ declare namespace chrome {
     connect(tabId: number, o: { name: string }): Port
     get(tabId: number): Promise<Tab>
     query(o: { active: true; windowId: number }): Promise<Tab[]>
+    goBack(tabId: number): Promise<void>
+    onActivated: Event<(e: { tabId: number; windowId: number }) => void>
+    onUpdated: Event<(tabId: number, change: { status?: string }, tab: Tab) => void>
+    onRemoved: Event<(tabId: number) => void>
   }
   const windows: { getCurrent(): Promise<{ id?: number }> }
 }

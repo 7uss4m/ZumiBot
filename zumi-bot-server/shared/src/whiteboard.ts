@@ -278,6 +278,49 @@ export function boardPrompt(board: Board, note: string): string {
   return [ask, '', '<whiteboard>', lines.length ? lines.join('\n') : '(empty board)', '', json, '</whiteboard>'].join('\n')
 }
 
+const BOARD_OPEN = '<whiteboard>\n'
+const BOARD_CLOSE = '\n</whiteboard>'
+
+/** A message `boardPrompt` made, taken apart: the chat shows the note as text and the board as an attachment. */
+export interface BoardMessage {
+  note: string
+  /** The `<whiteboard>` block as sent. */
+  block: string
+  board: Board
+}
+
+/** Null for any text that does not end in a readable whiteboard block, which then shows as typed. */
+export function splitBoardPrompt(text: string): BoardMessage | null {
+  if (!text.endsWith(BOARD_CLOSE)) return null
+  // The last one that starts a line is the block's own: its labels are on one line, and only the note comes before it.
+  const nl = text.lastIndexOf(`\n${BOARD_OPEN}`)
+  const at = nl >= 0 ? nl + 1 : text.startsWith(BOARD_OPEN) ? 0 : -1
+  if (at < 0) return null
+  const block = text.slice(at)
+  const body = block.slice(0, -BOARD_CLOSE.length)
+  const json = body.slice(body.lastIndexOf('\n') + 1)
+  if (json.length > WB_JSON_MAX) return null
+  try {
+    const board = parseBoard(JSON.parse(json))
+    return board && { note: text.slice(0, at).trim(), block, board }
+  } catch {
+    return null
+  }
+}
+
+/** A message's words for a title, label or copy, without the whiteboard text only the agent reads. */
+export function withoutBoard(text: string): string {
+  const sent = splitBoardPrompt(text)
+  return sent ? sent.note || 'Whiteboard' : text
+}
+
+/** An edited note with the board of the original message back under it. */
+export function withBoardOf(original: string, note: string): string {
+  const sent = splitBoardPrompt(original)
+  if (!sent) return note
+  return note.trim() === '' ? sent.block : `${note}\n\n${sent.block}`
+}
+
 /** Asks the agent to build the picked UI shape as a Mini-App. */
 export function miniAppPrompt(board: Board, shapeId: string): string | null {
   const s = board.shapes.find((x) => x.id === shapeId)

@@ -64,6 +64,7 @@ import { spaceDictation } from '../state/voice'
 import { useDictation, useVoiceOn } from '../useDictation'
 import { DraftAttachments } from './Attachments'
 import { DraftPicks } from './PickChips'
+import { TabChip } from './TabChip'
 import { CommandMenu, WorkflowMenu } from './CommandMenu'
 import { DictationButton, DictationStrip } from './Dictation'
 import { MentionMenu } from './MentionMenu'
@@ -907,6 +908,7 @@ export function Composer({
           onLocal={onLocalPick}
         />
       )}
+      <TabChip />
       <DictationStrip d={dictation} />
       {notice !== null && (
         <div className="attach-error" role="alert" data-testid="composer-notice">

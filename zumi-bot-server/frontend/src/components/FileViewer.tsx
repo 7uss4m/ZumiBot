@@ -6,6 +6,7 @@ import { nextTrapIndex } from '../net/folderPicker'
 import { islandBridge } from '../net/island'
 import { looksBinary } from '../state/filesPanel'
 import { viewer, viewerKey, type ViewerItem, type ViewerState } from '../state/viewer'
+import { StaticBoardPreview } from './WhiteboardPreview'
 import { cachedText, useLoadedTexts } from '../useSnapshotText'
 
 const FOCUSABLE = 'a[href], button:not(:disabled), [tabindex="0"]'
@@ -261,6 +262,10 @@ function Viewer({ state, contained }: { state: ViewerState; contained: boolean }
           <ImageView key={item.key} item={item} stage={stage} />
         ) : item.kind === 'text' ? (
           <TextView key={item.key} item={item} onOpen={open} />
+        ) : item.kind === 'board' && item.board ? (
+          <div className="viewer-board" data-testid="viewer-board">
+            <StaticBoardPreview key={item.key} board={item.board} />
+          </div>
         ) : (
           <FileCard key={item.key} item={item} onOpen={open} />
         )}

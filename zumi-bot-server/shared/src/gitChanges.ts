@@ -1,4 +1,4 @@
-import type { GitChangedFile, GitChangeKind, GitChanges } from './types'
+import type { GitArea, GitAreaChange, GitChangedFile, GitChangeKind, GitChanges } from './types'
 import { isLinkPath } from './worktree'
 
 // Pure, like worktree.ts: the frontend imports this file too.
@@ -6,12 +6,18 @@ import { isLinkPath } from './worktree'
 /** The Changes panel lists this many files; a bigger change set says how many more there are. */
 export const GIT_CHANGES_MAX = 500
 
+/** The longest commit message the panel takes or a written one may be, in characters. */
+export const COMMIT_MESSAGE_MAX = 10_000
+
 export interface StatusEntry {
   path: string
   from?: string
   kind: GitChangeKind
   staged: boolean
   submodule: boolean
+  /** The change between HEAD and the index, and between the index and the folder; status only, never on a conflict. */
+  index?: GitChangeKind
+  work?: GitChangeKind
 }
 export interface StatusZ {
   oid: string
@@ -21,6 +27,9 @@ export interface StatusZ {
 
 // Fields before the path, as in parseStatusV2: ordinary `1` lines have 8, renames `2` have 9, unmerged `u` have 10.
 const FIXED_FIELDS: Record<string, number> = { '1': 8, '2': 9, u: 10 }
+
+// A status XY letter, for one side of the index.
+const XY_KIND: Record<string, GitChangeKind> = { A: 'added', C: 'copied', D: 'deleted', M: 'modified', R: 'renamed', T: 'typechange' }
 
 function kindOf(type: string, xy: string): GitChangeKind {
   if (type === 'u') return 'conflicted'
@@ -45,7 +54,8 @@ export function parseStatusZ(text: string): StatusZ {
     else if (f.startsWith('# branch.head ')) {
       const head = f.slice('# branch.head '.length)
       out.head = head === '(detached)' ? null : head
-    } else if (f.startsWith('? ')) out.entries.push({ path: f.slice(2), kind: 'untracked', staged: false, submodule: false })
+    } else if (f.startsWith('? '))
+      out.entries.push({ path: f.slice(2), kind: 'untracked', staged: false, submodule: false, work: 'untracked' })
     else if (f[1] === ' ' && FIXED_FIELDS[f[0]] !== undefined) {
       const parts = f.split(' ')
       const n = FIXED_FIELDS[f[0]]
@@ -57,6 +67,11 @@ export function parseStatusZ(text: string): StatusZ {
         kind: kindOf(f[0], xy),
         staged: f[0] !== 'u' && xy[0] !== '.',
         submodule: (parts[2] ?? '').startsWith('S')
+      }
+      if (f[0] !== 'u') {
+        const [index, work] = [XY_KIND[xy[0]], XY_KIND[xy[1]]]
+        if (index) entry.index = index
+        if (work) entry.work = work
       }
       if (f[0] === '2') entry.from = fields[++i]
       out.entries.push(entry)
@@ -154,24 +169,36 @@ export const listedEntries = (s: StatusZ, links: readonly string[], max = GIT_CH
  */
 export function baseEntries(diff: readonly StatusEntry[], status: StatusZ): StatusEntry[] {
   const seen = new Set(diff.map((e) => e.path))
-  return [...diff, ...status.entries.filter((e) => e.kind === 'untracked' && !seen.has(e.path))]
+  // No `work` either: this scope has no staged and unstaged groups.
+  const untracked = status.entries.filter((e) => e.kind === 'untracked' && !seen.has(e.path))
+  return [...diff, ...untracked.map(({ work: _work, ...e }) => e)]
 }
 
-/** The panel's list from a status, its line counts and the repo's top. */
+/** The panel's list from a status, its line counts and the repo's top. `areas`: the counts of each side, read only when a file has both. */
 export function gitChangesOf(
   top: string,
   s: StatusZ,
   entries: StatusEntry[],
   more: number,
-  counts: ReadonlyMap<string, LineCount>
+  counts: ReadonlyMap<string, LineCount>,
+  areas?: Record<GitArea, ReadonlyMap<string, LineCount>>
 ): GitChanges {
   const files = entries.map((e): GitChangedFile => {
     const c = counts.get(e.path)
+    const both = e.index !== undefined && e.work !== undefined
+    const side = (area: GitArea): Partial<Record<GitArea, GitAreaChange>> => {
+      const kind = e[area]
+      if (kind === undefined) return {}
+      const n = both ? areas?.[area].get(e.path) : c
+      return { [area]: { kind, added: n?.added ?? null, removed: n?.removed ?? null } }
+    }
     return {
       path: e.path,
       ...(e.from !== undefined ? { from: e.from } : {}),
       kind: e.kind,
       staged: e.staged,
+      ...side('index'),
+      ...side('work'),
       ...(e.submodule ? { submodule: true as const } : {}),
       added: c?.added ?? null,
       removed: c?.removed ?? null

@@ -2,14 +2,15 @@
 // screen ("My computer", zumibot_computer). The chat service sees one plan and one turn; this joins the two.
 import type { DesktopHandoff, DesktopOwner } from '@zumibot/shared/desktop'
 import type { ChatServiceDeps } from '../chat/chatService'
-import { desktopUnavailablePrompt } from './desktopPrompt'
+import { desktopUnavailablePrompt, hostUnavailablePrompt } from './desktopPrompt'
 import type { DesktopTurn, DesktopTurnOptions } from './desktopIpc'
 
 type Turns = NonNullable<ChatServiceDeps['desktopTurns']>
 // Profile ids are UUIDs, so the joined key splits back unambiguously; it only travels from plan() to create().
 const SEP = '+'
 
-export function combineDesktopTurns(own: Turns, host: Turns): Turns {
+/** `missing` is why My computer cannot run here, told to an agent that gets only its own desktop. */
+export function combineDesktopTurns(own: Turns, host: Turns, missing: () => Promise<readonly string[]> = async () => []): Turns {
   return {
     async plan(agent, chatId) {
       const a = await own.plan(agent, chatId)
@@ -27,6 +28,7 @@ export function combineDesktopTurns(own: Turns, host: Turns): Turns {
       if (at < 0) return own.create(owner, onHandoff, o)
       const ownId = owner.profileId.slice(0, at),
         hostId = owner.profileId.slice(at + 1)
+      const hostPrompt = hostId ? '' : hostUnavailablePrompt(await missing())
       const parts: DesktopTurn[] = []
       try {
         if (ownId) parts.push(await own.create({ ...owner, profileId: ownId }, onHandoff, o))
@@ -39,6 +41,7 @@ export function combineDesktopTurns(own: Turns, host: Turns): Turns {
         // The user's screen without the agent's own desktop: say so, so the agent does not reach for zumibot_desktop.
         return { ...parts[0], prompt: [desktopUnavailablePrompt, parts[0].prompt].join('\n\n') }
       }
+      if (!hostId) return { ...parts[0], prompt: [parts[0].prompt, hostPrompt].join('\n\n') }
       return joinTurns(parts)
     }
   }

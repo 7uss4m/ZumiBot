@@ -12,6 +12,35 @@
   justify-content: space-between;
   gap: 8px;
 }
+/* Over the message box: whether the next message lets its agent ask to use the open tab. */
+.tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 9px;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: start;
+}
+.tab-chip.on {
+  padding-right: 5px;
+  border-style: solid;
+  background: var(--bg-raised);
+  color: var(--fg);
+}
+button.tab-chip {
+  cursor: pointer;
+}
+button.tab-chip:hover {
+  color: var(--fg);
+}
 .panel-home {
   display: flex;
   flex-direction: column;
@@ -103,6 +132,18 @@
   padding: 24px 16px;
   color: var(--fg-muted);
   text-align: center;
+}
+
+.panel-settings {
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  overflow-y: auto;
+}
+.panel-settings p {
+  margin: 12px 4px 0;
+  color: var(--fg-muted);
+  font-size: 12px;
 }
 
 /* A pick waiting in the message box, opened to show what goes with it. */

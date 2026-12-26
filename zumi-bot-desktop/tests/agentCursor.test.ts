@@ -74,16 +74,29 @@ describe('agent name tags', () => {
     }
     // The arrow lets clicks through to the window under the agent's point; the tooltip (with Stop) does not.
     expect(arrow.ignoresMouse).toBe(true)
-    expect(tag.ignoresMouse).toBe(false)
     expect(arrow.positions[0]).toEqual([86, 186])
     expect(tag.positions[0]).toEqual([120, 224])
     vi.advanceTimersByTime(300)
+    expect(tag.ignoresMouse).toBe(false)
     expect(arrow.positions.at(-1)).toEqual([286, 186])
     expect(tag.positions.at(-1)).toEqual([320, 224])
     tags.show('v1', { ...cursor, action: 'hide' })
     vi.advanceTimersByTime(2000)
     expect(arrow.destroyed && tag.destroyed).toBe(true)
   })
+  it('lets clicks through the tooltip while it glides, so it never takes the agent’s own click', () => {
+    const tags = createAgentCursors({ onStop: () => {} })
+    tags.show('v1', cursor)
+    const tag = fake.FakeWindow.all[1]
+    expect(tag.ignoresMouse).toBe(false)
+    tags.show('v1', { ...cursor, x: 900, y: 700 })
+    expect(tag.ignoresMouse).toBe(true)
+    vi.advanceTimersByTime(180)
+    expect(tag.ignoresMouse).toBe(true)
+    vi.advanceTimersByTime(60)
+    expect(tag.ignoresMouse).toBe(false)
+  })
+
   it('ends with a check that stops the circling, then closes; a new action brings the arrow back', () => {
     const tags = createAgentCursors({ onStop: () => {} })
     tags.show('v1', { ...cursor, action: 'move' })

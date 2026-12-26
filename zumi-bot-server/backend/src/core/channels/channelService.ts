@@ -1184,6 +1184,7 @@ export class ChannelService {
         case 'browser-action':
         case 'vault-approval':
         case 'screen-request':
+        case 'tab-request':
         case 'input-request': {
           if (it.type === 'approval' && it.status !== 'pending') break
           // In a channel others can read, a card goes there only when Settings allows it; else the link below.
@@ -1194,7 +1195,7 @@ export class ChannelService {
           }
           if (it.type === 'browser-action' && it.handoff.status !== 'pending') break
           if (
-            (it.type === 'vault-approval' || it.type === 'screen-request' || it.type === 'input-request') &&
+            (it.type === 'vault-approval' || it.type === 'screen-request' || it.type === 'tab-request' || it.type === 'input-request') &&
             it.request.status !== 'pending'
           )
             break

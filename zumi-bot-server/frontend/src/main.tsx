@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { api } from './api'
 import App from './App'
 import { AppBoundary } from './components/ErrorBoundary'
 import { TooltipLayer } from './components/TooltipLayer'
@@ -9,6 +10,7 @@ import { openChatBus, openChatMessage } from './net/openChatBus'
 import { panelPage } from './net/panel'
 import { popoutChatId } from './net/popout'
 import { missionFromPath } from './state/route'
+import { followServerPrefs } from './state/uiPrefs'
 import { applyAccent, applyTheme, cachedAccent, cachedTheme } from './theme'
 import { holdTypingLayout } from './typingHold'
 import './styles/index.css'
@@ -19,6 +21,12 @@ applyTheme(cachedTheme() ?? 'system')
 applyAccent(cachedAccent() ?? 'blue')
 followKeyboardCover()
 holdTypingLayout()
+followServerPrefs({
+  get: api.app.getUiPrefs,
+  set: api.app.setUiPrefs,
+  onChanged: api.app.onUiPrefsChanged,
+  onStatus: api.connection.onStatus
+})
 
 // The worker's "open this chat" message is dropped by a page that is not listening yet, and a notification click can
 // load the page, so this listens before React renders and the app picks the chat up once it subscribes.

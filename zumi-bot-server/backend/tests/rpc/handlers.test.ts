@@ -11,6 +11,7 @@ import os from 'node:os'
 import { join } from 'node:path'
 import { RUN_REFUSALS } from '@zumibot/shared/runBlocks'
 import { DEFAULT_NIGHT_SHIFT } from '@zumibot/shared/nightShift'
+import type { UiPrefs } from '@zumibot/shared/uiPrefs'
 import type { TurnCost } from '@zumibot/shared/missionControl'
 import { homeAsFolder } from '@zumibot/shared/allowRules'
 import { createHandlers, type BoardWork, type HandlerDeps, type Handlers } from '../../src/rpc/handlers'
@@ -111,6 +112,7 @@ let sidebar: SidebarStore
 let told: SidebarLayout[]
 let sectionsTold: { list: string; layout: SidebarLayout }[]
 let repliesTold: boolean[]
+let uiPrefsTold: Partial<UiPrefs>[]
 let approvals: ApprovalStore
 let approvalsTold: string[]
 let saveResult: unknown
@@ -206,6 +208,7 @@ beforeEach(async () => {
   told = []
   sectionsTold = []
   repliesTold = []
+  uiPrefsTold = []
   approvals = new ApprovalStore(dir)
   approvalsTold = []
   saveResult = { ok: true, name: 'new', renamedFrom: 'old' }
@@ -561,6 +564,7 @@ beforeEach(async () => {
     listSections: new ListSections(dir, (list, layout) => sectionsTold.push({ list, layout })),
     sidebarChanged: (l) => told.push(l),
     suggestedRepliesChanged: (on) => repliesTold.push(on),
+    uiPrefsChanged: (p) => uiPrefsTold.push(p),
     chatService: svc,
     groupService: { renameAgent: () => {} } as unknown as HandlerDeps['groupService'],
     councilService: councilSpy,
@@ -765,6 +769,11 @@ const KEPT = [
   'chats:gitStatus',
   'chats:gitChanges',
   'chats:gitDiff',
+  'chats:gitStage',
+  'chats:gitUnstage',
+  'chats:gitDiscard',
+  'chats:gitCommit',
+  'chats:gitCommitMessage',
   'chats:tour',
   'chats:tourStart',
   'chats:tourCancel',
@@ -794,6 +803,8 @@ const KEPT = [
   'app:setSuggestedReplies',
   'app:getAckLine',
   'app:setAckLine',
+  'app:getUiPrefs',
+  'app:setUiPrefs',
   'app:getAiTitles',
   'app:getAutoskill',
   'app:getWelcomeBack',
@@ -823,6 +834,7 @@ const KEPT = [
   'packs:exportPlan',
   'packs:exportPreview',
   'packs:install',
+  'tab:answer',
   'teleport:bringBack',
   'teleport:cancel',
   'teleport:check',
@@ -2180,6 +2192,17 @@ describe('createHandlers', () => {
     expect((await settings.get()).aiTitles).toBe(false)
   })
 
+  it('app:setUiPrefs saves the named switches, tells every page, and rejects anything else', async () => {
+    expect(await h['app:getUiPrefs']()).toEqual({})
+    expect(await h['app:setUiPrefs']({ snow: false })).toEqual({ snow: false })
+    expect(await h['app:setUiPrefs']({ undoSend: false })).toEqual({ snow: false, undoSend: false })
+    expect(uiPrefsTold).toEqual([{ snow: false }, { snow: false, undoSend: false }])
+    for (const bad of [null, [], 'snow', { snow: 'off' }, { claudePath: true }, { snow: true, theme: true }])
+      await expect(h['app:setUiPrefs'](bad)).rejects.toThrow(TypeError)
+    expect(uiPrefsTold).toHaveLength(2)
+    expect(await h['app:getUiPrefs']()).toEqual({ snow: false, undoSend: false })
+  })
+
   it('app:setSuggestedReplies saves a boolean, tells every tab, and rejects anything else', async () => {
     expect(await h['app:getSuggestedReplies']()).toBe(true)
     expect(await h['app:setSuggestedReplies'](false)).toBe(false)
@@ -2549,6 +2572,35 @@ describe('createHandlers', () => {
       radar.chatChanged.mockClear()
       await hr['chats:remove'](c.id)
       expect(radar.chatChanged).toHaveBeenCalledWith(c.id)
+    })
+
+    it('the git writes ask the service for the chat, and check their arguments', async () => {
+      const svc = {
+        stage: vi.fn(async () => {}),
+        unstage: vi.fn(async () => {}),
+        discard: vi.fn(async () => {}),
+        commit: vi.fn(async () => {})
+      }
+      const commitMessages = { write: vi.fn(async (id: string) => `message for ${id}`) }
+      const hg = createHandlers({ ...handlerDeps, gitStaging: svc, commitMessages })
+      const c = await store.create('alpha', '/repo')
+      const m = expect.objectContaining({ id: c.id })
+      const load = expect.any(Function)
+      await hg['chats:gitStage'](c.id, '/repo', null)
+      expect(svc.stage).toHaveBeenCalledWith(m, load, '/repo', null)
+      await hg['chats:gitUnstage'](c.id, '/repo', ['a.ts'])
+      expect(svc.unstage).toHaveBeenCalledWith(m, load, '/repo', ['a.ts'])
+      await hg['chats:gitDiscard'](c.id, '/repo', ['a.ts'])
+      expect(svc.discard).toHaveBeenCalledWith(m, load, '/repo', ['a.ts'])
+      await hg['chats:gitCommit'](c.id, '/repo', 'Say it', true)
+      expect(svc.commit).toHaveBeenCalledWith(m, load, '/repo', 'Say it', true)
+      expect(await hg['chats:gitCommitMessage'](c.id)).toBe(`message for ${c.id}`)
+      // Discard deletes files, so "all of them" is never a thing to ask for.
+      await expect(hg['chats:gitDiscard'](c.id, '/repo', null)).rejects.toThrow(TypeError)
+      await expect(hg['chats:gitStage'](c.id, '/repo', [1])).rejects.toThrow(TypeError)
+      await expect(hg['chats:gitCommit'](c.id, '/repo', 'x'.repeat(10_001), false)).rejects.toThrow(TypeError)
+      await expect(hg['chats:gitStage']('nope', '/repo', null)).rejects.toThrow('Chat not found: nope')
+      await expect(h['chats:gitStage'](c.id, '/repo', null)).rejects.toThrow('Not in a git repository')
     })
 
     it('chats:gitChanges and chats:gitDiff ask the service for the chat, and check their arguments', async () => {

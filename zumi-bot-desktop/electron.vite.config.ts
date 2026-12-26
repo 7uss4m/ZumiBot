@@ -31,7 +31,11 @@ export default defineConfig({
     build: {
       externalizeDeps: { exclude: ['@zumibot/backend', '@zumibot/shared'] },
       // The wake engine runs in its own utility process, so it is a second entry next to the shell's main.
-      rollupOptions: { input: { index: 'src/main/index.ts', wakeProcess: 'src/wake/process.ts' } }
+      rollupOptions: {
+        input: { index: 'src/main/boot.ts', wakeProcess: 'src/wake/process.ts' },
+        // The shell resolves pages, preload and the wake entry relative to its own bundle.
+        output: { chunkFileNames: '[name]-[hash].js' }
+      }
     }
   },
   preload: {

@@ -40,6 +40,8 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       entry('Keyboard shortcuts', ['?']),
       entry('Command palette', ['Mod', 'K']),
       entry('Settings', ['Mod', ',']),
+      entry('Hide or show the sidebar (wide window)', ['Mod', 'B']),
+      entry('Back / forward through visited chats and pages (Mac: ⌘[ / ⌘])', ['Alt', 'ArrowLeft'], ['Alt', 'ArrowRight']),
       entry('Open chat in new window (sidebar / Archived)', ['Mod', 'Click'], ['Middle click'])
     ]
   },

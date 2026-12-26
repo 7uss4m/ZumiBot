@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem, GroupInfo, QueuedTask } from '@zumibot/shared/types'
+import { boardPrompt, emptyBoard } from '@zumibot/shared/whiteboard'
 import type { PendingSend } from '../src/state/pendingSends'
 import { TRAYS_KEY, focusAfterRemoval, sendsAsTask, taskLabel, taskName, tasksHeld } from '../src/state/tasks'
 
@@ -53,6 +54,9 @@ describe('sendsAsTask', () => {
 describe('taskLabel', () => {
   it('collapses whitespace and trims', () => {
     expect(taskLabel(task({ text: ' a\n\n  b ' }))).toBe('a b')
+  })
+  it('shows the note of a waiting whiteboard, not its diagram text', () => {
+    expect(taskLabel(task({ text: boardPrompt(emptyBoard(), 'Build this') }))).toBe('Build this')
   })
   it('falls back to the first attachment name for blank text', () => {
     const attachments = [{ id: 'a', name: 'x.png', mime: 'image/png', size: 1, kind: 'image' as const }]

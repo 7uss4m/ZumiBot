@@ -29,7 +29,18 @@ export type AuditDecision =
   | {
       kind: 'allowedByZumiBot'
       why:
-        'todos' | 'vault' | 'automation' | 'ask' | 'screen' | 'sideAsk' | 'probeRule' | 'connectorRead' | 'recall' | 'miniapps' | 'memory'
+        | 'todos'
+        | 'vault'
+        | 'automation'
+        | 'ask'
+        | 'screen'
+        | 'tab'
+        | 'sideAsk'
+        | 'probeRule'
+        | 'connectorRead'
+        | 'recall'
+        | 'miniapps'
+        | 'memory'
     }
   | { kind: 'approvedByUser'; scope: 'once' | 'chat' | 'agent' | 'step' }
   | { kind: 'answeredByTwin' } // a question card the user's twin answered (twin.md)

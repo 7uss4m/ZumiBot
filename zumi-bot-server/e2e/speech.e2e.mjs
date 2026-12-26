@@ -9,7 +9,7 @@
 // The fake answers /api/v1/audio/speech with a short silent WAV (Chrome sniffs it, whatever the type says), or with a
 // status queued by a step, and records every request.
 //
-// DOM hooks relied on (data-testid): speak-button (+ data-phase), agent-message, message-actions, new-chat-agent,
+// DOM hooks relied on (data-testid): speak-button (+ data-phase), more-actions-button, read-aloud-button, agent-message, message-actions, new-chat-agent,
 //   new-chat-agent-option (+ data-agent-name), new-chat-folder, new-chat-choose-folder, composer-input, send-button,
 //   voice-speech, voice-speech-voice, voice-speech-enabled.
 // Stored state written: <dataDir>/voice.json (before start). Read: the same file after a settings change.
@@ -117,7 +117,26 @@ async function stop() {
 }
 
 const speak = (page) => page.locator(`${tid('agent-message')} ${tid('speak-button')}`).last()
-const phase = (page) => speak(page).getAttribute('data-phase')
+// The toolbar's button is there only while its reply loads, plays or failed: gone = idle.
+const phase = async (page) => ((await speak(page).count()) === 0 ? 'idle' : speak(page).getAttribute('data-phase'))
+async function openMore(page) {
+  await page.locator(tid('agent-message')).last().hover()
+  await page
+    .locator(`${tid('agent-message')} ${tid('more-actions-button')}`)
+    .last()
+    .click()
+  await page.locator(tid('more-actions-menu')).waitFor({ timeout: T })
+}
+async function readAloud(page) {
+  await openMore(page)
+  await page.click(tid('read-aloud-button'))
+}
+/** The toolbar's buttons all sit on one line. */
+const oneRow = (page) =>
+  page
+    .locator(tid('message-actions'))
+    .last()
+    .evaluate((el) => new Set([...el.querySelectorAll(':scope > .msg-action')].map((b) => b.offsetTop)).size === 1)
 const waitPhase = (page, want, timeout = T) => waitFor(async () => (await phase(page)) === want, timeout, `the play button to be ${want}`)
 
 async function main() {
@@ -155,12 +174,16 @@ async function main() {
   await page.waitForURL(/\/chat\//, { timeout: T })
   await page.locator('.bubble.assistant').first().waitFor({ timeout: 30_000 })
   const chatUrl = page.url()
-  await page.locator(tid('agent-message')).last().hover()
-  await speak(page).waitFor({ timeout: T })
-  ok('the reply shows a play button with the mic off')
+  await openMore(page)
+  await page.locator(tid('read-aloud-button')).waitFor({ timeout: T })
+  assert((await speak(page).count()) === 0, 'an idle reply has a speak button on its toolbar')
+  assert(await oneRow(page), 'the idle toolbar wraps')
+  await page.keyboard.press('Escape')
+  await page.locator(tid('more-actions-menu')).waitFor({ state: 'detached', timeout: T })
+  ok('Read aloud is in the More menu with the mic off, not on the toolbar, which fits one row')
 
   // ---------- 1. play: the request, then playing, then idle at the end ----------
-  await speak(page).click()
+  await readAloud(page)
   await waitFor(async () => fake.got.length === 1, T, 'the speech request')
   const r = fake.got[0]
   assert(r.method === 'POST' && r.path === SPEECH_PATH, `the request was ${r.method} ${r.path}`)
@@ -176,12 +199,12 @@ async function main() {
     `input ${JSON.stringify(r.body.input)} is not the reply ${JSON.stringify(shown)}`
   )
   await waitPhase(page, 'playing')
+  assert(await oneRow(page), 'the toolbar wraps while playing')
   await waitPhase(page, 'idle', 10_000)
   ok('1 play: one POST with the default voice, model, mp3 and zdr; playing, then idle when the clip ends')
 
   // ---------- 2. again: from memory, and a press while playing stops it ----------
-  await page.locator(tid('agent-message')).last().hover()
-  await speak(page).click()
+  await readAloud(page)
   await waitPhase(page, 'playing')
   assert(fake.got.length === 1, `the second play was fetched again (${fake.got.length} requests)`)
   await speak(page).click()
@@ -201,15 +224,14 @@ async function main() {
   // ---------- 4. an upstream failure turns the button to error ----------
   await page.goto(chatUrl)
   await page.locator('.bubble.assistant').first().waitFor({ timeout: 30_000 })
-  await page.locator(tid('agent-message')).last().hover()
   fake.queue.push({ status: 500 })
-  await speak(page).click() // a new voice: not in memory
+  await readAloud(page) // a new voice: not in memory
   await waitPhase(page, 'error')
   const tip = await speak(page).getAttribute('data-tip')
   assert(tip === "OpenRouter couldn't read this reply.", `the error tip was ${JSON.stringify(tip)}`)
   ok('4 an upstream 500 shows the error state with its reason')
 
-  // ---------- 5. switched off: no play buttons ----------
+  // ---------- 5. switched off: no Read aloud ----------
   const st = await page.evaluate(async () => {
     const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws`)
     await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = () => rej(new Error('no socket')))))
@@ -226,9 +248,10 @@ async function main() {
     }
   })
   assert(st.speechOn === false, `speechOn is ${st.speechOn}`)
-  await page.locator(tid('agent-message')).last().hover()
-  await waitFor(async () => (await speak(page).count()) === 0, T, 'the play button to go')
-  ok('5 switching Read aloud off hides the play buttons live')
+  await waitFor(async () => (await speak(page).count()) === 0, T, 'the failed button to go')
+  await openMore(page)
+  assert((await page.locator(tid('read-aloud-button')).count()) === 0, 'Read aloud is still in the menu')
+  ok('5 switching Read aloud off takes it out of the menu live')
 
   assert(!h.errors.some((e) => e.includes(KEY)), 'the key reached a log line')
   const bad = unexpectedErrors(h.errors, [

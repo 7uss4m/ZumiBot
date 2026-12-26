@@ -13,7 +13,7 @@ import {
   type StatusEntry,
   type StatusZ
 } from '@zumibot/shared/gitChanges'
-import type { ChatMeta, GitChangeKind, GitChanges, GitDiffScope, GitFileDiff, GitSide } from '@zumibot/shared/types'
+import type { ChatMeta, GitArea, GitChangeKind, GitChanges, GitDiffScope, GitFileDiff, GitSide } from '@zumibot/shared/types'
 import { agentTreeOf, branchStart, type ItemsLoader } from './agentTree'
 import { GitError, type Git } from './git'
 
@@ -33,6 +33,9 @@ export const NO_BASE_CHANGE = 'This file has not changed since the worktree star
 // -uall lists each untracked file, not just its folder, so every row has one file to show.
 const STATUS = ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']
 const DIFF = ['--no-optional-locks', 'diff', '-z', '-M', '--no-ext-diff', '--no-textconv']
+
+// `:0:<path>` is the file as staged.
+const INDEX = ':0'
 
 const ABSENT: GitSide = { miss: 'absent' }
 const UNREADABLE: GitSide = { miss: 'unreadable' }
@@ -134,20 +137,22 @@ export class GitChangesService {
     const scoped = await this.scoped(meta, at, scope)
     if (scoped === null) return null
     const counts = await this.counts(at.top, scoped.entries, scoped.ref)
-    const changes = gitChangesOf(at.top, scoped.status, scoped.entries, scoped.more, counts)
+    const both = scoped.entries.some((e) => e.index !== undefined && e.work !== undefined)
+    const areas = both ? { index: await this.areaCounts(at.top, ['--cached']), work: await this.areaCounts(at.top, []) } : undefined
+    const changes = gitChangesOf(at.top, scoped.status, scoped.entries, scoped.more, counts, areas)
     return { ...changes, ...(at.agent ? { agentTree: at.top } : {}), ...(at.base !== null ? { base: at.base } : {}) }
   }
 
   /** The listed file at the scope's ref (its old path for a rename) and on disk. Only a path the scope lists now is read. */
-  async diff(meta: ChatMeta, path: string, scope: GitDiffScope = 'uncommitted', items?: ItemsLoader): Promise<GitFileDiff> {
+  async diff(meta: ChatMeta, path: string, scope: GitDiffScope = 'uncommitted', items?: ItemsLoader, area?: GitArea): Promise<GitFileDiff> {
     const at = await this.where(meta, items, scope === 'base')
     if (at === null) throw new Error('Not in a git repository')
     const { top } = at
     const scoped = await this.scoped(meta, at, scope, Infinity)
     if (scoped === null) throw new Error('This chat has no base commit to compare against.')
-    const entry = scoped.entries.find((e) => e.path === path)
+    const entry = scoped.entries.find((e) => e.path === path && (area === undefined || e[area] !== undefined))
     if (!entry) throw new Error(scope === 'base' ? NO_BASE_CHANGE : NO_CHANGE)
-    return { path, ...(await this.sides(top, scoped.ref, entry)) }
+    return { path, ...(await this.sides(top, scoped.ref, entry, area)) }
   }
 
   /**
@@ -165,18 +170,60 @@ export class GitChangesService {
     if (found === null) return null
     const { top, scoped } = found
     const fingerprint = await this.fingerprintOf(top, scoped)
-    const files: SnapshotFile[] = new Array(scoped.entries.length)
+    return { fingerprint, files: await this.readFiles(top, scoped.ref, scoped.entries, skip) }
+  }
+
+  private async readFiles(
+    top: string,
+    ref: string,
+    entries: readonly StatusEntry[],
+    skip: (path: string, from?: string) => boolean,
+    area?: GitArea
+  ): Promise<SnapshotFile[]> {
+    const files: SnapshotFile[] = new Array(entries.length)
     let next = 0
     const lane = async (): Promise<void> => {
-      while (next < scoped.entries.length) {
+      while (next < entries.length) {
         const i = next++
-        const e = scoped.entries[i]
-        const sides = skip(e.path, e.from) ? { before: null, after: null } : await this.sides(top, scoped.ref, e)
-        files[i] = { path: e.path, ...(e.from !== undefined ? { from: e.from } : {}), kind: e.kind, ...sides }
+        const e = entries[i]
+        const sides = skip(e.path, e.from) ? { before: null, after: null } : await this.sides(top, ref, e, area)
+        const kind = (area && e[area]) ?? e.kind
+        files[i] = { path: e.path, ...(e.from !== undefined ? { from: e.from } : {}), kind, ...sides }
       }
     }
     await Promise.all(Array.from({ length: SNAPSHOT_LANES }, lane))
-    return { fingerprint, files }
+    return files
+  }
+
+  /** Every uncommitted entry in the folder the panel reads, uncapped, for the stage, discard and commit calls. */
+  async uncommitted(meta: ChatMeta, items?: ItemsLoader): Promise<{ top: string; entries: StatusEntry[] } | null> {
+    const at = await this.where(meta, items, false)
+    const scoped = at === null ? null : await this.scoped(meta, at, 'uncommitted', Infinity)
+    return at === null || scoped === null ? null : { top: at.top, entries: scoped.entries }
+  }
+
+  /** What the next commit would hold: the staged part, or every change when nothing is staged. At most `max` files are read. */
+  async toCommit(
+    meta: ChatMeta,
+    items: ItemsLoader | undefined,
+    skip: (path: string, from?: string) => boolean,
+    max: number
+  ): Promise<{ files: SnapshotFile[]; more: number; recent: string[] } | null> {
+    const found = await this.uncommitted(meta, items)
+    if (found === null) return null
+    const staged = found.entries.filter((e) => e.index !== undefined)
+    const entries = staged.length > 0 ? staged : found.entries
+    const files = await this.readFiles(found.top, 'HEAD', entries.slice(0, max), skip, staged.length > 0 ? 'index' : undefined)
+    // 128: no commit yet, so no style to follow.
+    const log = await this.git(['log', '-10', '--no-merges', '--format=%B%x00'], found.top, { timeoutMs: TIMEOUT_MS, allowExit: [128] })
+    return {
+      files,
+      more: Math.max(0, entries.length - max),
+      recent: log.stdout
+        .split('\0')
+        .map((m) => m.trim())
+        .filter(Boolean)
+    }
   }
 
   /** The snapshot's fingerprint for the code as it is now, without reading any file's old side. */
@@ -212,8 +259,20 @@ export class GitChangesService {
     return hash.digest('hex')
   }
 
-  private async sides(top: string, ref: string, entry: StatusEntry): Promise<{ before: GitSide; after: GitSide }> {
+  private async sides(top: string, ref: string, entry: StatusEntry, area?: GitArea): Promise<{ before: GitSide; after: GitSide }> {
     if (entry.submodule) return { before: { miss: 'submodule' }, after: { miss: 'submodule' } }
+    if (area !== undefined) {
+      const kind = entry[area]
+      const made = kind === 'added' || kind === 'untracked'
+      const staged = area === 'index'
+      const before = made
+        ? ABSENT
+        : staged
+          ? await this.atRef(top, ref, entry.from ?? entry.path)
+          : await this.atRef(top, INDEX, entry.path)
+      const after = kind === 'deleted' ? ABSENT : staged ? await this.atRef(top, INDEX, entry.path) : await onDisk(top, entry.path)
+      return { before, after }
+    }
     const before = entry.kind === 'added' || entry.kind === 'untracked' ? ABSENT : await this.atRef(top, ref, entry.from ?? entry.path)
     const after = entry.kind === 'deleted' ? ABSENT : await onDisk(top, entry.path)
     return { before, after }
@@ -373,6 +432,13 @@ export class GitChangesService {
       if (buf && !buf.subarray(0, SNIFF).includes(0)) counts.set(e.path, { added: lineCount(buf.toString('utf8')), removed: 0 })
     }
     return counts
+  }
+
+  private areaCounts(top: string, cached: string[]): Promise<Map<string, LineCount>> {
+    return this.git([...DIFF, '--numstat', ...cached, '--'], top, { timeoutMs: TIMEOUT_MS }).then(
+      (r) => parseNumstatZ(r.stdout),
+      () => new Map<string, LineCount>()
+    )
   }
 
   private async atRef(top: string, ref: string, path: string): Promise<GitSide> {

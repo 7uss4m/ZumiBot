@@ -147,6 +147,7 @@ export function createGate(o: {
   desktopHub?: () => DesktopHub | undefined
   log(line: string): void
   loginDir?: string
+  now?(): number
   // After a sign-out closed its sockets: a session key, or 'all'. Lets push devices follow the session.
   sessionEnded?(key: string | 'all'): void
 }): Gate & { sessionKey(req: IncomingMessage): string } {

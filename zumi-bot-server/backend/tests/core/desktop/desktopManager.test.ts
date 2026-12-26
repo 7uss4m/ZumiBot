@@ -1421,3 +1421,88 @@ describe('My computer: one agent at a time', () => {
     expect(adapter.instances[1].tools('zumibot_pointer')).toHaveLength(1)
   })
 })
+
+describe('host permission', () => {
+  function hostWithPermission(prepareInput: (signal: AbortSignal) => Promise<CuaResult>, sharesEnded = () => 0) {
+    adapter.launch = async (dir: string) => {
+      const instance = Object.assign(new FakeDesktop('host', dir), {
+        screen: { width: 1024, height: 768, scale: 1 },
+        prepareInput,
+        sharesEnded
+      })
+      adapter.instances.push(instance)
+      return instance
+    }
+  }
+
+  it('gives permission its own deadline and never prepares a screenshot', async () => {
+    const prepare = vi.fn(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 60000))
+      return ok({})
+    })
+    hostWithPermission(prepare)
+    const o = await owner('a', 'permission', 'chat1')
+    const stamp = stampOf(await manager.run(o, { op: 'screenshot' }, signal()))
+    expect(prepare).not.toHaveBeenCalled()
+    const pending = manager.run(o, { op: 'click', stamp, x: 100, y: 100 }, signal())
+    await vi.advanceTimersByTimeAsync(60000 + ACTION_SETTLE_MS)
+    expect(await pending).toMatchObject({ ok: true })
+    expect(prepare).toHaveBeenCalledOnce()
+  })
+
+  it('remembers refusal per profile until turn end and keeps permission timeouts retryable', async () => {
+    const prepare = vi.fn(async () => ({ content: [], isError: true, structuredContent: { code: 'permission_denied' } }))
+    prepare.mockResolvedValueOnce({ content: [], isError: true, structuredContent: { code: 'permission_timeout' } })
+    hostWithPermission(prepare)
+    const a = await owner('a', 'permission', 'chat1')
+    const b = await owner('b', 'permission', 'chat1')
+    const action = async (o: DesktopOwner) => {
+      const stamp = stampOf(await manager.run(o, { op: 'screenshot' }, signal()))
+      return runAction(o, { op: 'click', stamp, x: 100, y: 100 })
+    }
+    expect(await action(a)).toMatchObject({ ok: false, code: 'permission_timeout' })
+    expect(await action(a)).toMatchObject({ ok: false, code: 'permission_denied' })
+    expect(await action(a)).toMatchObject({ ok: false, code: 'permission_denied' })
+    expect(prepare).toHaveBeenCalledTimes(2)
+    expect(await action(b)).toMatchObject({ ok: false, code: 'permission_denied' })
+    expect(prepare).toHaveBeenCalledTimes(3)
+    expect(adapter.instances.flatMap((instance) => instance.tools())).not.toContain('zumibot_pointer')
+    await manager.endTurn(a.turnId)
+    expect(await action({ ...a, turnId: 'next-turn' })).toMatchObject({ ok: false, code: 'permission_denied' })
+    expect(prepare).toHaveBeenCalledTimes(4)
+  })
+
+  it('takes an ended share as a refusal for the rest of every turn that was using the screen', async () => {
+    let ended = 1
+    const prepare = vi.fn(async () => ok({}))
+    hostWithPermission(prepare, () => ended)
+    const a = await owner('a', 'permission', 'chat1')
+    const action = async (o: DesktopOwner) =>
+      runAction(o, { op: 'click', stamp: stampOf(await manager.run(o, { op: 'screenshot' }, signal())), x: 100, y: 100 })
+    expect(await action(a)).toMatchObject({ ok: true })
+    ended++
+    expect(await action(a)).toMatchObject({ ok: false, code: 'permission_denied' })
+    expect(await action(a)).toMatchObject({ ok: false, code: 'permission_denied' })
+    expect(prepare).toHaveBeenCalledOnce()
+    await manager.endTurn(a.turnId)
+    expect(await action({ ...a, turnId: 'next-turn' })).toMatchObject({ ok: true })
+    expect(prepare).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['timeout', 'stop'])('aborts a pending permission wait on %s', async (end) => {
+    const started = deferred<AbortSignal>()
+    hostWithPermission((s) => {
+      started.resolve(s)
+      return new Promise((resolve) => s.addEventListener('abort', () => resolve(ok({})), { once: true }))
+    })
+    const o = await owner('a', 'permission', 'chat1')
+    const stamp = stampOf(await manager.run(o, { op: 'screenshot' }, signal()))
+    const pending = manager.run(o, { op: 'click', stamp, x: 100, y: 100 }, signal())
+    await vi.advanceTimersByTimeAsync(ACTION_SETTLE_MS)
+    if (end === 'timeout') await vi.advanceTimersByTimeAsync(120000)
+    else await manager.endTurn(o.turnId)
+    expect(await pending).toMatchObject({ ok: false, code: end === 'timeout' ? 'permission_timeout' : 'cancelled' })
+    expect((await started.promise).aborted).toBe(true)
+    expect(adapter.instances[0].tools()).not.toContain('zumibot_pointer')
+  })
+})

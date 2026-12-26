@@ -7,17 +7,20 @@ const LABEL = { idle: 'Read aloud', loading: 'Loading audio… (click to cancel)
 
 /**
  * Read this reply aloud (Settings › Voice › Read replies aloud). Hidden while that is off. `onActiveChange` keeps the
- * toolbar shown while the reply loads or plays, so Stop stays in reach.
+ * toolbar shown while the reply loads or plays, so Stop stays in reach. `hideIdle`: a reply starts from the More menu, so
+ * its toolbar shows this only to stop a play or to say why one failed.
  */
 export function SpeakButton({
   id,
   text,
   chatId,
+  hideIdle = false,
   onActiveChange
 }: {
   id: string
   text: string
   chatId?: string
+  hideIdle?: boolean
   onActiveChange?: (active: boolean) => void
 }) {
   const settings = useSpeechSettings()
@@ -29,7 +32,7 @@ export function SpeakButton({
   }, [active, onActiveChange])
   // Leaving the chat or Settings stops its reply: no button would be left to stop it.
   useEffect(() => () => stopIfSpeaking(id), [id])
-  if (!settings) return null
+  if (!settings || (hideIdle && phase === 'idle')) return null
   const label = phase === 'error' && player.phase === 'error' ? SPEECH_ERROR_COPY[player.error] : LABEL[phase === 'error' ? 'idle' : phase]
   return (
     <button

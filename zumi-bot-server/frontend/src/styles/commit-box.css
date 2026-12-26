@@ -1,0 +1,188 @@
+/* The Changes panel's commit box, its groups and their stage, unstage and discard buttons. */
+
+.commit-box {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.commit-input {
+  position: relative;
+  display: flex;
+}
+/* Grows with its lines where field-sizing is supported; elsewhere it scrolls, with the resize handle. */
+.commit-message {
+  field-sizing: content;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 34px;
+  max-height: 180px;
+  padding: 7px 36px 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  resize: vertical;
+}
+@supports (field-sizing: content) {
+  .commit-message {
+    resize: none;
+  }
+}
+[dir='rtl'] .commit-message {
+  padding: 7px 9px 7px 36px;
+}
+.commit-message:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+.commit-write {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.commit-write:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.commit-write:disabled {
+  cursor: default;
+}
+.commit-write:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.commit-write .menu-icon,
+.commit-send .menu-icon {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  color: inherit;
+}
+.commit-send-wrap {
+  display: flex;
+}
+.commit-send {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.commit-send .spinner {
+  border-top-color: currentColor;
+}
+.commit-error {
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--error-bg);
+  color: var(--error);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.change-group + .change-group {
+  margin-block-start: 6px;
+}
+.change-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding-inline: 8px;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.change-group-label {
+  flex: 1;
+}
+.change-group-actions,
+.change-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.change-group-count {
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: var(--tile-bg);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.change-row-actions {
+  position: absolute;
+  inset-inline-end: 4px;
+  padding: 1px;
+  border-radius: 7px;
+  background: var(--bg-raised);
+  opacity: 0;
+  pointer-events: none;
+}
+.change-row-wrap:hover .change-row-actions,
+.change-row-actions:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+.change-action {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.change-action:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.change-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.change-action:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.change-action .glyph {
+  width: 14px;
+  height: 14px;
+}
+.change-gone {
+  text-decoration: line-through;
+}
+/* No hover on a touch screen: the buttons stay, beside the row instead of over it. */
+@media (hover: none) {
+  .change-row-wrap .file-row {
+    flex: 1;
+  }
+  .change-row-actions {
+    position: static;
+    flex: none;
+    background: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .change-action {
+    width: 32px;
+    height: 32px;
+  }
+}

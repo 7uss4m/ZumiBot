@@ -1,4 +1,5 @@
 import type { BranchNode, BranchStep, BranchTree, ChatItem, ChatMeta } from '@zumibot/shared/types'
+import { withoutBoard } from '@zumibot/shared/whiteboard'
 import { switchTo, type Versions } from './versions'
 
 // The branch map (docs/architecture/branch-map.md): a chat family's forks and every version of its edited messages, as
@@ -13,7 +14,7 @@ export interface BranchChat {
 const LABEL_MAX = 60
 
 function label(text: string): string {
-  const line = text.replace(/\s+/g, ' ').trim()
+  const line = withoutBoard(text).replace(/\s+/g, ' ').trim()
   if (line === '') return '(no text)'
   return line.length > LABEL_MAX ? `${line.slice(0, LABEL_MAX - 1)}…` : line
 }

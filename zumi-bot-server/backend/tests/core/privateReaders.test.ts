@@ -113,6 +113,7 @@ export const PRIVATE_READERS: Record<string, Decision> = {
     test: 'private workflow input stays out while ordinary input reaches the runner'
   },
   'rpc/itemsFeed.ts': { decision: 'local-only', reason: 'Caches and pages items to the authenticated owner; consumers enforce privacy.' },
+  'wiring/commit.ts': { decision: 'skips-private', test: 'private commit messages send nothing while ordinary changes are described' },
   'wiring/embeds.ts': { decision: 'skips-private', test: 'private embed history omits private replies and retains ordinary replies' },
   'wiring/extensions.ts': { decision: 'local-only', reason: 'Extension catalog peek contains no chat items.' },
   'wiring/github.ts': {

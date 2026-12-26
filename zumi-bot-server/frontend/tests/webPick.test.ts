@@ -1,7 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WEB_PICK_V, checkWebPickElement, cleanBrowserName, parseWebPickCode } from '@zumibot/shared/webPick'
 import { openPanel, pairWith } from '../src/net/webPick'
-import { armFor, browserName, cropOf, draftPick, maskUrls, sentText, serverPattern, toElement, type DraftPick } from '../src/state/webPick'
+import {
+  armFor,
+  browserName,
+  cropOf,
+  draftPick,
+  maskUrls,
+  newerShell,
+  sentText,
+  serverPattern,
+  toElement,
+  type DraftPick
+} from '../src/state/webPick'
 
 const SECRET = 'a'.repeat(43)
 const page = (html: string) => ({ tag: 'button', className: 'cta', selectors: ['#go'], html })
@@ -88,6 +99,25 @@ describe('the toolbar click', () => {
     expect(armFor(arm, 2, 2000)).toBeNull()
     expect(armFor(arm, 1, 7000)).toBeNull()
     expect(armFor(undefined, 1, 0)).toBeNull()
+  })
+})
+
+describe('newerShell', () => {
+  it('offers a different build of the same or a later version', () => {
+    expect(newerShell('0.9.0 (aaa)', '0.9.1 (bbb)')).toBe('0.9.1 (bbb)')
+    expect(newerShell('0.9.0 (aaa)', '0.9.0 (bbb)')).toBe('0.9.0 (bbb)')
+  })
+  it('stays quiet when only the release number moved', () => {
+    expect(newerShell('0.9.0 (aaa)', '0.9.1 (aaa)')).toBeNull()
+  })
+  it('never offers an older server’s copy', () => {
+    expect(newerShell('0.10.0 (aaa)', '0.9.1 (bbb)')).toBeNull()
+  })
+  it.each([undefined, null, 7, '', '0.9.1', 'x (bbb)'])('ignores %j from the server', (theirs) => {
+    expect(newerShell('0.9.0 (aaa)', theirs)).toBeNull()
+  })
+  it('stays quiet when it does not know its own build', () => {
+    expect(newerShell(undefined, '0.9.1 (bbb)')).toBeNull()
   })
 })
 

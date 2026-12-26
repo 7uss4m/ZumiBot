@@ -2,6 +2,7 @@ import type { WebSocket } from 'ws'
 import type { RpcEvent } from '@zumibot/shared/rpc'
 import type { ChatMeta } from '@zumibot/shared/types'
 import type { PickChip } from '@zumibot/shared/picks'
+import { parseTabOffer, type TabOffer } from '@zumibot/shared/webTab'
 import { isEmbedChat } from '../core/embeds/embedChats'
 import { str } from './args'
 import { CHAT_ARG, chatIdOf, EMBED_REFUSED } from './embedGuard'
@@ -16,6 +17,8 @@ const names = (area: string, verbs: string): string[] => verbs.split(' ').map((v
 export const PANEL_METHODS: ReadonlySet<string> = new Set([
   // What the page draws itself from.
   ...names('app', 'mode claudeStatus getTheme getAccent getSuggestedReplies lastFolder gitFolder'),
+  // The one write to the server's settings: three switches of look and feel, nothing an agent or the machine acts on.
+  ...names('app', 'getUiPrefs setUiPrefs'),
   ...names('agents', 'list codexInfo agyInfo grokInfo engineCommands'),
   ...names('sidebar', 'get'),
   // Reading chats and writing in them.
@@ -24,6 +27,7 @@ export const PANEL_METHODS: ReadonlySet<string> = new Set([
   // What an agent waits for, and how it runs.
   ...names('chats', 'answer answerQuestions answerPlan allowBlocked setModel setEffort setPermissionMode'),
   ...names('approvals', 'list suggest'),
+  ...names('tab', 'answer'),
   ...names('attachments', 'discard stageRef'),
   ...names('media', 'resolve')
 ])
@@ -38,8 +42,51 @@ export const PANEL_EVENTS: ReadonlySet<RpcEvent['event']> = new Set([
   'agents:changed',
   'sidebar:changed',
   'approvals:changed',
-  'app:suggestedReplies'
+  'app:suggestedReplies',
+  'app:uiPrefs'
 ])
+
+/** What the hub does with the tab beside the panel (core/webtab/). */
+export interface PanelTabs {
+  offer(chatId: string, messageId: string, tab: TabOffer & { connId: string }): void
+  drop(chatId: string, messageId: string): void
+  result(connId: string, id: string, result: unknown): boolean
+  ended(connId: string, key: string, code: 'stopped' | 'closed' | 'moved'): void
+}
+
+/**
+ * The methods that need the socket they came on: a message's tab is bound to it, so its commands go to no other browser and no
+ * other browser answers them. The owner's hub has none of these.
+ */
+export function panelTabHandlers(send: Handlers[string] | undefined, tabs: PanelTabs): ConnHandlers {
+  return {
+    ...(send
+      ? {
+          'chats:send': async (conn, ...args: unknown[]) => {
+            const plain = args.slice(0, 8),
+              raw = args[8]
+            if (raw === undefined || raw === null) return send(...plain)
+            const tab = parseTabOffer(raw)
+            if (!tab) throw new Error('Bad tab')
+            const chatId = str(args[0], 'chatId'),
+              messageId = str(args[4], 'messageId')
+            tabs.offer(chatId, messageId, { ...tab, connId: conn.id })
+            try {
+              return await send(...plain)
+            } catch (error) {
+              tabs.drop(chatId, messageId)
+              throw error
+            }
+          }
+        }
+      : {}),
+    'webtab:result': async (conn, id, result) => tabs.result(conn.id, str(id, 'id'), result),
+    'webtab:ended': async (conn, key, code) => {
+      if (code !== 'stopped' && code !== 'closed' && code !== 'moved') throw new TypeError('Bad code')
+      tabs.ended(conn.id, str(key, 'key'), code)
+    }
+  }
+}
 
 export const PANEL_TEXT = { folder: 'Open ZumiBot to start a chat in another folder.' }
 
@@ -56,6 +103,7 @@ export interface PanelHubDeps {
   /** Whether the browser is still paired. */
   isValid(browserId: string): Promise<boolean>
   onDisconnect?(connId: string): void
+  tabs?: PanelTabs
   pingMs?: number
   closeGraceMs?: number
 }
@@ -101,6 +149,8 @@ export interface PanelHub {
   attach(ws: WebSocket, browserId: string): void
   /** The owner's event, for the panels: dropped unless listed, and for a website visitor's chat. */
   broadcast(e: RpcEvent): void
+  /** One panel's socket; false when it is gone. */
+  sendTo(connId: string, e: RpcEvent): boolean
   closeBrowser(browserId: string): void
   drain(): void
   closeAll(code: number): void
@@ -110,7 +160,9 @@ export interface PanelHub {
 export function createPanelHub(d: PanelHubDeps): PanelHub {
   const conn: ConnHandlers = {}
   for (const name of PANEL_CONN_METHODS) if (Object.hasOwn(d.connHandlers, name)) conn[name] = d.connHandlers[name]!
-  const hub = createHub(panelHandlers(d), {
+  const handlers = panelHandlers(d)
+  if (d.tabs) Object.assign(conn, panelTabHandlers(handlers['chats:send'], d.tabs))
+  const hub = createHub(handlers, {
     pingMs: d.pingMs,
     closeGraceMs: d.closeGraceMs,
     isValid: d.isValid,
@@ -139,6 +191,7 @@ export function createPanelHub(d: PanelHubDeps): PanelHub {
         hub.broadcast(e)
       })
     },
+    sendTo: (connId, e) => hub.sendTo(connId, e),
     closeBrowser: (browserId) => hub.closeSession(browserId),
     drain: () => hub.drain(),
     closeAll: (code) => hub.closeAll(code),

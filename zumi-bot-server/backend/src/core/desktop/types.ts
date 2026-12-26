@@ -18,6 +18,11 @@ export interface DesktopInstance {
   readonly display: number
   /** A host desktop's real screen ("My computer"); `scale` maps tool coordinates (screenshot pixels) to it. */
   readonly screen?: { width: number; height: number; scale: number }
+  /** Reads `screen` again: the user can change its scale or resolution at any time. */
+  measure?(signal: AbortSignal): Promise<void>
+  prepareInput?(signal: AbortSignal): Promise<CuaResult>
+  /** How often the user has ended the screen share; a change during a turn means they said no to it. */
+  sharesEnded?(): number
   call(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<CuaResult>
   isClosed(): boolean
   /**

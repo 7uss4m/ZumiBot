@@ -23,12 +23,12 @@ describe('what a paired browser may call', () => {
   })
   it('has nothing of the machine, the settings, the secrets or the sign-in', () => {
     const areas = new Set(Object.keys(panelHandlers(deps(every))).map((k) => k.split(':')[0]))
-    expect([...areas].sort()).toEqual(['agents', 'app', 'approvals', 'attachments', 'chats', 'media', 'sidebar', 'webpick'])
+    expect([...areas].sort()).toEqual(['agents', 'app', 'approvals', 'attachments', 'chats', 'media', 'sidebar', 'tab', 'webpick'])
     const has = panelHandlers(deps(every))
     for (const m of ['chats:remove', 'chats:setMembers', 'agents:read', 'agents:save', 'app:setClaudePath', 'webpick:pair', 'webpick:list'])
       expect(has[m], m).toBeUndefined()
-    // Only reads and the timezone-free prefs: a write to the server's settings is never here.
-    expect(Object.keys(has).filter((m) => m.startsWith('app:set') || m.startsWith('approvals:remove'))).toEqual([])
+    // Of the server's settings it may write only the look-and-feel switches (snow, undo send, time left).
+    expect(Object.keys(has).filter((m) => m.startsWith('app:set') || m.startsWith('approvals:remove'))).toEqual(['app:setUiPrefs'])
   })
   it('leaves website visitors out of every chat method and of the list', async () => {
     const h = panelHandlers(deps({ ...every, 'chats:list': async () => Object.values(chats) }))
@@ -71,8 +71,9 @@ describe('what a paired browser hears', () => {
     push('site')
     hub.broadcast({ event: 'vault:changed', payload: null as never })
     push('c1')
-    await vi.waitFor(() => expect(got).toHaveLength(2))
-    expect(got.map((e) => e.payload.chatId)).toEqual(['c1', 'c1'])
+    hub.broadcast({ event: 'app:uiPrefs', payload: { snow: false } })
+    await vi.waitFor(() => expect(got).toHaveLength(3))
+    expect(got.map((e) => e.payload.chatId ?? e.event)).toEqual(['c1', 'c1', 'app:uiPrefs'])
     hub.dispose()
   })
 })

@@ -20,6 +20,9 @@ export type RpcResponse = { id: number; ok: true; value: unknown } | { id: numbe
 /** What a guest socket gets: its own push, an items list numbered by the guest feed (never the owner's numbering). */
 export type GuestWire = Exclude<GuestPush, { kind: 'items' }> | Extract<WirePush, { kind: 'items' }>
 export type RpcEvent =
+  | { event: 'webtab:begin'; payload: { key: string; agent: string } }
+  | { event: 'webtab:command'; payload: { key: string; id: string; command: import('./webTab').TabCommand } }
+  | { event: 'webtab:end'; payload: { key: string } }
   | { event: 'previews:changed'; payload: { chatId: string } }
   | { event: 'guest:push'; payload: GuestWire } // only over /guest/ws, only for a chat in the invite's scope
   | { event: 'btw:changed'; payload: { chatId: string; entry: SideQuestion } }
@@ -33,6 +36,7 @@ export type RpcEvent =
   | { event: 'sections:changed'; payload: { list: SectionList; layout: SidebarLayout } } // the Routines or Workflows column's sections
   | { event: 'welcome:changed'; payload: { digest: import('./welcomeBack').WelcomeDigest | null } } // the Welcome back card was made or dismissed: every tab shows or drops it
   | { event: 'app:suggestedReplies'; payload: { on: boolean } } // the Suggested replies switch changed: every tab shows or hides them at once
+  | { event: 'app:uiPrefs'; payload: Partial<import('./uiPrefs').UiPrefs> } // snow, undo send or time left changed: every page follows at once
   | { event: 'approvals:changed'; payload: { agent: string } }
   | { event: 'memory:changed'; payload: { agent: string } }
   | { event: 'todos:changed'; payload: { rev: number } } // the board changed (also at an unchanged rev: a task's own change)

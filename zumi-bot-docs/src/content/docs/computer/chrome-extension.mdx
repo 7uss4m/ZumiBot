@@ -1,6 +1,6 @@
 ---
 title: ZumiBot in your own Chrome
-description: Chat with your agents in Chrome's side panel, and click any element on any site to tell one to fix it or build one like it.
+description: Chat with your agents in Chrome's side panel, let one use the tab beside it, and click any element on any site to tell one to fix it.
 sidebar:
   order: 2
 ---
@@ -25,17 +25,61 @@ The ZumiBot extension puts your chats in Chrome's side panel, beside any page. C
 
 </Steps>
 
-A code works once, for 10 minutes. The extension itself does not update. If the panel says the versions differ, download it again into the same folder and press the reload arrow in `chrome://extensions`.
+A code works once, for 10 minutes.
+
+## Update it
+
+Chats in the panel update with your ZumiBot server. The extension around them does not update by itself. When your server has a newer one, a notice at the bottom of the panel says so:
+
+<Steps>
+
+1. Press **Get it in Settings**, then **Download**.
+
+2. Unzip it into the same folder, over the old files.
+
+3. Press the reload arrow on ZumiBot in `chrome://extensions`. Do not remove the extension, or you have to connect it again.
+
+</Steps>
+
+**Not now** hides the notice until the next version. Most ZumiBot releases leave the extension as it is, and then no notice appears.
+
+An extension downloaded from ZumiBot 0.9.0 has no such notice and cannot let agents use the open tab. Download it once more the same way.
 
 ## Chat beside a page
 
-The panel opens on your recent chats and rooms. Search them, open one, or press **New chat** and choose an agent. A new chat starts in the folder that agent last worked in, or in a new empty one. Replies, files, approvals, questions and plans work as they do in ZumiBot. The arrow in the corner opens the chat in the full app, where you find everything the panel leaves out.
+The panel opens on your recent chats and rooms. Search them, open one, or press **New chat** and choose an agent. A new chat starts in the folder that agent last worked in, or in a new empty one. Replies, files, approvals, questions and plans work as they do in ZumiBot. For everything the panel leaves out, open ZumiBot itself.
+
+The gear at the top turns **Falling snow**, **Undo send** and **Time left** on or off. They are the same switches as in **Settings**, **General**: a change in one place shows in the other, and on all your devices. The panel also follows your theme and color.
+
+## Let an agent use the open tab
+
+Ask for something on the page beside the panel, such as "open my settings and remove my phone number". The agent works in your own tab, with your sign-in.
+
+<Steps>
+
+1. **Look above the message box.** It shows the site of the open tab. If it says **Click the ZumiBot button to use this tab**, click that button in Chrome's toolbar. Press **✕** to leave the tab out of your next message.
+
+2. **Send your message.** The agent stays with that tab, even if you move to another one.
+
+3. **Press Allow** on the card in the chat. Nothing on the page is read before that. **Deny** tells the agent to go on without the tab.
+
+4. **Watch it work.** The tab has a blue outline while the agent may use it. **Stop** in the tab ends that, and the reply goes on.
+
+</Steps>
+
+One **Allow** covers that tab on that site until the reply ends. Your next message asks again. Access also ends when you close the tab or the panel, or when the tab goes to another site.
+
+The agent cannot read or fill in passwords, card numbers and one-time codes. When the page asks you to confirm something in a box of its own, you answer it. A few sites ignore an agent's clicks, and then it tells you what to press.
+
+:::caution
+After **Allow**, the page's text goes to your ZumiBot server and to the agent's AI model, and stays in the agent's own history on your server. The chat keeps only what was done, such as "Clicked Save". The agent is told to ask before it deletes, sends or pays for something you did not ask for, but that is an instruction, not a lock. A page could also contain text meant to mislead it. Allow it only on sites you trust, and use **Stop** if it does something you did not want.
+:::
 
 ## Pick an element
 
 <Steps>
 
-1. **Press Alt+Shift+Z** on the page, or click the ZumiBot button while the panel is open. An outline follows your pointer.
+1. **Press Alt+Shift+Z** on the page, or press the arrow button at the top of the panel. An outline follows your pointer.
 
 2. **Click the element.** The page does not notice the click, so a link is not followed. Esc cancels. You can pick up to five.
 
@@ -53,13 +97,13 @@ Of the sites you visit, only the elements you click, and only when you send the 
 - its HTML, shortened, and its colors, fonts and spacing
 - the page's address, without anything after a "?" or "#"
 
-Typed values, hidden fields and links' parameters are left out. Turn off **Words** to replace the element's text with "…", and **Picture** to leave the picture out. The rest of the page never leaves Chrome.
+Typed values, hidden fields and links' parameters are left out. Turn off **Words** to replace the element's text with "…", and **Picture** to leave the picture out. The rest of the page never leaves Chrome, unless you allow an agent to use the tab.
 
-The extension has no standing access to the sites you visit. It can look at a page only after you click its button or press its shortcut there.
+The extension has no standing access to the sites you visit. It can look at a page only after you click its button or press its shortcut there, and until the tab goes to another site.
 
 ## Good to know
 
-- **A connected browser can read your chats, write in them and approve what your agents ask for.** It cannot open your settings, vault or terminals. Connect only a browser you trust. To stop one, open **Settings**, **Chrome extension** and press **Remove**: its panel closes at once. Signing out of ZumiBot or changing your password does not disconnect it.
+- **A connected browser can read your chats, write in them and approve what your agents ask for.** It cannot open your vault or terminals, and of your settings it can change only the three switches behind its gear. Connect only a browser you trust. To stop one, open **Settings**, **Chrome extension** and press **Remove**: its panel closes at once. Signing out of ZumiBot or changing your password does not disconnect it.
 - Chrome lets no extension look at its own pages, such as `chrome://settings` or the Chrome Web Store.
 - An element inside an embedded frame is picked as the whole frame.
 - There is no before and after picture for these picks, because ZumiBot cannot open the page as you.

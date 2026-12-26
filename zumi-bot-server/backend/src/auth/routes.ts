@@ -28,6 +28,13 @@ const PAGES: Record<string, { file: string; type: string }> = {
   // Served before sign-in so the login tab has an icon too; local mode gets the web app's copy instead.
   '/favicon.png': { file: 'favicon.png', type: 'image/png' }
 }
+// How long after a start Local mode's /login waits for the shell's cookie. The page left open by an update's restart can
+// reconnect before a shell (0.9.1 and older) has stored the new server's secret, and would sit on an empty 404 for good.
+const COOKIE_WAIT_MS = 30_000
+const COOKIE_WAIT_PAGE = Buffer.from(
+  '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>ZumiBot</title>' +
+    '<body style="font:14px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0">Starting ZumiBot…</body></html>'
+)
 const LOCAL_MODE_404 = new Set(['/login', '/login.css', '/login.js', '/snow.js', '/api/login', '/api/logout', '/api/logout-all'])
 
 export interface AuthRoutesOptions {
@@ -39,6 +46,7 @@ export interface AuthRoutesOptions {
   guard: Guard
   ipOf(req: IncomingMessage): string
   loginDir?: string
+  now?(): number
 }
 
 // Lax, not Strict: Chrome on Android launches an installed app from the home screen as a cross-site navigation and
@@ -88,6 +96,8 @@ function createSemaphore(max: number) {
 export function createAuthRoutes(o: AuthRoutesOptions) {
   const { config, auth, limiter, guard } = o
   const loginDir = o.loginDir ?? DEFAULT_LOGIN_DIR
+  const now = o.now ?? Date.now
+  const startedAt = now()
   const secure = isSecureOrigin(config.origin) // http only exists under NODE_ENV=test
   const inflight = new Set<string>()
   const checks = createSemaphore(MAX_CHECKS)
@@ -107,13 +117,15 @@ export function createAuthRoutes(o: AuthRoutesOptions) {
 
   const denied = (res: ServerResponse): void => sendJson(res, 401, { error: GENERIC })
 
+  /** /login with a good session: back to the page it was for. */
+  function goNext(req: IncomingMessage, res: ServerResponse): void {
+    const next = safeNextPath(new URL(req.url ?? '/', 'http://x').searchParams.get('next'))
+    res.writeHead(302, { Location: next ?? '/', 'Content-Length': 0 })
+    res.end()
+  }
+
   async function servePage(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
-    if (path === '/login' && (await guard.authorize(req))) {
-      const next = safeNextPath(new URL(req.url ?? '/', 'http://x').searchParams.get('next'))
-      res.writeHead(302, { Location: next ?? '/', 'Content-Length': 0 })
-      res.end()
-      return
-    }
+    if (path === '/login' && (await guard.authorize(req))) return goNext(req, res)
     const page = PAGES[path]!
     const body = assets.get(page.file)!
     applySecurityHeaders(res)
@@ -189,8 +201,26 @@ export function createAuthRoutes(o: AuthRoutesOptions) {
       const path = (req.url ?? '/').split(/[?#]/)[0]!
       const method = req.method ?? 'GET'
       if (config.mode === 'local') {
-        // Local mode has no sign-in at all; answer 404 instead of redirecting the unauthenticated to a page that does not exist.
+        // Local mode has no sign-in at all; past the cookie wait answer 404 instead of redirecting the unauthenticated to a page that does not exist.
         if (!LOCAL_MODE_404.has(path)) return false
+        if (path === '/login' && method === 'GET') {
+          if (await guard.authorize(req)) {
+            goNext(req, res)
+            return true
+          }
+          if (now() - startedAt < COOKIE_WAIT_MS) {
+            applySecurityHeaders(res)
+            // Refresh loads this same address again, so `next` never has to be written into the page.
+            res.writeHead(200, {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Content-Length': COOKIE_WAIT_PAGE.length,
+              'Cache-Control': 'no-store',
+              Refresh: '1'
+            })
+            res.end(COOKIE_WAIT_PAGE)
+            return true
+          }
+        }
         res.writeHead(404, { 'Content-Length': 0 })
         res.end()
         return true

@@ -29,7 +29,7 @@ export interface Secrets {
 // A closing tag in the text must not end its section early.
 const defang = (text: string): string => text.replaceAll('</', '<\\/')
 // Masked before anything is cut: a cut inside a secret would leave a part no mask knows.
-const clean = (text: string, secrets: Secrets): string => defang(maskSecretShapes(scrubOutbound(text, secrets)))
+export const clean = (text: string, secrets: Secrets): string => defang(maskSecretShapes(scrubOutbound(text, secrets)))
 /** A path as the prompt names it: on one line, masked, with nothing that could end a tag. */
 export const promptPath = (path: string, secrets: Secrets): string =>
   scrubOutbound(path, secrets)
@@ -90,7 +90,11 @@ function fileText(f: SnapshotFile, hunks: readonly TourHunk[], secrets: Secrets)
  * What the model reads of the change: whole files up to the cap, source before tests before docs, secrets masked. Every
  * other file is listed with its reason. The hunks keep the real lines: the app draws those, never the model's copy.
  */
-export function diffInput(files: readonly SnapshotFile[], secrets: Secrets): { text: string; hunks: TourHunk[]; leftOut: TourLeftOut[] } {
+export function diffInput(
+  files: readonly SnapshotFile[],
+  secrets: Secrets,
+  max = TOUR_INPUT_MAX
+): { text: string; hunks: TourHunk[]; leftOut: TourLeftOut[] } {
   const leftOut: TourLeftOut[] = []
   const hunks: TourHunk[] = []
   const parts: string[] = []
@@ -104,7 +108,7 @@ export function diffInput(files: readonly SnapshotFile[], secrets: Secrets): { t
     }
     const text = fileText(f, got, secrets)
     if (text.length > TOUR_FILE_MAX) leftOut.push({ path: f.path, reason: 'too-big' })
-    else if (used + text.length + 1 > TOUR_INPUT_MAX) leftOut.push({ path: f.path, reason: 'over-cap' })
+    else if (used + text.length + 1 > max) leftOut.push({ path: f.path, reason: 'over-cap' })
     else {
       used += text.length + 1
       parts.push(text)

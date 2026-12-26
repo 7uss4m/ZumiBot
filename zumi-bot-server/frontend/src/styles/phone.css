@@ -173,6 +173,9 @@ html.typing-hold .tab-bar,
   .head-btn.nav-close {
     display: inline-flex;
   }
+  .history-btns {
+    display: none;
+  }
   .sidebar-head {
     padding: 0 10px 0 16px;
   }

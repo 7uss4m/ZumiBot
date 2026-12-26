@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { isAccent, isThemePref, type AppSettings } from '@zumibot/shared/types'
 import { KEEP_WARM_DEFAULT, keepWarmOf } from '@zumibot/shared/keepWarm'
+import { uiPrefsOf, type UiPrefs } from '@zumibot/shared/uiPrefs'
 import { writeFileAtomic } from '../fsutil'
 
 const defaults = (): AppSettings => ({
@@ -59,6 +60,7 @@ export class SettingsStore {
       const parsed: unknown = JSON.parse(text)
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return defaults()
       const raw = parsed as Partial<AppSettings>
+      const uiPrefs = uiPrefsOf(raw.uiPrefs)
       return {
         claudePath: typeof raw.claudePath === 'string' ? raw.claudePath : null,
         lastFolderByAgent: raw.lastFolderByAgent && typeof raw.lastFolderByAgent === 'object' ? { ...raw.lastFolderByAgent } : {},
@@ -74,6 +76,8 @@ export class SettingsStore {
         welcomeBack: raw.welcomeBack !== false,
         keepWarm: keepWarmOf(raw.keepWarm),
         worktreeFolders: Array.isArray(raw.worktreeFolders) ? raw.worktreeFolders.filter((f): f is string => typeof f === 'string') : [],
+        // Absent until one is chosen, so a page can tell a choice from the default.
+        ...(Object.keys(uiPrefs).length > 0 ? { uiPrefs } : {}),
         // Absent until the page reports one; a stored value that is not a usable zone reads as absent.
         ...(typeof raw.timeZone === 'string' && validZone(raw.timeZone) ? { timeZone: raw.timeZone } : {})
       }
@@ -96,6 +100,16 @@ export class SettingsStore {
       const next = { ...(await this.read()), ...patch }
       await this.write(next)
       return next
+    })
+  }
+
+  /** Merges inside the queue: two switches flipped at once both stay. */
+  setUiPrefs(patch: Partial<UiPrefs>): Promise<Partial<UiPrefs>> {
+    return this.run(async () => {
+      const cur = await this.read()
+      const uiPrefs = { ...cur.uiPrefs, ...patch }
+      await this.write({ ...cur, uiPrefs })
+      return uiPrefs
     })
   }
 

@@ -5,15 +5,14 @@
 
 // ---- the preference ----
 
-// Per browser, in localStorage, so the sign-in pages (same origin, no app code) read it too.
+// The server holds the choice (state/uiPrefs.ts); this browser's last known one is in localStorage, where the sign-in
+// pages (same origin, no app code) read it.
 export const SNOW_KEY = 'zumibot-snow'
 
-/** On unless this browser turned it off. */
+/** On unless turned off. */
 export const snowOn = (stored: string | null): boolean => stored !== 'off'
 
-export const snowValue = (on: boolean): string => (on ? 'on' : 'off')
-
-/** This browser's choice (Settings, Appearance); on when storage is blocked. */
+/** The last choice this browser knows; on when storage is blocked. */
 export function snowEnabled(): boolean {
   try {
     return snowOn(localStorage.getItem(SNOW_KEY))

@@ -66,6 +66,12 @@ const GLYPHS = {
       <rect x="13" y="13" width="8" height="8" rx="2" />
     </>
   ),
+  sidebar: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="3" />
+      <path d="M9 5v14" />
+    </>
+  ),
   search: (
     <>
       <circle cx="11" cy="11" r="6.5" />

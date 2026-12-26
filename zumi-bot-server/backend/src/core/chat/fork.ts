@@ -33,6 +33,8 @@ function plain(it: ChatItem): ChatItem {
   }
   if (rest.type === 'vault-approval' && rest.request.status === 'pending')
     return { ...rest, request: { ...rest.request, status: 'interrupted' } }
+  if (rest.type === 'tab-request' && rest.request.status === 'pending')
+    return { ...rest, request: { ...rest.request, status: 'interrupted' } }
   if (rest.type === 'screen-request' && rest.request.status === 'pending')
     return { ...rest, request: { ...rest.request, status: 'interrupted' } }
   if (rest.type === 'input-request' && rest.request.status === 'pending')

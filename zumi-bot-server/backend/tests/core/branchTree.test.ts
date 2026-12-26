@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
+import { boardPrompt, emptyBoard } from '@zumibot/shared/whiteboard'
 import { branchLine, buildBranchTree, familyOf, nextSwitch } from '../../src/core/chat/branchTree'
 import { branch, switchTo, type UserItem, type Versions } from '../../src/core/chat/versions'
 
@@ -30,6 +31,12 @@ describe('branchTree', () => {
     ])
     expect(t.focus).toBe('c/m:1/x:1')
     expect(t.nodes[1]).toMatchObject({ kind: 'version', label: 'm', index: 0, count: 2 })
+  })
+
+  it('labels a sent whiteboard by its note', () => {
+    const first = user('m', boardPrompt(emptyBoard(), 'Build this'))
+    const { items, versions } = branch([first, reply('m1')], {}, 'm', user('m2'))
+    expect(buildBranchTree([{ meta: meta('c'), items, versions }], 'c').nodes[1].label).toBe('Build this')
   })
 
   it('walks a hidden version that has versions of its own', () => {

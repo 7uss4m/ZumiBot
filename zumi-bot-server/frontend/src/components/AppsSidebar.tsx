@@ -7,9 +7,11 @@ import { filterMiniApps, miniAppFormatLabel, sortMiniApps } from '../state/miniA
 import { folderName } from '../state/sidebarTree'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
+import { HistoryButtons } from './HistoryButtons'
 import { MiniAppDeleteDialog, MiniAppPermissionsDialog } from './MiniAppView'
 import { RailGlyph } from './Rail'
 import { Glyph } from './Sidebar'
+import { SidebarToggle } from './SidebarToggle'
 
 const MENU_WIDTH = 196
 
@@ -87,11 +89,13 @@ export function AppsSidebar({
   return (
     <aside className={open ? 'sidebar open' : 'sidebar'} id="sidebar" data-testid="apps-sidebar">
       <div className="sidebar-head">
+        <HistoryButtons />
         <h2 className="sidebar-title">Apps</h2>
         <span className="count-badge" aria-label={`${apps.length} apps`}>
           {apps.length}
         </span>
         <span className="grow" />
+        <SidebarToggle />
         <button
           type="button"
           className="head-btn nav-close"

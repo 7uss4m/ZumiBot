@@ -183,8 +183,8 @@ describe('terminal RPC', () => {
     expect(a.events('terminal:output').map((e) => e.payload)).toEqual([{ id: res.value.info.id, data: 'hi' }])
     expect(b.events('terminal:output')).toEqual([])
     expect(b.events('terminal:changed').length).toBeGreaterThan(0)
-    // The broadcast never carries output.
-    expect(JSON.stringify(b.events('terminal:changed'))).not.toContain('hi')
+    // The broadcast never carries output. Quoted: the chat's random temp folder can hold a bare "hi".
+    expect(JSON.stringify(b.events('terminal:changed'))).not.toContain('"hi"')
     expect((await b.call('terminal:list', chat.id)).value).toHaveLength(1)
     expect((await b.call('terminal:counts')).value).toEqual({ [chat.id]: 1 })
   })

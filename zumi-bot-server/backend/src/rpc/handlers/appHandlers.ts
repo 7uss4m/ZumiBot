@@ -1,6 +1,7 @@
 import { basename } from 'node:path'
 import { KEEP_WARM_CHAT_HOURS, KEEP_WARM_ROOM_HOURS, keepWarmOf } from '@zumibot/shared/keepWarm'
 import { isAccent, isThemePref, type Accent, type ThemePref } from '@zumibot/shared/types'
+import { UI_PREFS, type UiPrefs } from '@zumibot/shared/uiPrefs'
 import { agentFolder } from '../../core/agents/agentFolder'
 import { bool, isDir, str } from '../args'
 import type { AreaHandlers, HandlerDeps } from './deps'
@@ -18,6 +19,7 @@ export type AppHandlerDeps = Pick<
   | 'suggestedRepliesChanged'
   | 'switchClaudeProfile'
   | 'testPickFolder'
+  | 'uiPrefsChanged'
   | 'welcome'
   | 'worktrees'
 >
@@ -25,6 +27,17 @@ export type AppHandlerDeps = Pick<
 function themePref(v: unknown): ThemePref {
   if (!isThemePref(v)) throw new TypeError('theme must be system, light or dark')
   return v
+}
+
+function uiPrefsPatch(v: unknown): Partial<UiPrefs> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new TypeError('prefs must be an object')
+  const out: Partial<UiPrefs> = {}
+  for (const [k, on] of Object.entries(v)) {
+    const name = UI_PREFS.find((p) => p === k)
+    if (!name) throw new TypeError(`prefs may hold only ${UI_PREFS.join(', ')}`)
+    out[name] = bool(on, name)
+  }
+  return out
 }
 
 function accentOf(v: unknown): Accent {
@@ -148,6 +161,12 @@ export function createAppHandlers(d: AppHandlerDeps): AreaHandlers {
       // Every tab, this one too: a switched-off block must vanish everywhere without a reload.
       d.suggestedRepliesChanged(suggestedReplies)
       return suggestedReplies
+    },
+    'app:getUiPrefs': async () => (await settings.get()).uiPrefs ?? {},
+    'app:setUiPrefs': async (v) => {
+      const prefs = await settings.setUiPrefs(uiPrefsPatch(v))
+      d.uiPrefsChanged(prefs)
+      return prefs
     }
   }
 }

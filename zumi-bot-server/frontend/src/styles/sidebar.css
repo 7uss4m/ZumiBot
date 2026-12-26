@@ -119,6 +119,13 @@
   z-index: 30;
 }
 
+/* Hidden, not unmounted: its search and folds are as they were when it comes back. Settings keep their section list. */
+@media (min-width: 800px) {
+  .nav-collapsed > .sidebar:not(.settings-nav) {
+    display: none;
+  }
+}
+
 .sidebar-head {
   display: flex;
   align-items: center;
@@ -297,6 +304,58 @@
 }
 .head-btn:hover {
   background: var(--bg-hover);
+}
+
+/* The button that brings the hidden column back, with Back and Forward, which the column's head took with it: the pane's
+   top left corner, the pane's head moving over for them. It hangs on the view, not the pane, so a banner above (offline,
+   an error) pushes both down together. */
+.sidebar-show-bar {
+  position: absolute;
+  display: flex;
+  gap: 4px;
+  top: 12px;
+  left: 14px;
+  z-index: 5;
+}
+@media (min-width: 800px) {
+  .nav-collapsed .browser-chat {
+    position: relative;
+  }
+  .nav-collapsed .browser-chat :is(.chat-top:has(> .chat-title), .rt-head, .editor-bar, .miniapp-view-head) {
+    padding-left: 116px;
+  }
+}
+/* Level with the taller heads. */
+.browser-chat:has(.rt-head) > .sidebar-show-bar {
+  top: 14px;
+}
+.browser-chat:has(.editor-bar) > .sidebar-show-bar {
+  top: 18px;
+}
+@media (max-width: 799px) {
+  .sidebar-toggle,
+  .sidebar-show-bar {
+    display: none; /* the column is the drawer, with its own Close */
+  }
+}
+
+/* Pulled out so the arrow, not its button's edge, lines up with the head's padding. */
+.history-btns {
+  flex: none;
+  display: flex;
+  margin-left: -8px;
+}
+.sidebar-show-bar .history-btns {
+  margin-left: 0;
+}
+.history-btns .head-btn {
+  width: 28px;
+}
+.history-btns .head-btn[aria-disabled='true'] {
+  background: transparent;
+  color: var(--fg-muted);
+  opacity: 0.35;
+  cursor: default;
 }
 
 .search {

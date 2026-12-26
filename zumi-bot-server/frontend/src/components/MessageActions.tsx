@@ -9,7 +9,8 @@ import { browserZone } from '../state/later'
 import { messageReminderText, reminderWhen } from '../state/reminders'
 import { RemindMenu } from './RemindMenu'
 import { RateButtons } from './RateControl'
-import { BoardIcon, CheckIcon, CopyIcon, ReplyIcon } from './MessageIcons'
+import { pressSpeak, useSpeechSettings } from '../useSpeech'
+import { BoardIcon, CheckIcon, CopyIcon, ReplyIcon, SpeakerIcon, StopIcon } from './MessageIcons'
 import { SpeakButton } from './SpeakButton'
 
 // The reaction picker's width (8 emoji buttons and padding), so it can be kept inside the window.
@@ -399,7 +400,7 @@ export function UserMessageActions({ text, onEdit, onResend, onFork, resendBusy,
 
 interface Props {
   speechChat?: { id: string; private?: true }
-  /** The message's item id: the read-aloud button keys its audio by it. Absent = no read-aloud button. */
+  /** The message's item id: Read aloud keys its audio by it. Absent = no Read aloud. */
   itemId?: string
   /** The message's text, as the agent wrote it (markdown). */
   text: string
@@ -426,7 +427,7 @@ interface Props {
   revert?: { label: string; disabled: boolean; tip?: string; onSelect: () => void }
 }
 
-/** The buttons beside an agent message, shown while it is hovered: reply, copy, read aloud, rate, remind, mark unread, then More (react, resend, fork, revert, X-ray, export, send to board). */
+/** The buttons beside an agent message, shown while it is hovered: reply, copy, rate, remind, mark unread, then More (read aloud, react, resend, fork, revert, X-ray, export, send to board). */
 export function MessageActions({
   speechChat,
   itemId,
@@ -450,6 +451,8 @@ export function MessageActions({
   const [rateOpen, setRateOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [speaking, setSpeaking] = useState(false)
+  const speech = useSpeechSettings()
+  const speakId = speechChat && !speechChat.private ? itemId : undefined
   const closePicker = useCallback(() => setPicker(null), [])
   // Its buttons grow on a touch screen, past PICKER_WIDTH.
   const pickerRef = useRef<HTMLDivElement>(null)
@@ -469,7 +472,16 @@ export function MessageActions({
     // Opens upward, unless the message is too close to the top of the window.
     setPicker(r.top > 56 ? { left, bottom: window.innerHeight - r.top + 4 } : { left, top: r.bottom + 4 })
   }
-  const more: MoreItem[] = [{ testId: 'react-button', label: 'Add reaction', icon: <SmileIcon />, onSelect: openPicker }]
+  const more: MoreItem[] = []
+  if (speech && speakId !== undefined) {
+    more.push({
+      testId: 'read-aloud-button',
+      label: speaking ? 'Stop reading' : 'Read aloud',
+      icon: speaking ? <StopIcon /> : <SpeakerIcon />,
+      onSelect: () => pressSpeak(speakId, text, speech, speechChat?.id)
+    })
+  }
+  more.push({ testId: 'react-button', label: 'Add reaction', icon: <SmileIcon />, onSelect: openPicker })
   if (onResend) more.push({ testId: 'resend-button', label: 'Resend', icon: <ResendIcon />, disabled: resendBusy, onSelect: onResend })
   if (onFork) more.push({ testId: 'fork-button', label: 'Fork', icon: <ForkIcon />, disabled: forkBusy, onSelect: onFork })
   if (revert) {
@@ -495,9 +507,7 @@ export function MessageActions({
         <ReplyIcon />
       </button>
       <CopyButton text={text} />
-      {itemId !== undefined && speechChat && !speechChat.private && (
-        <SpeakButton chatId={speechChat.id} id={itemId} text={text} onActiveChange={setSpeaking} />
-      )}
+      {speakId !== undefined && <SpeakButton chatId={speechChat?.id} id={speakId} text={text} hideIdle onActiveChange={setSpeaking} />}
       {rate && <RateButtons current={rate.current} onRate={rate.onRate} onOpenChange={setRateOpen} />}
       {remind && <RemindControl text={text} remind={remind} onOpenChange={setRemindOpen} />}
       <ActionButton testId="mark-unread-button" label="Mark unread" onClick={onMarkUnread}>

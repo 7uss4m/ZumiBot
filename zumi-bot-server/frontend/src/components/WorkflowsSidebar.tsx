@@ -7,10 +7,12 @@ import { costText, progressText } from '../state/workflowRun'
 import { runTag } from '../state/workflowTriggers'
 import { listOrder } from '../state/listSections'
 import type { StoredLayout } from '../useSidebarLayout'
+import { HistoryButtons } from './HistoryButtons'
 import { NewSectionButton, SectionedList, useSections } from './SectionedList'
 import { Glyph } from './Sidebar'
 import { TriggerKindIcon } from './WorkflowIcons'
 import { WatchFilterBar, useWatchFilter } from './WatchFilterBar'
+import { SidebarToggle } from './SidebarToggle'
 
 interface Props {
   open: boolean
@@ -56,6 +58,7 @@ export function WorkflowsSidebar(p: Props) {
   return (
     <aside className={p.open ? 'sidebar open' : 'sidebar'} id="sidebar" data-testid="workflows-sidebar">
       <div className="sidebar-head">
+        <HistoryButtons />
         <h2 className="sidebar-title">Workflows</h2>
         <span className="count-badge" aria-label={`${p.snapshot.workflows.length} workflows`}>
           {p.snapshot.workflows.length}
@@ -72,6 +75,7 @@ export function WorkflowsSidebar(p: Props) {
           <Glyph name="plus" />
         </button>
         <NewSectionButton sections={sections} />
+        <SidebarToggle />
         <button
           type="button"
           className="head-btn nav-close"

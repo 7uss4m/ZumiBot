@@ -74,6 +74,14 @@ export function createApi(
     ollamaInfo: () => call('agents:ollamaInfo'),
     grokInfo: () => call('agents:grokInfo'),
     screenAnswer: (chatId, requestId, kind) => call('screen:answer', chatId, requestId, kind),
+    tabAnswer: (chatId, requestId, allow) => call('tab:answer', chatId, requestId, allow),
+    webTab: {
+      result: (id, result) => call('webtab:result', id, result),
+      ended: (key, code) => call('webtab:ended', key, code),
+      onBegin: (cb) => rpc.on('webtab:begin', cb as (p: never) => void),
+      onCommand: (cb) => rpc.on('webtab:command', cb as (p: never) => void),
+      onEnd: (cb) => rpc.on('webtab:end', cb as (p: never) => void)
+    },
     inputAnswer: (chatId, requestId, value) => call('input:answer', chatId, requestId, value),
     agents: {
       list: () => call('agents:list'),
@@ -102,12 +110,14 @@ export function createApi(
       search: (query, offset) => call('chats:search', query, offset),
       // Settles when the whole agent turn ends, so it is returned untouched (no timeout, no wrapping).
       // Only the arguments in use are sent, so every older call keeps its exact shape.
-      send: (chatId, text, attachmentIds, replyTo, messageId, command, steer, picks) =>
-        picks?.length
-          ? call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command, steer, picks)
-          : steer
-            ? call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command, steer)
-            : call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command),
+      send: (chatId, text, attachmentIds, replyTo, messageId, command, steer, picks, tab) =>
+        tab
+          ? call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command, steer, picks, tab)
+          : picks?.length
+            ? call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command, steer, picks)
+            : steer
+              ? call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command, steer)
+              : call('chats:send', chatId, text, attachmentIds, replyTo, messageId, command),
       sendTask: (chatId, taskId) => call('chats:sendTask', chatId, taskId),
       dropTask: (chatId, taskId) => call('chats:dropTask', chatId, taskId),
       edit: (chatId, itemId, text, command) => call('chats:edit', chatId, itemId, text, command),
@@ -156,7 +166,12 @@ export function createApi(
       remove: (chatId) => call('chats:remove', chatId),
       gitStatus: (chatId) => call('chats:gitStatus', chatId),
       gitChanges: (chatId, scope) => call('chats:gitChanges', chatId, scope ?? null),
-      gitDiff: (chatId, path, scope) => call('chats:gitDiff', chatId, path, scope ?? null),
+      gitDiff: (chatId, path, scope, area) => call('chats:gitDiff', chatId, path, scope ?? null, area ?? null),
+      gitStage: (chatId, top, paths) => call('chats:gitStage', chatId, top, paths),
+      gitUnstage: (chatId, top, paths) => call('chats:gitUnstage', chatId, top, paths),
+      gitDiscard: (chatId, top, paths) => call('chats:gitDiscard', chatId, top, paths),
+      gitCommit: (chatId, top, message, stageAll) => call('chats:gitCommit', chatId, top, message, stageAll),
+      gitCommitMessage: (chatId) => call('chats:gitCommitMessage', chatId),
       tour: (chatId, scope) => call('chats:tour', chatId, scope),
       tourStart: (chatId, scope) => call('chats:tourStart', chatId, scope),
       tourCancel: (chatId) => call('chats:tourCancel', chatId),
@@ -219,6 +234,9 @@ export function createApi(
       getSuggestedReplies: () => call('app:getSuggestedReplies'),
       setSuggestedReplies: (on) => call('app:setSuggestedReplies', on),
       onSuggestedRepliesChanged: (cb) => rpc.on('app:suggestedReplies', (p: { on: boolean }) => cb(p.on)),
+      getUiPrefs: () => call('app:getUiPrefs'),
+      setUiPrefs: (patch) => call('app:setUiPrefs', patch),
+      onUiPrefsChanged: (cb) => rpc.on('app:uiPrefs', cb),
       getKeepWarm: () => call('app:getKeepWarm'),
       setKeepWarm: (v) => call('app:setKeepWarm', v),
       setTimeZone: (tz) => call('app:setTimeZone', tz),

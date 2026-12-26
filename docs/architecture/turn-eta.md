@@ -20,6 +20,6 @@ excluding compaction. A 15-second clock runs only with an estimate for the shown
 The pure formatter shows `<1 min left`, `~N min left`, `~N h left`, or `longer than usual`.
 These are guesses based on past turns.
 
-**Settings**, **General**, **Time left** turns the hint off per device (`state/timeLeftPref.ts`, localStorage, on by default).
+**Settings**, **General**, **Time left** turns the hint off on every device (`state/uiPrefs.ts`, see [App UI](ui.md); on by default).
 Off, `useTurnEtas` holds no estimates and no subscription, so the clock stops too; the server keeps recording turn times,
 so turning it back on shows estimates at once.

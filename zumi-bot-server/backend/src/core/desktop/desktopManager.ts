@@ -20,7 +20,7 @@ import { BrowserHandoffs } from '../browser/browserHandoffs'
 import { BrowserLeases, BrowserQueueTimeout, browserTimers, type BrowserTimers } from '../browser/browserLeases'
 import type { BrowserProfile, BrowserProfileStore } from '../browser/profileStore'
 import { DesktopObservations } from './desktopObservation'
-import { boundDesktopResult, cuaPlan, POINTER_TOOL, shapeResult, type CuaCall } from './desktopTools'
+import { boundDesktopResult, cuaPlan, inCapture, POINTER_TOOL, shapeResult, type CuaCall } from './desktopTools'
 import { DesktopLaunchCleanupError, DesktopUnavailableError, type CuaResult, type DesktopAdapter, type DesktopInstance } from './types'
 
 export interface DesktopViewer {
@@ -138,6 +138,8 @@ const CURSOR_ACTION: Partial<Record<DesktopCommand['op'], DesktopCursor['action'
   // Each step draws its own; the entry only makes a batch take the user's screen like any input.
   batch: 'click'
 }
+const PERMISSION_WAIT_MS = 120000
+
 type Phase = 'wait' | 'start' | 'lookup' | 'action' | 'settle' | 'look'
 const PHASE_WORD: Record<Phase, string> = {
   wait: 'wait',
@@ -187,6 +189,9 @@ export class DesktopManager {
   private readonly entries = new Map<string, Entry>()
   private readonly viewers = new Map<string, Viewer>()
   private readonly turns = new Map<string, AbortController>()
+  private readonly refusals = new WeakMap<AbortSignal, Set<string>>()
+  /** Per turn and profile, how many shares the user had ended when the turn first used the screen. */
+  private readonly sharesEnded = new WeakMap<AbortSignal, Map<string, number>>()
   private readonly leases: BrowserLeases
   private readonly handoffs: BrowserHandoffs
   private readonly timers: BrowserTimers
@@ -592,6 +597,23 @@ export class DesktopManager {
             this.broadcast(entry)
           }
         }
+        if (instance.prepareInput && Object.hasOwn(CURSOR_ACTION, command.op)) {
+          const denied = this.refusals.get(turn) ?? new Set<string>()
+          this.refusals.set(turn, denied)
+          const atStart = this.sharesEnded.get(turn) ?? new Map<string, number>()
+          this.sharesEnded.set(turn, atStart)
+          const ended = instance.sharesEnded?.() ?? 0
+          if (!atStart.has(entry.id)) atStart.set(entry.id, ended)
+          else if (atStart.get(entry.id) !== ended) denied.add(entry.id)
+          const permission = denied.has(entry.id)
+            ? this.inputError('permission_denied')
+            : await timed('wait', () => this.prepareInput(instance, combined))
+          if (combined.aborted) return CANCELLED
+          if (permission.isError) {
+            if (permission.structuredContent?.code === 'permission_denied') denied.add(entry.id)
+            return shapeResult(command, [permission])
+          }
+        }
         return await this.execute(entry, instance, command, combined, lease.epoch, owner, timer)
       } finally {
         entry.busy--
@@ -604,6 +626,30 @@ export class DesktopManager {
       this.reportBusy(entry)
     }
   }
+  private inputError(code: string): CuaResult {
+    return { content: [], isError: true, structuredContent: { code } }
+  }
+
+  private async prepareInput(instance: DesktopInstance, signal: AbortSignal): Promise<CuaResult> {
+    const timeout = new AbortController()
+    const timer = this.timers.setTimeout(() => timeout.abort(), PERMISSION_WAIT_MS)
+    const stop = AbortSignal.any([signal, timeout.signal])
+    let abort!: () => void
+    const interrupted = new Promise<CuaResult>((resolve) => {
+      abort = () => resolve(this.inputError(timeout.signal.aborted ? 'permission_timeout' : 'cancelled'))
+      if (stop.aborted) abort()
+      else stop.addEventListener('abort', abort, { once: true })
+    })
+    try {
+      return await Promise.race([interrupted, instance.prepareInput!(stop)])
+    } catch {
+      return this.inputError('desktop_error')
+    } finally {
+      this.timers.clearTimeout(timer)
+      stop.removeEventListener('abort', abort)
+    }
+  }
+
   private async execute(
     entry: Entry,
     instance: DesktopInstance,
@@ -625,6 +671,7 @@ export class DesktopManager {
         entry,
         signal,
         async (desktop, call, stop): Promise<DesktopResult> => {
+          await desktop.measure?.(call)
           const screen = desktop.screen
           const scale = screen?.scale ?? 1
           // Bounds come from the running desktop's real size, not the parser's 1920x1080 ceiling.
@@ -781,7 +828,9 @@ export class DesktopManager {
     const outputs: CuaResult[] = []
     for (const next of calls) {
       if (stop.aborted) throw new Error('cancelled')
-      let out = await desktop.call(next.tool, next.args, call)
+      // Portal input can be cancelled directly; cua and X11 still drain under the existing deadline.
+      const commandSignal = desktop.prepareInput && next.tool === POINTER_TOOL ? stop : call
+      let out = await desktop.call(next.tool, inCapture(next, outputs.at(-1)), commandSignal)
       if (out.isError && next.retry && out.structuredContent?.code === next.retry.onCode) {
         if (stop.aborted) throw new Error('cancelled')
         out = await desktop.call(next.tool, next.retry.args, call)
@@ -1026,7 +1075,12 @@ export class DesktopManager {
   async endTurn(turnId: string): Promise<void> {
     for (const entry of this.entries.values()) if (entry.cursor?.turnId === turnId) this.hideCursor(entry)
     this.deps.screenLock?.free((key) => key.endsWith(`\n${turnId}`))
-    this.turns.get(turnId)?.abort()
+    const turn = this.turns.get(turnId)
+    if (turn) {
+      turn.abort()
+      this.refusals.delete(turn.signal)
+      this.sharesEnded.delete(turn.signal)
+    }
     this.turns.delete(turnId)
     this.leases.endTurn(turnId)
     await this.handoffs.endTurn(turnId)

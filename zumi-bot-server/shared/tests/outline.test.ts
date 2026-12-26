@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { OUTLINE_TEXT_MAX, OUTLINE_QUERY_MAX, outlineRows, type OutlineChat } from '@zumibot/shared/outline'
 import type { Attachment, ChatItem } from '@zumibot/shared/types'
+import { boardPrompt, emptyBoard } from '@zumibot/shared/whiteboard'
 
 type User = Extract<ChatItem, { type: 'user' }>
 const chat: OutlineChat = { agentName: 'dev' }
@@ -104,5 +105,12 @@ describe('outlineRows: the filter', () => {
   it('folds Arabic as search does, and bounds the query', () => {
     expect(ids([u('1', 'أهلاً بالمدرسة'), u('2', 'أهلاً')], chat, { query: 'المدرسه' })).toEqual(['1'])
     expect(OUTLINE_QUERY_MAX).toBeGreaterThan(50)
+  })
+})
+
+describe('outlineRows: a sent whiteboard', () => {
+  it('shows my note, not the diagram text under it', () => {
+    expect(text(boardPrompt(emptyBoard(), 'Build this'))).toBe('Build this')
+    expect(text(boardPrompt(emptyBoard(), '- '))).not.toContain('<whiteboard>')
   })
 })

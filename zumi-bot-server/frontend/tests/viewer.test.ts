@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Attachment } from '@zumibot/shared/types'
+import { emptyBoard } from '@zumibot/shared/whiteboard'
 import type { DraftFile } from '../src/state/draftFiles'
 import {
   attachmentKind,
+  boardItem,
   createViewerStore,
   draftItems,
   fileNameOf,
@@ -15,6 +17,13 @@ import {
 
 const att = (id: string, name: string, mime: string, size = 100): Attachment => ({ id, name, mime, size }) as Attachment
 const ORIGIN = 'https://bot.example.com'
+
+describe('boardItem', () => {
+  it('shows a sent sketch from the message, with nothing to download or open elsewhere', () => {
+    const board = emptyBoard()
+    expect(boardItem('m1', board)).toEqual({ key: 'm1', kind: 'board', name: 'Whiteboard', url: '', board })
+  })
+})
 
 describe('attachmentKind', () => {
   it('shows images as images, small text as text, and the rest as a file card', () => {

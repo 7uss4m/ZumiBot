@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { boundDesktopStatus } from '@zumibot/shared/desktop'
 import type { AgentStore } from '../core/agents/agentStore'
 import { createDesktopApplication } from '../core/desktop/desktopApplication'
 import { recoverDesktops } from '../core/desktop/desktopProcess'
@@ -48,10 +49,16 @@ export async function wireDesktops(
     await own.close()
     throw error
   }
-  // One face for the rest of the app: the viewer, status and clear are the agent's own desktop; turns, renames and removals both.
+  // The viewer and clear use the agent's own desktop; turns, renames and removals use both.
   const desktops: typeof own = {
     ...own,
-    turns: combineDesktopTurns(own.turns, host.turns),
+    async status(agent) {
+      const status = await own.status(agent)
+      if (process.platform !== 'linux' || process.env.ZUMIBOT_MODE !== 'local') return status
+      // Studio reads setup on request. The viewer's status pushes stay on the own manager.
+      return boundDesktopStatus({ ...status, myComputer: { missing: [...(await host.missing())] } })
+    },
+    turns: combineDesktopTurns(own.turns, host.turns, host.missing),
     agents: () => [...new Set([...own.agents(), ...host.agents()])],
     async renameAgent(from, to) {
       await Promise.all([own.renameAgent(from, to), host.renameAgent(from, to)])

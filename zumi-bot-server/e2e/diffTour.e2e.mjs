@@ -159,7 +159,8 @@ async function main() {
 
   // 3. the tour goes with its chat, and comes back without a new call
   await open('big')
-  await waitFor(async () => (await $('change-row').count()) === 35, '35 changed files')
+  // The rename is staged and then edited, so it has a row under Staged Changes and one under Changes.
+  await waitFor(async () => (await $('change-row').count()) === 36, '35 changed files in 36 rows')
   assert((await $('tour-open').textContent()) === 'Tour', "another chat's tour shows")
   await open('small')
   await waitFor(async () => (await $('tour-open').textContent()) === 'Open tour', 'the kept tour')

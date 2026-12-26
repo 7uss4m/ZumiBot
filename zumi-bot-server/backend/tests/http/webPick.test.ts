@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMeta } from '@zumibot/shared/types'
-import { WEB_PICK_CAPS, WEB_PICK_V, type WebPickElement } from '@zumibot/shared/webPick'
+import { WEB_PICK_BUILD_FILE, WEB_PICK_CAPS, WEB_PICK_V, type WebPickElement } from '@zumibot/shared/webPick'
 import { createLimiter } from '../../src/auth/rateLimit'
 import { BrowserShots } from '../../src/core/browser/browserShots'
 import { PickService } from '../../src/core/picks/pickService'
@@ -55,7 +55,7 @@ beforeEach(async () => {
     secrets: () => ({ values: [SECRET], cards: [] })
   })
   access = new PanelAccess(() => clock)
-  const handler = createWebPickHandler({ store, access, limiter: createLimiter({ now: () => clock }) })
+  const handler = createWebPickHandler({ store, access, limiter: createLimiter({ now: () => clock }), webDir: root })
   // The gate refuses everyone, so what answers here answers on the token alone.
   rig = await startRig({ gate: allowGate(false), webPick: handler })
 })
@@ -125,6 +125,25 @@ describe('pairing', () => {
     expect((await call('POST', 'unpair', b)).status).toBe(200)
     expect((await call('POST', 'open', b)).status).toBe(401)
     expect((await store.view()).browsers).toEqual([])
+  })
+})
+
+describe('the extension this server offers', () => {
+  const opened = async (token: string): Promise<unknown> => (await call('POST', 'open', token)).json()
+  it('names its build at every open, read afresh', async () => {
+    const token = await pair()
+    await fs.writeFile(join(root, WEB_PICK_BUILD_FILE), JSON.stringify({ build: '0.9.1 (abc)' }))
+    expect(await opened(token)).toMatchObject({ v: WEB_PICK_V, build: '0.9.1 (abc)' })
+    await fs.writeFile(join(root, WEB_PICK_BUILD_FILE), JSON.stringify({ build: '0.9.2 (def)' }))
+    expect(await opened(token)).toMatchObject({ build: '0.9.2 (def)' })
+  })
+  it('still opens when the build is missing or unreadable', async () => {
+    const token = await pair()
+    expect(await opened(token)).toEqual({ v: WEB_PICK_V, code: expect.any(String) })
+    for (const bad of ['{', 'null', '{"build":7}']) {
+      await fs.writeFile(join(root, WEB_PICK_BUILD_FILE), bad)
+      expect(await opened(token)).toEqual({ v: WEB_PICK_V, code: expect.any(String) })
+    }
   })
 })
 

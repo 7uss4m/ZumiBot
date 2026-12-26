@@ -3,8 +3,10 @@ import { displayName } from '@zumibot/shared/frontmatter'
 import { PLAN_TOOL } from '@zumibot/shared/plans'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
 import type { ChatItem } from '@zumibot/shared/types'
+import { splitBoardPrompt } from '@zumibot/shared/whiteboard'
 import type { ApprovalItem, ApprovalReply } from '../state/approvals'
 import { waitingLine } from '../state/guest'
+import { AttachmentChip } from '../components/Attachments'
 import { ItemBoundary } from '../components/ErrorBoundary'
 import { ForeignContent, Markdown } from '../components/Markdown'
 import { PlanCard } from '../components/PlanCard'
@@ -164,14 +166,19 @@ function Row({
   switch (item.type) {
     case 'user': {
       const mine = item.guest?.name === me
+      const sketch = splitBoardPrompt(item.text)
+      const said = sketch ? sketch.note : item.text
       // The owner's messages carry no `guest`; another guest's carry theirs.
       const who = item.guest?.name ?? 'Owner'
       return (
         <div className={mine ? 'guest-msg mine' : 'guest-msg'} data-testid="guest-user-message">
           {!mine && <div className="guest-author">{who}</div>}
-          <div className="bubble user" dir="auto">
-            {item.text}
-          </div>
+          {sketch && <AttachmentChip name="Whiteboard" />}
+          {(said !== '' || !sketch) && (
+            <div className="bubble user" dir="auto">
+              {said}
+            </div>
+          )}
         </div>
       )
     }

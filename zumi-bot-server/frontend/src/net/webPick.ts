@@ -69,8 +69,8 @@ export async function pairWith(origin: string, secret: string, name: string): Pr
   }
 }
 /** A code the framed panel page trades for its own session. */
-export const openPanel = async (s: WebPickServer): Promise<string> =>
-  ((await call(s.origin, 'open', { method: 'POST', headers: headers(s.token) })) as WebPickOpen).code
+export const openPanel = async (s: WebPickServer): Promise<WebPickOpen> =>
+  (await call(s.origin, 'open', { method: 'POST', headers: headers(s.token) })) as WebPickOpen
 export const unpair = async (s: WebPickServer): Promise<void> => {
   await call(s.origin, 'unpair', { method: 'POST', headers: headers(s.token) })
 }

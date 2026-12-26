@@ -1,8 +1,8 @@
-// "My computer": computer use on the user's own X11 screen, for a Local mode server that runs inside their session.
-// Each agent's host desktop is a cua-driver (`mcp --direct`, no overlay: the shell draws the name tag) for looking,
-// windows, apps and launching, plus the agent's own pointer and keyboard (hostPointer.ts) for every input, so the user's
-// pointer and keyboard stay theirs. Nothing here opens a port or a viewer: the user watches their own screen.
-import { spawn, type ChildProcessByStdio } from 'node:child_process'
+// "My computer": computer use on the user's own screen, for a Local mode server that runs inside their session.
+// cua-driver (`mcp --direct`, no overlay: the shell draws the name tag) looks, lists windows and launches apps. Input
+// borrows the user's own pointer and keyboard: on X11 for the moment of an action (hostPointer.ts), on Wayland through
+// GNOME's RemoteDesktop portal (portalHands.ts). Nothing here opens a port: the user watches their own screen.
+import { execFile, spawn, type ChildProcessByStdio } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { basename } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
@@ -13,7 +13,9 @@ import { CUA_ENV } from './desktopProcess'
 import { onPath } from './desktopRuntime'
 import { HOST_IMAGE_MAX, POINTER_TOOL } from './desktopTools'
 import { guardScreenReader } from './screenReaderGuard'
-import { HostPointer, type PointerCommand } from './hostPointer'
+import { readHostSession, type HostSession } from './hostSession'
+import type { createPortalHands, Hands } from './portalHands'
+import { HostPointer, type PointerCommand, type PointerReply } from './hostPointer'
 import {
   DesktopUnavailableError,
   type CuaContent,
@@ -22,6 +24,30 @@ import {
   type DesktopConfig,
   type DesktopInstance
 } from './types'
+
+const LOCK_CHECK = `
+from gi.repository import Gio
+name = 'org.gnome.ScreenSaver'
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+reply = bus.call_sync(name, '/org/gnome/ScreenSaver', name, 'GetActive', None, None,
+                      Gio.DBusCallFlags.NO_AUTO_START, 1000, None)
+print('locked' if reply.unpack()[0] else 'unlocked')
+`
+
+function screenLocked(python: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    execFile(python, ['-I', '-c', LOCK_CHECK], { env, signal, timeout: 3000 }, (error, stdout) => {
+      if (error || !['locked', 'unlocked'].includes(stdout.trim())) reject(new Error('Screen lock state unavailable'))
+      else resolve(stdout.trim() === 'locked')
+    })
+  })
+}
+
+function inputResult(reply: PointerReply): CuaResult {
+  return reply.ok
+    ? { content: [{ type: 'text', text: 'done' }], isError: false, structuredContent: {} }
+    : { content: [], isError: true, structuredContent: { code: reply.code } }
+}
 
 const CUA_START_MS = 20000
 // The display's own variables, so cua-driver and the helper reach the user's X server, session bus and accessibility bus.
@@ -36,17 +62,21 @@ export function resolveHostRuntime(env: NodeJS.ProcessEnv, cuaDriver: string | n
   return { cuaDriver, python: onPath('python3', env.PATH ?? '') }
 }
 
-/**
- * Why "My computer" cannot run here, as fixed human names (empty when it can): only a Local mode server sits in the user's
- * own session, and only X11 lets an agent have a pointer of its own.
- */
-export function hostMissing(env: NodeJS.ProcessEnv, runtime: HostRuntime, platform: NodeJS.Platform = process.platform): string[] {
+/** Fixed names so the turn prompt can explain how to make the selected backend ready. */
+export function hostMissing(session: HostSession, runtime: HostRuntime, platform: NodeJS.Platform = process.platform): string[] {
   if (platform !== 'linux') return ['Linux']
+  const { env, backend, gnome, helper, portalPython } = session
   if (env.ZUMIBOT_MODE !== 'local') return ['Local mode']
   const missing: string[] = []
-  if (!env.DISPLAY || env.XDG_SESSION_TYPE === 'wayland' || env.WAYLAND_DISPLAY) missing.push('an X11 session')
+  if ((!env.DISPLAY && !env.WAYLAND_DISPLAY) || (backend === 'x11' && !env.DISPLAY)) missing.push('a desktop session')
   if (!runtime.cuaDriver) missing.push('cua-driver')
-  if (!runtime.python) missing.push('Python 3')
+  if (backend === 'x11') {
+    if (!runtime.python) missing.push('Python 3')
+  } else {
+    if (gnome === null || gnome < 45 || gnome > 49) missing.push('GNOME 45 to 49')
+    else if (helper === null || helper < 10) missing.push('the GNOME helper extension')
+    if (!portalPython) missing.push('Python 3 with GObject (python3-gi)')
+  }
   return missing
 }
 
@@ -72,26 +102,44 @@ function toResult(result: { content: unknown[]; isError?: boolean; structuredCon
 }
 
 /** `env` is the server's own (Local mode inherits the user's session); only the display variables reach the children. */
-export function createHostAdapter(o: { runtime: HostRuntime; env?: NodeJS.ProcessEnv; log?: (line: string) => void }): DesktopAdapter {
-  const env = o.env ?? process.env
+export function createHostAdapter(o: {
+  runtime: HostRuntime
+  env?: NodeJS.ProcessEnv
+  log?: (line: string) => void
+  portal?: ReturnType<typeof createPortalHands>
+  readSession?: typeof readHostSession
+  spawn?: typeof spawn
+  screenLocked?: typeof screenLocked
+}): DesktopAdapter {
+  const serverEnv = o.env ?? process.env
   const log = o.log ?? ((line: string) => console.error(line))
   return {
     async launch(dir: string, config: DesktopConfig, signal: AbortSignal): Promise<DesktopInstance> {
-      const missing = hostMissing(env, o.runtime)
+      // A dead display can be followed immediately by a new session, before the planning cache expires.
+      const session = await (o.readSession ?? readHostSession)({ ...serverEnv })
+      const missing = hostMissing(session, o.runtime)
       if (missing.length) throw new DesktopUnavailableError(missing)
+      const { env, portalPython } = session
+      const wayland = session.backend === 'gnome-wayland'
+      if (wayland && !o.portal) throw new Error('Desktop input unavailable')
       const childEnv = sessionEnv(env)
+      if (wayland) {
+        childEnv.WAYLAND_DISPLAY = env.WAYLAND_DISPLAY
+        childEnv.XDG_SESSION_TYPE = env.XDG_SESSION_TYPE
+        childEnv.XDG_CURRENT_DESKTOP = env.XDG_CURRENT_DESKTOP
+      }
       // The profile id names the X devices, so a leftover of this agent's is found and removed by the next start.
       const name = `ZumiBot agent ${basename(dir)
         .replace(/[^a-zA-Z0-9]/g, '')
         .slice(0, 8)}`
       // Before cua-driver turns accessibility on: the screen reader (Orca) must not come up with it.
       const reader = await guardScreenReader(onPath('gsettings', env.PATH ?? ''), childEnv)
-      const cua = spawn(o.runtime.cuaDriver!, ['mcp', '--direct', '--no-overlay'], {
-        env: { ...childEnv, ...CUA_ENV },
+      const cua = (o.spawn ?? spawn)(o.runtime.cuaDriver!, ['mcp', '--direct', '--no-overlay'], {
+        env: { ...childEnv, ...CUA_ENV, ...(wayland ? { CUA_DRIVER_RS_ENABLE_WAYLAND: '1' } : {}) },
         stdio: ['pipe', 'pipe', 'ignore']
       }) as ChildProcessByStdio<Writable, Readable, null>
       cua.stdin.on('error', () => {})
-      let pointer: HostPointer | undefined
+      let pointer: Hands | undefined
       let closed = false
       const exitCbs: (() => void)[] = []
       const client = new Client({ name: 'zumibot', version: '1.0.0' })
@@ -119,19 +167,23 @@ export function createHostAdapter(o: { runtime: HostRuntime; env?: NodeJS.Proces
       try {
         await client.connect(new CuaTransport(cua, log), { signal, timeout: CUA_START_MS })
         await client.request({ method: 'tools/list' }, ListToolsResultSchema, { signal, timeout: CUA_START_MS })
-        const size = await client.request(
-          { method: 'tools/call', params: { name: 'get_screen_size', arguments: {} } },
-          CallToolResultSchema,
-          { signal, timeout: CUA_START_MS }
-        )
-        const s = toResult(size).structuredContent
-        const width = typeof s?.width === 'number' ? Math.round(s.width) : 0
-        const height = typeof s?.height === 'number' ? Math.round(s.height) : 0
-        if (width < 64 || height < 64) throw new Error('Screen size unknown')
-        pointer = await HostPointer.start(o.runtime.python!, name, childEnv, signal)
+        const readScreen = async (signal: AbortSignal, timeout: number) => {
+          const size = await client.request(
+            { method: 'tools/call', params: { name: 'get_screen_size', arguments: {} } },
+            CallToolResultSchema,
+            { signal, timeout }
+          )
+          const s = toResult(size).structuredContent
+          const width = typeof s?.width === 'number' ? Math.round(s.width) : 0
+          const height = typeof s?.height === 'number' ? Math.round(s.height) : 0
+          if (width < 64 || height < 64) throw new Error('Screen size unknown')
+          return { width, height, scale: Math.max(1, Math.max(width, height) / HOST_IMAGE_MAX) }
+        }
+        let screen = await readScreen(signal, CUA_START_MS)
+        pointer = wayland ? o.portal!.forAgent(portalPython!, childEnv) : await HostPointer.start(o.runtime.python!, name, childEnv, signal)
         cua.once('exit', died)
         pointer.onExit(died)
-        const scale = Math.max(1, Math.max(width, height) / HOST_IMAGE_MAX)
+        if (cua.exitCode !== null || cua.signalCode !== null) throw new Error('Desktop unavailable')
         const generation = randomBytes(12).toString('hex')
         const display = Number(/:(\d+)/.exec(env.DISPLAY ?? '')?.[1] ?? 0)
         const p = pointer
@@ -139,14 +191,25 @@ export function createHostAdapter(o: { runtime: HostRuntime; env?: NodeJS.Proces
           generation,
           vncSocket: '',
           display,
-          screen: { width, height, scale },
+          get screen() {
+            return screen
+          },
+          async measure(callSignal) {
+            screen = await readScreen(callSignal, config.commandMs)
+          },
+          ...(wayland
+            ? { prepareInput: async (s: AbortSignal) => inputResult(await p.prepare(s)), sharesEnded: () => p.sharesEnded?.() ?? 0 }
+            : {}),
           async call(tool, args, callSignal) {
             if (closed) throw new Error('Desktop unavailable')
-            if (tool === POINTER_TOOL) {
-              const reply = await p.request(args as unknown as PointerCommand, callSignal)
-              return reply.ok
-                ? { content: [{ type: 'text', text: 'done' }], isError: false, structuredContent: {} }
-                : { content: [], isError: true, structuredContent: { code: reply.code } }
+            if (tool === POINTER_TOOL) return inputResult(await p.request(args as unknown as PointerCommand, callSignal))
+            if (wayland) {
+              try {
+                if (await (o.screenLocked ?? screenLocked)(portalPython!, childEnv, callSignal))
+                  return inputResult({ ok: false, code: 'locked' })
+              } catch {
+                return inputResult({ ok: false, code: 'desktop_error' })
+              }
             }
             try {
               return toResult(

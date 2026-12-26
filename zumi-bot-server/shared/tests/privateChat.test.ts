@@ -1,6 +1,7 @@
 import { ENGINES } from '../src/engine'
 import { expect, test } from 'vitest'
 import { PRIVATE_REFUSAL, chatSource, isPrivateChat, privateRefusal, privateTitle } from '../src/privateChat'
+import { boardPrompt, emptyBoard } from '../src/whiteboard'
 
 test('private mark refuses hosted engines', () => {
   expect(privateRefusal({ private: true }, 'local')).toBeNull()
@@ -22,4 +23,8 @@ test('private title uses the first line and cuts at a word', () => {
   expect(privateTitle('x'.repeat(80)).length).toBeLessThanOrEqual(60)
   expect(privateTitle('\n\n  Fix it')).toBe('Fix it')
   expect(privateTitle('😀'.repeat(80))).toBe('😀'.repeat(60))
+})
+
+test('a message that is mostly a whiteboard is named by its note', () => {
+  expect(privateTitle(boardPrompt(emptyBoard(), 'Build this'))).toBe('Build this')
 })

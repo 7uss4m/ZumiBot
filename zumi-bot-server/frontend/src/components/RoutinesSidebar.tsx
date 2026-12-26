@@ -5,9 +5,11 @@ import { api } from '../api'
 import { routineRows, type RoutineRow } from '../state/routinesList'
 import { listOrder } from '../state/listSections'
 import type { StoredLayout } from '../useSidebarLayout'
+import { HistoryButtons } from './HistoryButtons'
 import { NewSectionButton, SectionedList, useSections } from './SectionedList'
 import { Glyph } from './Sidebar'
 import { WatchFilterBar, useWatchFilter } from './WatchFilterBar'
+import { SidebarToggle } from './SidebarToggle'
 
 const ICON = {
   viewBox: '0 0 24 24',
@@ -85,6 +87,7 @@ export function RoutinesSidebar(p: Props) {
   return (
     <aside className={p.open ? 'sidebar open' : 'sidebar'} id="sidebar" data-testid="routines-sidebar">
       <div className="sidebar-head">
+        <HistoryButtons />
         {searching ? (
           <div className="search">
             <Glyph name="search" />
@@ -135,6 +138,7 @@ export function RoutinesSidebar(p: Props) {
             </button>
           </>
         )}
+        <SidebarToggle />
         <button
           type="button"
           className="head-btn nav-close"

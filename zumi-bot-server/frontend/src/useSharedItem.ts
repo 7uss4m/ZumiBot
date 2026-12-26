@@ -51,7 +51,7 @@ export function useSharedItem(enabled: boolean, onShared: (text: string, files: 
     if (!enabled || pendingId === null) return
     if (pendingRead === null) {
       if (sharedIdFrom(location.search) !== null) {
-        history.replaceState(null, '', location.pathname + withoutShared(location.search) + location.hash)
+        history.replaceState(history.state, '', location.pathname + withoutShared(location.search) + location.hash)
       }
       pendingRead = readAndClearStash(pendingId)
     }

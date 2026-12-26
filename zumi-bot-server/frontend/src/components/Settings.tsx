@@ -7,11 +7,10 @@ import { GUIDE_URL } from '../state/starters'
 import { api } from '../api'
 import type { SettingsSection } from '../state/route'
 import { editorTarget, loadSshHost, validSshHost } from '../state/editorLink'
-import { saveTimeLeft, useTimeLeftOn } from '../state/timeLeftPref'
-import { loadUndoSend, saveUndoSend } from '../state/undoSend'
 import { moveActive } from '../state/commandPalette'
 import { keepWarmLabel, mobileDevice, settingsLabel } from '../state/settings'
 import { itemPath, searchableItems, searchSettings, type SettingsItem } from '../state/settingsSearch'
+import { HistoryButtons } from './HistoryButtons'
 import type { EditorHandle } from './AgentEditor'
 import { BackupSettings } from './BackupSettings'
 import { ChannelsSettings } from './ChannelsSettings'
@@ -32,6 +31,7 @@ import { Glyph } from './Sidebar'
 import { AccentControl } from './AccentControl'
 import { ThemeControl } from './ThemeControl'
 import { TerminalSettings } from './TerminalSettings'
+import { UiPrefSwitch } from './UiPrefSwitch'
 import { UsageView } from './UsageView'
 import { VaultSettings } from './VaultSettings'
 import { AuditLogSettings } from './AuditLogSettings'
@@ -44,7 +44,6 @@ import { desktopRow, desktopWorking, fallbackNotice, shellVersion } from '../sta
 import { aboutLine, canCheck, canOfferRollBack, checkedLine, resultLine } from '../state/update'
 import { checkUpdates, dismissMessage, startDesktopUpdate, startUpdate, useUpdate } from '../useUpdate'
 import { useConnected } from '../useConnected'
-import { setSnow, snowEnabled } from '../snow'
 import { useSuggestedReplies } from '../useSuggestedReplies'
 
 const ICONS: Record<SettingsSection, MenuIconName> = {
@@ -128,6 +127,7 @@ export function SettingsNav(p: NavProps) {
   return (
     <aside className={p.open ? 'sidebar settings-nav open' : 'sidebar settings-nav'} id="sidebar" data-testid="settings-nav">
       <div className="sidebar-head">
+        <HistoryButtons />
         <button type="button" className="settings-back" data-testid="settings-back" onClick={p.onBack}>
           <MenuIcon name="arrowLeft" />
           {p.backLabel}
@@ -321,9 +321,6 @@ function GeneralSettings(p: {
     api.app.setAiTitles(on).then(setAiTitles, () => setAiTitles(!on))
   }
   const [welcomeBack, setWelcomeBack] = useState<boolean | null>(null)
-  // This device's choice (localStorage), so it is known at once, no server round trip.
-  const [undoSend, setUndoSend] = useState(loadUndoSend)
-  const timeLeft = useTimeLeftOn()
   useEffect(() => {
     if (connected) api.app.getWelcomeBack().then(setWelcomeBack, () => {})
   }, [connected])
@@ -351,7 +348,6 @@ function GeneralSettings(p: {
       () => setPending(null)
     )
   }
-  const [snow, setSnowShown] = useState(snowEnabled)
   const [keepWarm, setKeepWarm] = useState<KeepWarmSettings | null>(null)
   useEffect(() => {
     if (connected) api.app.getKeepWarm().then(setKeepWarm, () => {})
@@ -371,23 +367,7 @@ function GeneralSettings(p: {
         <Row label="Color" hint="The app's main color, for buttons, highlights and picked rows. Blue unless you pick another.">
           <AccentControl value={p.accent} onChange={p.onAccentChange} />
         </Row>
-        <label className="set-row">
-          <span className="set-text">
-            <span className="set-label">Falling snow</span>
-            <span className="set-hint">Light snow drifting over every page. Only for this browser.</span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            className="switch"
-            data-testid="snow"
-            checked={snow}
-            onChange={(e) => {
-              setSnow(e.target.checked)
-              setSnowShown(e.target.checked)
-            }}
-          />
-        </label>
+        <UiPrefSwitch name="snow" />
       </div>
       <h2 className="set-group">Replies</h2>
       <div className="set-card">
@@ -462,43 +442,8 @@ function GeneralSettings(p: {
             onChange={(e) => toggleAiTitles(e.target.checked)}
           />
         </label>
-        <label className="set-row">
-          <span className="set-text">
-            <span className="set-label">Undo send</span>
-            <span className="set-hint">
-              After Send, an Undo pill shows for 5 seconds. Click it and the message goes back into the box before the turn starts. Set on
-              this device only.
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            className="switch"
-            data-testid="undo-send-switch"
-            checked={undoSend}
-            onChange={(e) => {
-              saveUndoSend(e.target.checked)
-              setUndoSend(e.target.checked)
-            }}
-          />
-        </label>
-        <label className="set-row">
-          <span className="set-text">
-            <span className="set-label">Time left</span>
-            <span className="set-hint">
-              While an agent works, show a guess of how long is left, like “~2 min left”, based on its past replies. Set on this device
-              only.
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            className="switch"
-            data-testid="time-left-switch"
-            checked={timeLeft}
-            onChange={(e) => saveTimeLeft(e.target.checked)}
-          />
-        </label>
+        <UiPrefSwitch name="undoSend" />
+        <UiPrefSwitch name="timeLeft" />
         <label className="set-row">
           <span className="set-text">
             <span className="set-label">Welcome back card</span>

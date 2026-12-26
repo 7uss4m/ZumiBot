@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ChatMeta, GitChangedFile, GitDiffScope, GitFileDiff } from '@zumibot/shared/types'
+import type { ChatMeta, GitDiffScope, GitFileDiff } from '@zumibot/shared/types'
 import {
   REVIEW_TEXT_MAX,
   addComment,
@@ -14,14 +14,17 @@ import {
 import type { PickCard } from '@zumibot/shared/picks'
 import { api } from '../api'
 import { errorMessage } from '../errors'
-import { splitPath, type FileView } from '../state/filesPanel'
-import { changeRows, copyText, filesLine, KIND, lineTotals, pathLine, shownPath, sinceStart } from '../state/gitChanges'
+import type { FileView } from '../state/filesPanel'
+import { changeGroups, diffArea, flatRows, shownRow, type ChangeRow, type PickedRow } from '../state/commitBox'
+import { changeRows, copyText, filesLine, KIND, lineTotals, pathLine, sinceStart } from '../state/gitChanges'
 import { tourButton } from '../state/diffTour'
 import { commentRow, draftCount, loadDraft, saveDraft } from '../state/reviewDraft'
 import { languageOf } from '../state/syntax'
 import { canOpenPr } from '../state/pullRequest'
 import { useDiffTour } from '../useDiffTour'
 import { useGitChanges } from '../useGitChanges'
+import { ChangeList, Counts, type ChangeActs } from './ChangeList'
+import { CommitBox } from './CommitBox'
 import { DiffTour } from './DiffTour'
 import { CopyButton, Lines } from './FilePreview'
 import { OpenPrButton, PrBox } from './PullRequest'
@@ -69,20 +72,9 @@ function RefreshIcon() {
   )
 }
 
-/** "+12 −3" in green and red; nothing for a file with no counts (binary, or an untracked file not read). */
-function Counts({ added, removed }: { added: number | null; removed: number | null }) {
-  if (added === null && removed === null) return null
-  return (
-    <span className="change-lines" data-testid="change-lines">
-      {added !== null && added > 0 && <span className="change-add">+{added}</span>}
-      {removed !== null && removed > 0 && <span className="change-del">−{removed}</span>}
-    </span>
-  )
-}
-
 function ChangePreview({
   chat,
-  file,
+  row,
   top,
   version,
   scope,
@@ -90,7 +82,7 @@ function ChangePreview({
   onExplain,
   onComment
 }: Pick<Props, 'chat' | 'onQuote' | 'onExplain'> & {
-  file: GitChangedFile
+  row: ChangeRow
   /** The repo's top folder: the file's path is relative to it. */
   top: string
   version: number
@@ -98,12 +90,14 @@ function ChangePreview({
   /** The selected line range and its text, straight from the diff's rows. */
   onComment: ((pick: { from: number; to: number; old: boolean; text: string }) => void) | null
 }) {
+  const { file } = row
+  const area = diffArea(row)
   const [view, setView] = useState<FileView>('diff')
   const [got, setGot] = useState<{ diff: GitFileDiff } | { error: string } | null>(null)
   // Read again with every list answer: the agent or the user may have changed the file since.
   useEffect(() => {
     let live = true
-    api.chats.gitDiff(chat.id, file.path, scope).then(
+    api.chats.gitDiff(chat.id, file.path, scope, area).then(
       (diff) => {
         if (live) setGot({ diff })
       },
@@ -114,13 +108,13 @@ function ChangePreview({
     return () => {
       live = false
     }
-  }, [chat.id, file.path, scope, version])
+  }, [chat.id, file.path, scope, area, version])
   const diff = got && 'diff' in got ? got.diff : null
   const rows = useMemo(() => (diff ? changeRows(diff, view) : null), [diff, view])
   const full = useMemo(() => (diff ? { old: copyText(diff, 'old'), new: copyText(diff, 'new') } : undefined), [diff])
   const copy = diff ? copyText(diff, view) : null
-  const kind = KIND[file.kind]
-  const against = scope === 'base' ? 'the commit the worktree started from' : 'the last commit'
+  const kind = KIND[row.kind]
+  const against = scope === 'base' ? 'the commit the worktree started from' : area === 'work' ? 'the staged version' : 'the last commit'
   return (
     <section className="file-preview" data-testid="change-preview" aria-label="Change preview">
       <div className="file-toolbar">
@@ -131,7 +125,15 @@ function ChangePreview({
               type="button"
               data-testid={`change-view-${v}`}
               aria-pressed={view === v}
-              data-tip={v === 'diff' ? `Against ${against}` : v === 'old' ? `As in ${against}` : 'As it is in the folder now'}
+              data-tip={
+                v === 'diff'
+                  ? `Against ${against}`
+                  : v === 'old'
+                    ? `As in ${against}`
+                    : area === 'index'
+                      ? 'As it is staged'
+                      : 'As it is in the folder now'
+              }
               onClick={() => setView(v)}
             >
               {v === 'diff' ? 'Diff' : v === 'old' ? 'Old' : 'New'}
@@ -139,7 +141,7 @@ function ChangePreview({
           ))}
         </div>
         <div className="file-actions">
-          {file.kind !== 'deleted' && <OpenInEditor path={file.path} cwd={top} className="btn small" />}
+          {row.kind !== 'deleted' && <OpenInEditor path={file.path} cwd={top} className="btn small" />}
           <CopyButton
             disabled={copy === null}
             text={() => (copy === null ? Promise.reject(new Error('no text')) : Promise.resolve(copy))}
@@ -152,9 +154,9 @@ function ChangePreview({
         </span>
         <span className="file-meta-who">
           {kind.label}
-          {file.staged ? ' · staged' : ''}
+          {row.area === 'index' ? ' · staged' : ''}
         </span>
-        <Counts added={file.added} removed={file.removed} />
+        <Counts added={row.added} removed={row.removed} />
       </div>
       {got && 'error' in got ? (
         <div className="file-body" data-testid="file-body">
@@ -247,7 +249,7 @@ function CommentForm({ writing, onCancel, onSave }: { writing: Writing; onCancel
 export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onSendReview, onLoaded, onPickAgain, focus }: Props) {
   const [scope, setScope] = useState<GitDiffScope>(() => (focus?.scope === 'base' && chat.worktree?.base ? 'base' : 'uncommitted'))
   const { changes, error, loading, version, refresh } = useGitChanges(chat, scope)
-  const [picked, setPicked] = useState<string | null>(() => focus?.path ?? null)
+  const [picked, setPicked] = useState<PickedRow | null>(() => (focus ? { path: focus.path } : null))
   const [draft, setDraft] = useState<ReviewComment[]>(() => loadDraft(chat.id))
   const [writing, setWriting] = useState<Writing | null>(null)
   const [listOpen, setListOpen] = useState(false)
@@ -259,7 +261,7 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
   useEffect(() => {
     if (!focus) return
     setTouring(null)
-    setPicked(focus.path)
+    setPicked({ path: focus.path })
     if (focus.scope === 'base' && chat.worktree?.base) setScope('base')
   }, [focus?.n]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -269,8 +271,28 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
     saveDraft(chat.id, draft)
   }, [chat.id, draft])
   const files = changes?.files ?? []
-  const path = shownPath(files, picked)
-  const file = files.find((f) => f.path === path)
+  // Staging is for uncommitted work: Since start mixes in what is committed already, so it stays a plain list.
+  const groups = scope === 'uncommitted' ? changeGroups(files) : null
+  const rows = groups ? groups.flatMap((g) => g.rows) : flatRows(files)
+  const shown = shownRow(rows, picked)
+  const [acting, setActing] = useState(false)
+  const [actError, setActError] = useState<string | null>(null)
+  const act = (run: (top: string) => Promise<void>): void => {
+    if (!changes || acting) return
+    setActing(true)
+    setActError(null)
+    run(changes.top)
+      .catch((e: unknown) => setActError(errorMessage(e)))
+      .finally(() => {
+        setActing(false)
+        refresh()
+      })
+  }
+  const acts: ChangeActs = {
+    stage: (paths) => act((top) => api.chats.gitStage(chat.id, top, paths)),
+    unstage: (paths) => act((top) => api.chats.gitUnstage(chat.id, top, paths)),
+    discard: (paths) => act((top) => api.chats.gitDiscard(chat.id, top, paths))
+  }
   const totals = lineTotals(files)
   // Only a worktree has a start to measure from: the chat's (made since base diffs recorded its commit) or the agent's own.
   const start = sinceStart(chat.worktree, changes)
@@ -406,7 +428,7 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
           inFlight={chat.inFlight}
           onBack={() => setTouring(null)}
           onOpenFile={(p) => {
-            setPicked(p)
+            setPicked({ path: p })
             setTouring(null)
           }}
           onComment={comment}
@@ -415,6 +437,14 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
         />
       ) : (
         <>
+          {changes && groups && files.length > 0 && (
+            <CommitBox chat={chat} changes={changes} groups={groups} acting={acting} onDone={refresh} />
+          )}
+          {actError !== null && (
+            <div className="changes-error" role="alert" data-testid="changes-act-error">
+              {actError}
+            </div>
+          )}
           <UiChanges chat={chat} onPickAgain={onPickAgain} />
           <div className="files-list">
             {changes === undefined ? (
@@ -444,52 +474,31 @@ export function GitChangesPanel({ chat, onBack, onClose, onQuote, onExplain, onS
               </div>
             ) : (
               <>
-                {files.map((f) => {
-                  const { name, dir } = splitPath(f.path)
-                  const kind = KIND[f.kind]
-                  const mine = draft.filter((c) => c.path === f.path).length
-                  return (
-                    <div key={f.path} className="change-row-wrap">
-                      <button
-                        type="button"
-                        className={f.path === path ? 'file-row on' : 'file-row'}
-                        data-testid="change-row"
-                        data-path={f.path}
-                        data-kind={f.kind}
-                        data-tip={`${kind.label}: ${pathLine(f)}`}
-                        onClick={() => setPicked(f.path)}
-                      >
-                        <span className="change-kind" data-kind={f.kind} aria-label={kind.label}>
-                          {kind.letter}
-                        </span>
-                        <span className="file-name">{name}</span>
-                        {dir !== '' && <span className="file-dir">{dir}</span>}
-                        {mine > 0 && (
-                          <span className="review-dot" data-testid="review-dot" data-tip={draftCount(mine)}>
-                            {mine}
-                          </span>
-                        )}
-                        <Counts added={f.added} removed={f.removed} />
-                      </button>
-                      {f.kind !== 'deleted' && <OpenInEditor path={f.path} cwd={changes.top} className="change-row-editor" />}
-                    </div>
-                  )
-                })}
+                <ChangeList
+                  groups={groups}
+                  rows={rows}
+                  shown={shown?.key ?? null}
+                  top={changes.top}
+                  comments={(p) => draft.filter((c) => c.path === p).length}
+                  acting={acting}
+                  acts={acts}
+                  onPick={(r) => setPicked({ path: r.file.path, area: r.area })}
+                />
                 {changes.more > 0 && <div className="file-note">{changes.more} more not listed.</div>}
               </>
             )}
           </div>
-          {file ? (
+          {shown ? (
             <ChangePreview
-              key={file.path}
+              key={shown.key}
               chat={chat}
-              file={file}
+              row={shown}
               top={changes?.top ?? chat.cwd}
               version={version}
               scope={scope}
               onQuote={onQuote}
               onExplain={onExplain}
-              onComment={(pick) => comment(file.path, pick)}
+              onComment={(pick) => comment(shown.file.path, pick)}
             />
           ) : (
             changes && files.length > 0 && <div className="file-note file-empty">Pick a file to see its changes.</div>

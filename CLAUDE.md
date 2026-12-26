@@ -1,21 +1,21 @@
 # CLAUDE.md
 
-A chat UI for Claude Code agents (`~/.claude/agents/*.md`), alone or in groups. Runs as a Node server in a browser (VPS mode) or a thin Electron shell (Local mode).
+A chat UI for Claude Code agents (`~/.claude/agents/*.md`), alone or in groups. A Node server in a browser (VPS mode) or thin Electron shell (Local mode).
 
 ## Commands
 
 Run from root (npm workspaces, Node >= 22).
 
 ```bash
-npm test # all unit tests
+npm test
 npx vitest run zumi-bot-server/backend/tests/core/chatService.test.ts # one file
 npx vitest run --project backend -t "some test name" # one project
-npm run typecheck # tsc, every workspace
+npm run typecheck
 npm run lint # promise-safety rules
 npm run build:server # frontend (vite), then backend
-npm run build # build:server + desktop shell
+npm run build # + desktop shell
 npm run dev # build:server, then electron-vite dev
-npm run build:deb # the .deb
+npm run build:deb
 npm run bump:patch # bump every workspace + a CHANGELOG section (:minor, :major, bump:set -- X.Y.Z)
 npm run desktop:check # computer use programs
 ```
@@ -62,7 +62,7 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 - [Deploy and sync](docs/architecture/deploy-and-sync.md): `zumi-bot-server/deploy/`, desktop `sync*.ts`
 - [Install and setup](docs/architecture/install.md): `setupServer.ts`, `auth/setup*.ts`, `Dockerfile`, `install.sh`
 - [Codex agents](docs/architecture/codex.md): `core/codex/`, anything engine-aware
-- [Git worktrees](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `Git{Chip,ChangesPanel}.tsx`, `*itStatus.ts`; [conflict radar](docs/architecture/conflict-radar.md): `conflictRadar.ts`
+- [Git worktrees](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `Git{Chip,ChangesPanel}.tsx`, `*itStatus.ts`; [conflict radar](docs/architecture/conflict-radar.md): `conflictRadar.ts`; [commit](docs/architecture/git-commit.md): `staging.ts`, `CommitBox.tsx`
 - [Review loop](docs/architecture/review-loop.md): `core/attempts/`, `core/github/`; [Diff tour](docs/architecture/diff-tour.md): `core/tour/`, `*iffTour*`
 - [Edit, Resend, Fork](docs/architecture/edit-resend-fork.md): `versions.ts`, `fork.ts`, `sessionPoints.ts`, version switcher
 - [Mid-turn messages](docs/architecture/mid-turn-messages.md): `steer.ts`, `sendKeys.ts`; [Undo](docs/architecture/undo-send.md): `undoSend.ts`
@@ -130,7 +130,7 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 - [Terminal input](docs/architecture/terminal-input.md): `core/terminalInput/`, `InputRequest*`
 - [Terminals](docs/architecture/terminals.md): `core/terminals/`, `Terminal*.tsx`, `useTerminals.ts`
 - [Browser audit tools](docs/architecture/browser.md): `core/browser/`
-- [Chrome extension](docs/architecture/chrome-extension.md): `core/webpick/`, `src/extension/`
+- [Chrome extension](docs/architecture/chrome-extension.md): `core/web{pick,tab}/`, `src/extension/`
 - [Browser recording](docs/architecture/browser-recording.md): `recordingSession.ts`, `browserStep.ts`
 - [Vault](docs/architecture/vault.md): `core/vault/`, `shared/src/vault.ts`, `deploy/vaultSync.mjs`, `VaultSettings.tsx`
 - [Channels](docs/architecture/channels.md): `core/channels/`

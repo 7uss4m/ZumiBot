@@ -76,6 +76,9 @@ afterEach(async () => {
 })
 
 describe('backupScope', () => {
+  it('keeps the portal restore token local', () => {
+    expect(keptHere('host-desktops')).toBe(true)
+  })
   it('keeps proofs local', () => {
     expect(keptHere('proofs')).toBe(true)
   })
@@ -155,6 +158,7 @@ describe('writeBackup and unpackBackup', () => {
     await put(join(data, 'auth.json'), 'SECRET')
     await put(join(data, 'audit', 'audit-1.jsonl'), 'log')
     await put(join(data, 'processes', 'index.json'), '{}')
+    await put(join(data, 'host-desktops', 'portal.json'), '{"token":"restore-token"}')
     await put(join(claude, 'agents', 'helper.md'), '---\nname: helper\n---')
     await put(join(claude, 'skills', 'synced', 'x.md'), 'no')
     await put(join(claude, 'projects', '-home-a', 's.jsonl'), '{"x":1}\n')

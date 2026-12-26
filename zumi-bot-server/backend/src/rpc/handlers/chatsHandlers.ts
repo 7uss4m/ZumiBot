@@ -19,6 +19,7 @@ import { CLONE_TITLE_MAX, HANDOFF_MAX_CHARS } from '@zumibot/shared/roomClone'
 import { ARCHIVE_RUNNING, archivePatch } from '@zumibot/shared/archive'
 import { parseDecision } from '../../core/chat/controlProtocol'
 import { groupRole, memberList, refuseCodexMembers, validateNewGroupMembers } from '../../core/groupMembers'
+import { COMMIT_MESSAGE_MAX } from '@zumibot/shared/gitChanges'
 import { COUNCIL_TEXT, councilRefusal, isCouncil } from '@zumibot/shared/council'
 import { chatEngine, isUserOnlyAgent, isSwitchEngine, SWITCH_ENGINES, todoRefusal, type SwitchEngine } from '@zumibot/shared/engine'
 import { matchAgent } from '@zumibot/shared/agentMatch'
@@ -33,6 +34,8 @@ import { splitTodo } from '@zumibot/shared/todos'
 import {
   COMPACT_NOTE_MAX,
   REACTIONS,
+  type ChatMeta,
+  type GitArea,
   type GitDiffScope,
   type GuestMark,
   type PeerReplyAnswer,
@@ -41,7 +44,7 @@ import {
 } from '@zumibot/shared/types'
 import { isChatMode, isEffort } from '@zumibot/shared/chatRun'
 import { ASK_REPLY_MAX } from '@zumibot/shared/agentAsk'
-import { bool, finite, isDir, messageId, str, strings } from '../args'
+import { bool, finite, isDir, messageId, str, strings, strMax } from '../args'
 import type { HandlerContext } from './context'
 import type { AreaHandlers, HandlerDeps } from './deps'
 
@@ -65,6 +68,8 @@ export type ChatsHandlerDeps = Pick<
   | 'conflictRadar'
   | 'feed'
   | 'gitChanges'
+  | 'gitStaging'
+  | 'commitMessages'
   | 'github'
   | 'groupService'
   | 'home'
@@ -185,6 +190,12 @@ function reaction(v: unknown): string {
 function gitScope(v: unknown): GitDiffScope {
   if (v === undefined || v === null) return 'uncommitted'
   if (v !== 'uncommitted' && v !== 'base') throw new TypeError("scope must be 'uncommitted' or 'base'")
+  return v
+}
+
+function gitArea(v: unknown): GitArea | undefined {
+  if (v === undefined || v === null) return undefined
+  if (v !== 'index' && v !== 'work') throw new TypeError("area must be 'index' or 'work'")
   return v
 }
 
@@ -325,6 +336,17 @@ export function createChatsHandlers(
     (id: string): ItemsLoader =>
     async () =>
       feed.peek(id) ?? (await chats.loadItems(id))
+  const gitWrite = async (
+    chatId: unknown,
+    act: (g: NonNullable<HandlerDeps['gitStaging']>, meta: ChatMeta, items: ItemsLoader) => Promise<void>
+  ): Promise<void> => {
+    const id = str(chatId, 'chatId')
+    const meta = await chats.get(id)
+    if (!meta) throw new Error(`Chat not found: ${id}`)
+    if (!d.gitStaging) throw new Error('Not in a git repository')
+    await act(d.gitStaging, meta, itemsOf(id))
+    d.conflictRadar?.chatChanged(id)
+  }
   const writable = (id: string): Promise<void> => refuseReadOnly(chats, id)
   // A to-do request tells the agent to use ZumiBot's to-do tools, which an agent without `bridges` does not have (and a
   // remote one would be sent ZumiBot's instruction). A room's request goes to every member that answers, so one lacking
@@ -823,15 +845,39 @@ export function createChatsHandlers(
       if (!meta) throw new Error(`Chat not found: ${id}`)
       return d.gitChanges ? d.gitChanges.list(meta, want, itemsOf(id)) : null
     },
-    'chats:gitDiff': async (chatId, path, scope) => {
+    'chats:gitDiff': async (chatId, path, scope, area) => {
       const id = str(chatId, 'chatId')
       const p = str(path, 'path')
       const want = gitScope(scope)
+      const part = gitArea(area)
       const meta = await chats.get(id)
       if (!meta) throw new Error(`Chat not found: ${id}`)
       // The service reads only a path the scope lists as changed, so a made-up path never reaches the disk.
       if (!d.gitChanges) throw new Error('Not in a git repository')
-      return d.gitChanges.diff(meta, p, want, itemsOf(id))
+      return part === undefined
+        ? d.gitChanges.diff(meta, p, want, itemsOf(id))
+        : d.gitChanges.diff(meta, p, 'uncommitted', itemsOf(id), part)
+    },
+    'chats:gitStage': (chatId, top, paths) => {
+      const [at, some] = [str(top, 'top'), paths === null ? null : strings(paths, 'paths')]
+      return gitWrite(chatId, (g, meta, items) => g.stage(meta, items, at, some))
+    },
+    'chats:gitUnstage': (chatId, top, paths) => {
+      const [at, some] = [str(top, 'top'), paths === null ? null : strings(paths, 'paths')]
+      return gitWrite(chatId, (g, meta, items) => g.unstage(meta, items, at, some))
+    },
+    'chats:gitDiscard': (chatId, top, paths) => {
+      const [at, some] = [str(top, 'top'), strings(paths, 'paths')]
+      return gitWrite(chatId, (g, meta, items) => g.discard(meta, items, at, some))
+    },
+    'chats:gitCommit': (chatId, top, message, stageAll) => {
+      const [at, text, all] = [str(top, 'top'), strMax(message, 'message', COMMIT_MESSAGE_MAX), bool(stageAll, 'stageAll')]
+      return gitWrite(chatId, (g, meta, items) => g.commit(meta, items, at, text, all))
+    },
+    'chats:gitCommitMessage': async (chatId) => {
+      const id = str(chatId, 'chatId')
+      if (!d.commitMessages) throw new Error('Not in a git repository')
+      return d.commitMessages.write(id)
     },
     'chats:tour': (chatId, scope) => d.tours.get(str(chatId, 'chatId'), gitScope(scope)),
     'chats:tourStart': (chatId, scope) => d.tours.start(str(chatId, 'chatId'), gitScope(scope)),

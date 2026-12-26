@@ -109,7 +109,7 @@ import { createVoiceHotkey, type VoiceHotkey } from './voiceHotkey'
 import { startWakeListener } from './wakeListener'
 import { askUnsavedChanges, createWindow, lockToOrigin, showHidden, whenRealScreen, windowBackground, type ShellWindow } from './window'
 import { loadZoom, nextZoom, saveZoom, type ZoomKey } from './zoom'
-import { createAgentCursors } from './agentCursor'
+import { createCursorHost } from './cursorHost'
 import { parseDesktopCursor } from '@zumibot/shared/desktop'
 
 const SAVE_REPLY_TIMEOUT_MS = 10_000
@@ -184,7 +184,10 @@ let coverWatch: CoverWatch | null = null
 let popouts: PopoutHost | null = null // chats popped out into windows of their own; made once the app is ready
 let mission: MissionHost | null = null // the Mission Control pop-out, made once the app is ready
 // Agents' name tags on the user's own screen (computer use, My computer); windows are made only when a tag shows.
-const agentCursors = createAgentCursors({
+const agentCursors = createCursorHost({
+  env: process.env,
+  platform: process.platform,
+  userData: app.getPath('userData'),
   onStop: (viewId, chatId) => {
     const r = views.find((v) => v.entry.id === viewId)
     if (r && onAppPage(r)) sendTo(r, 'desktop:agentCursorStop', chatId)
@@ -485,7 +488,8 @@ async function stopLocal(): Promise<void> {
   const s = localServer()
   stopPolling()
   await host.stop()
-  if (s) dropCookie(s.origin)
+  // A launch asked for meanwhile has stored its own secret under the same name: that one stays.
+  if (s && !localServer() && !host.launching()) dropCookie(s.origin)
 }
 
 function launchPort(): number {
@@ -525,6 +529,15 @@ async function launchLocal(): Promise<LocalServer> {
       wsl: inWsl,
       takeOver: force,
       onStderr: (line) => console.error(`[server] ${line}`), // already redacted
+      // The local origin only, so no other server ever sees the secret.
+      beforeStart: (secret) =>
+        session.defaultSession.cookies.set({
+          url: `http://127.0.0.1:${launchPort()}`,
+          name: LOCAL_COOKIE,
+          value: secret,
+          httpOnly: true,
+          sameSite: 'strict'
+        }),
       onExit: (code, signal) => {
         if (!s || localServer() !== s) return
         const gone = s
@@ -558,14 +571,6 @@ async function launchLocal(): Promise<LocalServer> {
     s = await start(bundled)
   }
   const started = s
-  // The local origin only, so no other server ever sees the secret.
-  await session.defaultSession.cookies.set({
-    url: started.origin,
-    name: LOCAL_COOKIE,
-    value: started.secret,
-    httpOnly: true,
-    sameSite: 'strict'
-  })
   busyTimer = setInterval(() => {
     void started.busy().then(
       (n) => (busyCount = n),
@@ -1209,6 +1214,7 @@ async function leaveForUpdate(log: (text: string) => void, execPath?: string): P
   } catch (err) {
     log(`Restarting after the update failed: ${String(err)}`)
   } finally {
+    agentCursors.dispose()
     app.exit(0)
   }
 }
@@ -1990,7 +1996,7 @@ app.on('will-quit', (e) => {
   island?.dispose()
   island = null
   popouts?.closeAll()
-  agentCursors.closeAll()
+  agentCursors.dispose()
   mission?.closeAll()
   mission = null
   tray?.destroy()

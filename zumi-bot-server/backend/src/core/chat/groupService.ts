@@ -4,6 +4,7 @@ import type { SentCommand } from '@zumibot/shared/commands'
 import { capRefusal, engineCaps, ENGINES, roomRefusal, todoRefusal, type Engine, type EngineCaps } from '@zumibot/shared/engine'
 import { displayName } from '@zumibot/shared/frontmatter'
 import { findMentions, mentionsEveryone, stripMentions } from '@zumibot/shared/mentions'
+import { withoutBoard } from '@zumibot/shared/whiteboard'
 import { RESUME_TEXT } from '@zumibot/shared/pause'
 import { revertNote } from '@zumibot/shared/fileRevert'
 import { COUNCIL_TEXT } from '@zumibot/shared/council'
@@ -593,7 +594,7 @@ export class GroupService {
     await saved
     // A Run's result never titles the room: the user did not write it.
     if (meta.title === '' && !run) {
-      const title = makeTitle(stripMentions(text, members) || titleFallback(attachments, picks))
+      const title = makeTitle(stripMentions(withoutBoard(text), members) || titleFallback(attachments, picks))
       if (title !== '') push({ chatId, kind: 'meta', meta: await store.update(chatId, { title, titlePending: true }) })
     }
   }

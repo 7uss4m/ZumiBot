@@ -110,6 +110,19 @@ if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith("You rewrite a user's roug
   })
   await new Promise(() => {}) // ended with stdin
 }
+// The Changes panel's commit message (commitMessages.ts, known by its system prompt): names the files it was shown.
+if (ackAt >= 0 && process.argv[ackAt + 1]?.startsWith('You write the git commit message')) {
+  let input = ''
+  process.stdin.on('data', (d) => (input += d))
+  process.stdin.on('end', () => {
+    const files = [...input.matchAll(/<file path="([^"]*)"/g)].map((m) => m[1])
+    const message = `Change ${files.join(', ')}`
+    process.stdout.write(JSON.stringify({ type: 'result', is_error: false, structured_output: { message } }) + '\n')
+    process.exit(0)
+  })
+  await new Promise(() => {}) // ended with stdin
+}
+
 // The Changes panel's Tour (tourCall.ts, known by its system prompt): stops built from the hunk ids on stdin, tests first so the
 // app's own order shows, the last file left uncovered and one made-up id. FAKE_TOUR=fail answers nothing usable, as does
 // an existing file at FAKE_TOUR_FAIL_IF; FAKE_TOUR_MS delays it. FAKE_TOUR_IN gets the prompt appended.

@@ -1,5 +1,6 @@
 import type { LineageFile } from './lineage'
 import type { KeepWarmSettings } from './keepWarm'
+import type { UiPrefs } from './uiPrefs'
 import type { TurnEta } from './turnEta'
 import type { ChatConflict, ChatConflictMap } from './conflicts'
 export type { ChatConflict, ChatConflictMap }
@@ -406,12 +407,24 @@ export interface GitStatus {
 /** How an uncommitted file differs from HEAD, from `git status --porcelain=v2`. */
 export type GitChangeKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'typechange' | 'untracked' | 'conflicted'
 
+/** Where an uncommitted change sits, as VS Code groups it: `index` is staged, `work` is not. */
+export type GitArea = 'index' | 'work'
+
+/** One side of a file's change; a file staged and then edited again has both. */
+export interface GitAreaChange {
+  kind: GitChangeKind
+  added: number | null
+  removed: number | null
+}
+
 /** One row of the Changes panel. */
 export interface GitChangedFile {
   path: string // relative to the repo's top folder, `/`-separated
   from?: string // a rename's or copy's old path
   kind: GitChangeKind
   staged: boolean // some of the change is in the index
+  index?: GitAreaChange // its row under Staged Changes: the index against HEAD (uncommitted scope only)
+  work?: GitAreaChange // its row under Changes: the folder against the index; a conflicted file has neither
   submodule?: true // no text to show
   added: number | null // lines against HEAD; null when binary or not counted
   removed: number | null
@@ -609,6 +622,15 @@ export type ChatItem = (
       request: import('./vault').VaultApprovalRequest
       council?: CouncilStamp
     }
+  | {
+      type: 'tab-request'
+      id: string
+      ts: number
+      agent?: string
+      turn?: string
+      request: import('./webTab').TabRequest
+      council?: CouncilStamp
+    }
   // An agent's ask to see the user's screen, waiting for Share or Deny (see screen.ts); the frame itself is never stored in the item.
   | {
       type: 'screen-request'
@@ -743,6 +765,7 @@ export interface AppSettings {
   welcomeBack: boolean // after hours away, one card of what every agent did (welcome-back.md)
   aiTitles: boolean // name a new chat with Haiku after its first reply (chatTitleService.ts); Rename with AI works either way
   keepWarm: KeepWarmSettings // hours a big idle context's prompt cache is kept alive (keepWarm.ts)
+  uiPrefs?: Partial<UiPrefs> // snow, undo send, time left: only those the user has set (uiPrefs.ts)
   timeZone?: string // the user's IANA zone, as the page last reported it (setTimeZone)
   worktreeFolders: string[] // top folders of the repos where "Isolate in worktree" is on; keyed by top folder so a subfolder pick reads the same setting
 }
@@ -877,6 +900,16 @@ export interface ZumiBotApi {
   grokInfo(): Promise<import('./engine').GrokInfo>
   /** Deny or Stop on a screen look's card; false = nothing was waiting. A shared frame goes up over HTTP, not here. */
   screenAnswer(chatId: string, requestId: string, kind: 'deny' | 'stop'): Promise<boolean>
+  /** Allow or Deny on the card of a tab's use; false = nothing was waiting. */
+  tabAnswer(chatId: string, requestId: string, allow: boolean): Promise<boolean>
+  /** Between the server and the extension around the side panel's page, which only passes it on. No other page may call it. */
+  webTab: {
+    result(id: string, result: import('./webTab').TabResult): Promise<boolean>
+    ended(key: string, code: 'stopped' | 'closed' | 'moved'): Promise<void>
+    onBegin(cb: (e: { key: string; agent: string }) => void): () => void
+    onCommand(cb: (e: { key: string; id: string; command: import('./webTab').TabCommand }) => void): () => void
+    onEnd(cb: (e: { key: string }) => void): () => void
+  }
   /** Send (a value) or Cancel (null) on a terminal input card; false = nothing was waiting. The value is never stored. */
   inputAnswer(chatId: string, requestId: string, value: string | null): Promise<boolean>
   browsers: import('./browser').BrowserApi
@@ -931,7 +964,8 @@ export interface ZumiBotApi {
       messageId?: string,
       command?: CommandPick,
       steer?: true, // the composer's Enter: into the running reply where it can go, else queued as without it
-      picks?: { id: string; role: PickRole }[] // chips of the Browser panel's picked elements; messageId is then required
+      picks?: { id: string; role: PickRole }[], // chips of the Browser panel's picked elements; messageId is then required
+      tab?: import('./webTab').TabOffer // the side panel's open tab; messageId is then required
     ): Promise<SendResult>
     sendTask(chatId: string, taskId: string): Promise<SendResult>
     dropTask(chatId: string, taskId: string): Promise<void>
@@ -991,7 +1025,16 @@ export interface ZumiBotApi {
     // null outside a repo, once the worktree folder was removed, or for 'base' on a chat with no base commit.
     gitChanges(chatId: string, scope?: GitDiffScope): Promise<GitChanges | null>
     // One listed file on both sides: at HEAD (or at the base commit) and on disk; refused for a path the scope does not list now.
-    gitDiff(chatId: string, path: string, scope?: GitDiffScope): Promise<GitFileDiff>
+    // `area` (uncommitted only): just the staged part (HEAD to index) or the unstaged one (index to disk).
+    gitDiff(chatId: string, path: string, scope?: GitDiffScope, area?: GitArea): Promise<GitFileDiff>
+    // Stage, discard and commit (docs/architecture/git-commit.md). `top` is the list's own: refused once the chat reads another
+    // folder. `paths` null = every file, past the list's cap too; discard deletes, so it always names its files.
+    gitStage(chatId: string, top: string, paths: string[] | null): Promise<void>
+    gitUnstage(chatId: string, top: string, paths: string[] | null): Promise<void>
+    gitDiscard(chatId: string, top: string, paths: string[]): Promise<void>
+    gitCommit(chatId: string, top: string, message: string, stageAll: boolean): Promise<void>
+    // Haiku writes a message for what is staged, or for everything when nothing is. Costs money; rejects when no answer came.
+    gitCommitMessage(chatId: string): Promise<string>
     // The Changes panel's guided tour of the diff (docs/architecture/diff-tour.md). tourStart costs money, settles once the run
     // has started and is refused while one runs in this chat or its agent works; onTour says when it ends.
     tour(chatId: string, scope: GitDiffScope): Promise<import('./diffTour').TourView>
@@ -1036,6 +1079,9 @@ export interface ZumiBotApi {
     getSuggestedReplies(): Promise<boolean>
     setSuggestedReplies(on: boolean): Promise<boolean> // every tab hears it (onSuggestedRepliesChanged)
     onSuggestedRepliesChanged(cb: (on: boolean) => void): () => void
+    getUiPrefs(): Promise<Partial<UiPrefs>> // only the switches the user has set; the others are on
+    setUiPrefs(patch: Partial<UiPrefs>): Promise<Partial<UiPrefs>> // every page hears it (onUiPrefsChanged)
+    onUiPrefsChanged(cb: (prefs: Partial<UiPrefs>) => void): () => void
     getKeepWarm(): Promise<KeepWarmSettings>
     setKeepWarm(v: KeepWarmSettings): Promise<KeepWarmSettings> // applies to the next ping each context is due
     setTimeZone(tz: string): Promise<void> // the page's zone, sent on every connect; a bad or unchanged one is ignored

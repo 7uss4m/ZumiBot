@@ -58,6 +58,7 @@ import { chatTitle, flatChats, folderName, listedChats, type AgentNode, type Gro
 import { coarsePointer } from '../media'
 import { useDismiss } from '../useDismiss'
 import { useFitInViewport } from '../useFitInViewport'
+import { HistoryButtons } from './HistoryButtons'
 import { BotIcon } from './BotIcon'
 import { ConfirmDialog } from './ConfirmDialog'
 import { FolderIcon } from './FolderIcon'
@@ -68,6 +69,7 @@ import { RepeatableItems } from './MakeRepeatableMenu'
 import { AIM_GRACE_MS, aimsAtSubmenu, type Point } from '../state/submenuAim'
 import { canMakeRepeatable, repeatableKinds, type RepeatablePick } from '../state/makeRepeatable'
 import { MessageHits } from './MessageHits'
+import { SidebarToggle } from './SidebarToggle'
 import { api } from '../api'
 import { CHANNEL_LABELS, CHANNEL_PLATFORMS, type ChannelPlatform } from '@zumibot/shared/channels'
 import { errorMessage } from '../errors'
@@ -1156,6 +1158,7 @@ export function Sidebar(p: Props) {
         }}
       />
       <div className="sidebar-head">
+        <HistoryButtons />
         {searching ? (
           <div className="search">
             <Glyph name="search" />
@@ -1212,6 +1215,7 @@ export function Sidebar(p: Props) {
             </button>
           </>
         )}
+        <SidebarToggle />
         {/* Only on a small screen, where the sidebar is a drawer. */}
         <button
           ref={closeRef}

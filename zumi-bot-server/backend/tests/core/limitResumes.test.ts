@@ -37,7 +37,12 @@ const limitedChat = async (...errors: ChatItem[]) => {
   ])
   return chat
 }
-const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+// The sleep alone is too short on a loaded runner (Windows CI), so the steps queued by then are waited out as well: twice,
+// since a continue's send queues one more step (the wait's cancel) while its own runs.
+const settle = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  for (let i = 0; i < 2; i++) for (const chat of await chats.list()) await resumes.settled(chat.id)
+}
 const live = () => timers.filter((t) => !t.cleared)
 // A wait is armed after the chat store's file reads, which a loaded runner (Windows CI) can stretch past one settle.
 const waitArmed = async (n = 1) => {

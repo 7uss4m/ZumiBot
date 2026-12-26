@@ -1,6 +1,7 @@
 import type { PickReadLimits } from '@zumibot/shared/pickRead'
 import { PICK_ATTR_MAX, PICK_HTML_DEPTH, PICK_HTML_MAX, PICK_SELECTOR_MAX } from '@zumibot/shared/picks'
 import type { PickBox, PickRect, PickRole } from '@zumibot/shared/picks'
+import { isNewer, parseVersion } from '@zumibot/shared/update'
 import type { WebPickElement } from '@zumibot/shared/webPick'
 
 // What the Chrome extension's panel decides, apart from React and the chrome.* APIs (docs/architecture/chrome-extension.md).
@@ -20,6 +21,25 @@ export function armFor(v: unknown, windowId: number, now: number): Arm | null {
   if (typeof a?.tabId !== 'number' || a.windowId !== windowId || typeof a.at !== 'number') return null
   return now - a.at <= ARM_MS ? (a as Arm) : null
 }
+
+const BUILD_RE = /^(\S+) \((\w+)\)$/
+/**
+ * The server's build of the extension when this browser should get it, else null. Both are `<version> (<hash>)`. The hash alone
+ * says whether they differ, since most releases leave the extension as it was; an older server's copy is no update.
+ */
+export function newerShell(mine: string | undefined, theirs: unknown): string | null {
+  const a = BUILD_RE.exec(mine ?? '')
+  const b = typeof theirs === 'string' ? BUILD_RE.exec(theirs) : null
+  if (!a || !b || a[2] === b[2] || !parseVersion(b[1]!) || isNewer(a[1]!, b[1]!)) return null
+  return b[0]
+}
+
+/**
+ * Whether a toolbar click starts a pick, or only lets ZumiBot into the tab. It picks when the tab was open to us already, or
+ * when the last Pick there failed for want of this very click; never when it only just opened the panel.
+ */
+export const clickPicks = (c: { now: boolean; opening: boolean; offered: boolean; wanted: boolean }): boolean =>
+  c.now || (!c.opening && (c.offered || c.wanted))
 
 export type PageElement = Pick<WebPickElement, 'tag' | 'className' | 'selectors' | 'html'>
 /** What the page-side picker answers: the element read twice, so the Text switch needs no second look at the page. */

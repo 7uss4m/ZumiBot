@@ -309,7 +309,15 @@ it('server ZUMIBOT_ vars do not reach the children', async () => {
 })
 
 it('cua env disables telemetry and unrestricted mode', async () => {
-  const d = await withEnv({ CUA_DRIVER_DANGEROUSLY_BYPASS_APPROVALS: '1', CUA_DRIVER_PERMISSION_MODE: 'unrestricted' }, launch)
+  const d = await withEnv(
+    {
+      CUA_DRIVER_DANGEROUSLY_BYPASS_APPROVALS: '1',
+      CUA_DRIVER_PERMISSION_MODE: 'unrestricted',
+      WAYLAND_DISPLAY: 'wayland-test',
+      CUA_DRIVER_RS_ENABLE_WAYLAND: '1'
+    },
+    launch
+  )
   const run = runOf(d)
   const env = await cuaEnv()
   expect(env.values).toMatchObject({
@@ -333,6 +341,8 @@ it('cua env disables telemetry and unrestricted mode', async () => {
     GVFS_DISABLE_FUSE: '1'
   })
   expect(env.keys).not.toContain('CUA_DRIVER_DANGEROUSLY_BYPASS_APPROVALS')
+  expect(env.keys).not.toContain('WAYLAND_DISPLAY')
+  expect(env.keys).not.toContain('CUA_DRIVER_RS_ENABLE_WAYLAND')
   // The cua-only vars go to cua-driver only.
   const session = await envFile(logs.session)
   expect(Object.keys(session).filter((k) => k.startsWith('CUA_') || k === 'DO_NOT_TRACK')).toEqual([])

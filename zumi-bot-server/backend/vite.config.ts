@@ -92,6 +92,7 @@ export default defineConfig({
         askBridge: join(root, 'src/core/asks/askBridge.ts'),
         inputHelper: join(root, 'src/core/terminalInput/inputHelper.ts'),
         screenBridge: join(root, 'src/core/screen/screenBridge.ts'),
+        tabBridge: join(root, 'src/core/webtab/tabBridge.ts'),
         automationBridge: join(root, 'src/core/automations/automationBridge.ts'),
         pauseHook: join(root, 'src/core/chat/pauseHook.ts'),
         sandboxFileHook: join(root, 'src/core/isolation/sandboxFileHook.ts'),

@@ -1,11 +1,14 @@
 import { AUDIT_ANSWER_MAX, AUDIT_ERROR_MAX, AUDIT_INPUT_MAX } from '@zumibot/shared/audit'
 import { FILL_TOOL } from '@zumibot/shared/vault'
+import { TAB_SERVER } from '@zumibot/shared/webTab'
 import { hideTypedText } from '@zumibot/shared/desktop'
 import { scrubText, scrubValue } from '../vault/scrub'
+import { tabRowResult } from '../webtab/tabTools'
 
 // Everything here runs before a record leaves memory: the writer never sees a raw input, answer or error.
 
 export const BROWSER_PREFIX = 'mcp__zumibot_browser__'
+export const TAB_PREFIX = `mcp__${TAB_SERVER}__`
 export const DESKTOP_PREFIX = 'mcp__zumibot_desktop__'
 
 // Secrets that never came from the vault but have a known shape. A net, not a guarantee: the list is fixed and short.
@@ -85,7 +88,7 @@ export function redactInput(
 ): { input: unknown; inputCut: number | null } {
   let v: unknown
   if (tool === FILL_TOOL) v = fillRow ? fillRow(input) : {}
-  else if (tool.startsWith(BROWSER_PREFIX)) v = {}
+  else if (tool.startsWith(BROWSER_PREFIX) || tool.startsWith(TAB_PREFIX)) v = {}
   else v = hideTypedText(tool, input)
   v = walkStrings(scrubValue(v, scrub), maskSecretShapes)
   const cut = cutJson(v, AUDIT_INPUT_MAX)
@@ -96,6 +99,8 @@ export function redactInput(
 export function redactError(tool: string, text: string, scrub: Scrub): string {
   if (tool.startsWith(BROWSER_PREFIX)) return 'Browser command failed.'
   if (tool.startsWith(DESKTOP_PREFIX)) return 'Desktop command failed.'
+  // A failed step hands the page over as well; the row's lines say what was done before it.
+  if (tool.startsWith(TAB_PREFIX)) return tabRowResult(text, true)
   return cutText(maskSecretShapes(scrubText(text, scrub)), AUDIT_ERROR_MAX)
 }
 

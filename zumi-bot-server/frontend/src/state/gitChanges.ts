@@ -65,12 +65,6 @@ export function filesLine(c: GitChanges): string {
   return n === 0 ? 'No uncommitted changes' : `${n} ${n === 1 ? 'file' : 'files'} changed`
 }
 
-/** The file the preview shows: the one picked while it is still listed, else the first. */
-export function shownPath(files: readonly GitChangedFile[], picked: string | null): string | null {
-  if (picked !== null && files.some((f) => f.path === picked)) return picked
-  return files[0]?.path ?? null
-}
-
 /** The path line over the preview; a rename or copy names where it came from. */
 export function pathLine(f: GitChangedFile): string {
   return f.from !== undefined ? `${f.from} → ${f.path}` : f.path

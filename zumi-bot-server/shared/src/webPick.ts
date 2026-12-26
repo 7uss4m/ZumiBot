@@ -7,6 +7,8 @@ export const WEB_PICK_V = 2
 export const WEB_PICK_ROUTE = '/api/webpick/'
 /** The extension's package, built beside the web app and served to a signed-in user. */
 export const WEB_PICK_ZIP = '/zumibot-chrome-extension.zip'
+/** Beside the package: which build it holds, as the manifest's `version_name` says it, `0.9.0 (<hash of its files>)`. */
+export const WEB_PICK_BUILD_FILE = 'zumibot-chrome-extension.json'
 
 export const WEB_PICK_CAPS = {
   codeMs: 10 * 60_000,
@@ -44,6 +46,8 @@ export interface WebPickElement {
 export interface WebPickOpen {
   v: number
   code: string
+  /** The build of the extension this server offers. Missing from an older server. */
+  build?: string
 }
 
 const SECRET_RE = /^[A-Za-z0-9_-]{43}$/

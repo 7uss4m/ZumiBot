@@ -71,6 +71,8 @@ export interface CuaCall {
   args: Record<string, unknown>
   /** On this error code, run the same call again with these args (replacing `args`). */
   retry?: { onCode: string; args: Record<string, unknown> }
+  /** The region in `args` is in this window size's units; `inCapture` moves it to the capture the call before took. */
+  region?: { width: number; height: number }
 }
 export type CuaPlan = { calls: CuaCall[] }
 export type PlanError = { error: { code: string; message: string } }
@@ -415,7 +417,15 @@ function hostPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | PlanErro
   const unknownWindow = fail('unknown_window', 'Unknown window; call my_computer_windows')
   switch (command.op) {
     case 'screenshot':
-      return { calls: [{ tool: 'get_desktop_state', args: f > 1 ? { max_image_dimension: HOST_IMAGE_MAX } : {} }] }
+      // A scaled Wayland screen is captured in physical pixels: a small one must shrink to the size its coordinates use.
+      return {
+        calls: [
+          {
+            tool: 'get_desktop_state',
+            args: { max_image_dimension: f > 1 ? HOST_IMAGE_MAX : Math.max(ctx.desktop.width, ctx.desktop.height) }
+          }
+        ]
+      }
     case 'zoom': {
       const w = ctx.windows.get(command.windowId)
       if (!w) return unknownWindow
@@ -424,7 +434,11 @@ function hostPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | PlanErro
       return {
         calls: [
           { tool: 'get_window_state', args: { pid: w.pid, window_id: command.windowId, include_accessibility_tree: false } },
-          { tool: 'zoom', args: { pid: w.pid, window_id: command.windowId, x1, y1, x2, y2 } }
+          {
+            tool: 'zoom',
+            args: { pid: w.pid, window_id: command.windowId, x1, y1, x2, y2 },
+            region: { width: w.bounds.width, height: w.bounds.height }
+          }
         ]
       }
     }
@@ -507,6 +521,24 @@ function hostPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | PlanErro
     case 'key':
       return { calls: [pointer({ op: 'key', keys: command.keys.map(keyName) })] }
   }
+}
+
+/** On a scaled Wayland screen GNOME captures a window larger than its bounds, by a factor each app chooses. */
+export function inCapture({ args, region }: CuaCall, capture: CuaResult | undefined): Record<string, unknown> {
+  const s = capture?.structuredContent
+  if (!region || !finite(s?.screenshot_width) || !finite(s?.screenshot_height)) return args
+  const f = s.screenshot_width / region.width
+  // Unequal factors are a frame around the window, not a scale.
+  if (!(f > 1) || Math.abs(s.screenshot_height / region.height / f - 1) > 0.02) return args
+  const out = { ...args }
+  for (const [key, limit] of [
+    ['x1', s.screenshot_width],
+    ['y1', s.screenshot_height],
+    ['x2', s.screenshot_width],
+    ['y2', s.screenshot_height]
+  ] as const)
+    out[key] = Math.min(round((args[key] as number) * f), limit)
+  return out
 }
 
 function elementClick({ cuaToken, actionable }: PlanElement): CuaCall {
@@ -614,6 +646,12 @@ const ERROR_TEXT: Readonly<Record<string, string>> = {
   focus_lost: 'The window is no longer in front; take a new screenshot and click it again',
   untypable: 'The keyboard layout cannot type some of that text',
   unknown_key: 'Unknown key name',
+  permission_denied: 'The user did not allow control of their screen; do not ask again in this turn',
+  permission_timeout: "The user has not answered GNOME's permission dialog; ask them in chat, then try again",
+  not_shared: 'The user stopped sharing their screen; do not control it again in this turn',
+  locked: 'The screen is locked; ask the user to unlock it',
+  display_changed: 'The display settings changed; take a new screenshot, then try again',
+  outside_shared_screen: 'That point is on a monitor the user did not share',
   unknown_window: 'Unknown window; take a new screenshot'
 }
 const SAFE_CODE = /^[a-z0-9_]{1,64}$/
