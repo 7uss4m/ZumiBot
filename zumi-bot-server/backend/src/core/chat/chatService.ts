@@ -4365,6 +4365,8 @@ export class ChatService {
             // and the CLI's own close answers the request then. Checked for abort first: a rule verdict does not look at it.
             const ac = new AbortController()
             judging.set(e.requestId, ac)
+            // Set once the allow is sent: a throw after that must not put up a card and answer the request a second time.
+            let answered = false
             const { requestId, toolName, input } = e
             // A pause or Stop that came while it was judged wins, even if its abort did not reach here first.
             const gone = () => ac.signal.aborted || Boolean(r.reason) || capStopped || (cancelOnPause && this.pauseFlags.has(chatId))
@@ -4387,6 +4389,7 @@ export class ChatService {
                 if (gone()) return
                 if (v.verdict === 'allow') {
                   const ok = reply(allowResponse(requestId, input))
+                  if (ok) answered = true
                   place({ ...card, status: ok ? 'auto-allowed-mode' : 'unanswered', autoReason: v.reason })
                   tap?.decided(requestId, ok ? { kind: 'allowedByMode' } : { kind: 'unanswered' })
                   saveAndPush(false)
@@ -4402,7 +4405,7 @@ export class ChatService {
                   if (slot.pending.has(requestId)) {
                     saveAndPush(false)
                     pushApprovals(isHostDesktopTool(toolName))
-                  } else if (!approvalOf(requestId)) hold(CHECK_FAILED_REASON)
+                  } else if (!answered && !approvalOf(requestId)) hold(CHECK_FAILED_REASON)
                 } catch {
                   // Nothing more to try: the turn's end still settles the request.
                 }
