@@ -1,4 +1,4 @@
-import { commandParts } from './allowRules'
+import { commandParts, homeAsFolder } from './allowRules'
 import {
   absPath,
   cwdsOf,
@@ -71,6 +71,9 @@ const SENSITIVE_NAMES = [
   'id_rsa',
   'id_ed25519',
   'shadow',
+  'shadow-',
+  'gshadow',
+  'gshadow-',
   'sudoers',
   'Documents/Private',
   'zumibot/audit',
@@ -357,19 +360,20 @@ function dockerPart(head: string, args: string[]): Part {
   if (['rm', 'rmi', 'prune', 'kill', 'stop'].includes(x ?? '')) return { ask: `${engine} ${x}` }
   if (['system', 'volume', 'image', 'container', 'network', 'builder'].includes(x ?? '')) {
     if (['rm', 'prune', 'kill', 'stop'].includes(y ?? '')) return { ask: `${engine} ${x} ${y}` }
-    return ['ls', 'inspect', 'logs', 'df', 'info'].includes(y ?? '') ? 'safe' : 'unknown'
+    // A container's or image's `inspect` prints its environment, keys among it.
+    const reads = ['ls', 'logs', 'df', 'info'].includes(y ?? '') || (y === 'inspect' && ['volume', 'network', 'builder'].includes(x!))
+    return reads ? 'safe' : 'unknown'
   }
   if (x === 'stats') return args.includes('--no-stream') ? 'safe' : 'unknown'
-  return ['ps', 'images', 'logs', 'inspect', 'version', 'info'].includes(x ?? '') ? 'safe' : 'unknown'
+  return ['ps', 'images', 'logs', 'version', 'info'].includes(x ?? '') ? 'safe' : 'unknown'
 }
 
 function systemctlPart(w: string[]): Part {
   const sub = w.slice(1).find((x) => !x.startsWith('-'))
   if (['stop', 'restart', 'disable', 'mask', 'kill', 'reboot', 'poweroff', 'isolate', 'halt'].includes(sub ?? ''))
     return { ask: `systemctl ${sub}` }
-  return ['status', 'is-active', 'is-enabled', 'is-failed', 'list-units', 'list-timers', 'list-unit-files', 'show', 'cat'].includes(
-    sub ?? ''
-  )
+  // Not `show` or `cat`: a unit's `Environment=` can hold keys.
+  return ['status', 'is-active', 'is-enabled', 'is-failed', 'list-units', 'list-timers', 'list-unit-files'].includes(sub ?? '')
     ? 'safe'
     : 'unknown'
 }
@@ -470,19 +474,31 @@ function argWrites(head: string, args: string[]): string[] {
   return []
 }
 
+/** A chat folder that is home or holds it vouches for nothing: all of `~` would count as the project. */
+function holdsHome(where: JudgeWhere): boolean {
+  const home = homeAsFolder(where.home)
+  const folder = homeAsFolder(where.folder)
+  return home !== null && folder !== null && inside(folder, home)
+}
+/** Whether `p` is a file of the chat folder, to be read and edited freely. */
+const within = (p: string, where: JudgeWhere) => !holdsHome(where) && inside(where.folder, p)
+
 /** Why writing (or moving away) `t` must be asked, or null when it stays inside the folder or tmp. */
 function outside(t: string, cwds: Cwds, where: JudgeWhere): string | null {
   const relative = !t.startsWith('/') && !/^~(\/|$)/.test(t)
   if (relative && cwds.lost) return `${t} after a cd it cannot follow`
   for (const dir of relative ? cwds.dirs : ['/']) {
     const p = absPath(t, dir, where.home)
-    if (!inside(where.folder, p) && !freeWrite(p)) return p
+    if (!within(p, where) && !freeWrite(p)) return p
   }
   return null
 }
 
 // Files a later git, yarn, pnpm, direnv, husky or editor run takes commands from.
 const CONFIG_NAMES = ['.gitattributes', '.gitmodules', '.yarnrc', '.yarnrc.yml', '.npmrc', '.envrc', '.pnpmfile.cjs', '.mcp.json']
+// Run by the next shell or login.
+const STARTUP_NAMES = '.bashrc .bash_profile .bash_login .bash_logout .profile .zshrc .zprofile .zshenv .zlogin'.split(' ')
+const STARTUP_DIRS = /\/\.config\/(fish|autostart|systemd|environment\.d)(\/|$)/
 const CONFIG_DIRS = [
   '.git',
   '.husky',
@@ -498,10 +514,12 @@ const CONFIG_DIRS = [
 ]
 const toolConfig = (p: string) => {
   // A Claude worktree lives under `.claude/`, but its files are the project's.
-  const segs = p.replace(/\/\.claude\/worktrees\/[^/]+(?=\/)/g, '').split('/')
+  const own = p.replace(/\/\.claude\/worktrees\/[^/]+(?=\/)/g, '')
+  const segs = own.split('/')
   const name = segs[segs.length - 1]!
   // A folder ending in `.git` is a bare repository; `HEAD` and `packed-refs` give one away whatever its name.
-  return segs.some((x) => CONFIG_DIRS.includes(x) || x.endsWith('.git')) || [...CONFIG_NAMES, 'HEAD', 'packed-refs'].includes(name)
+  if (segs.some((x) => CONFIG_DIRS.includes(x) || x.endsWith('.git')) || STARTUP_DIRS.test(own)) return true
+  return [...CONFIG_NAMES, ...STARTUP_NAMES, 'HEAD', 'packed-refs'].includes(name)
 }
 const CONFIG_REASON = 'changes tool config that can run commands'
 
@@ -511,6 +529,14 @@ function writeAsk(w: Word, cwds: Cwds, where: JudgeWhere): string | null {
   if (config) return `${CONFIG_REASON} (${config})`
   const out = outside(w.text, cwds, where)
   return out === null ? null : `writes ${out}`
+}
+
+/** Whether an allowed write to `w` changes a file that matters: anything but /dev/null and scratch outside the folder. */
+function changesFile(w: Word, cwds: Cwds, where: JudgeWhere): boolean {
+  return cwds.dirs.some((dir) => {
+    const p = absPath(w.text, dir, where.home)
+    return !freeWrite(p) || (p !== '/dev/null' && within(p, where))
+  })
 }
 
 /** An unquoted glob for hidden files under the home folder (`~/.s*`, `$HOME/.*`) can reach a secret without naming it. */
@@ -531,7 +557,7 @@ const nearHome = (p: string, where: JudgeWhere) =>
   inside(p, where.home) || inside(p, '/var/home') || [where.home, '/home', '/var/home', '/root', '/proc'].some((d) => inside(d, p))
 // `~user`, `~+` and `~-` name folders only the shell knows.
 const otherTilde = (p: string) => /^~[^/]/.test(p)
-const beyond = (p: string, where: JudgeWhere) => !inside(where.folder, p) && !freeWrite(p) && nearHome(p, where)
+const beyond = (p: string, where: JudgeWhere) => !within(p, where) && !freeWrite(p) && nearHome(p, where)
 
 /** The path an argument may name: the word itself, or what is attached to an option (`--file=/x`, `-f/x`). */
 const pathIn = (w: Word): string | null =>
@@ -552,7 +578,7 @@ function readsBeyond(part: string, args: Word[], cwds: Cwds, where: JudgeWhere):
     if (w.expands && path.replace(/\$\{?HOME\}?/g, '').includes('$')) return true
     // `/h*/u` starts above home whatever the glob matches.
     const fixed = path.split(/\/[^/]*[*?[{]/)[0] || '/'
-    if (w.glob && path.startsWith('/') && inside(fixed, where.home) && !inside(where.folder, fixed)) return true
+    if (w.glob && path.startsWith('/') && inside(fixed, where.home) && !within(fixed, where)) return true
     return cwds.dirs.some((dir) => beyond(absPath(path, dir, where.home), where))
   })
 }
@@ -565,7 +591,7 @@ function resolvesSensitive(args: Word[], cwds: Cwds, where: JudgeWhere): boolean
     return cwds.dirs.some((dir) => {
       const p = absPath(path, dir, where.home)
       // The folder's own place on disk does not make its files secrets.
-      return isSensitiveText(inside(where.folder, p) ? p.slice(where.folder.length) : p, where.home)
+      return isSensitiveText(within(p, where) ? p.slice(where.folder.length) : p, where.home)
     })
   })
 }
@@ -579,13 +605,23 @@ const judgeFor = (where: JudgeWhere): Judge => ({
 })
 
 function judgeCommand(head: string, args: Word[], words: Word[], part: string, cwds: Cwds, where: JudgeWhere): Part {
-  const w = [head, ...args.map((a) => a.text)]
-  const rest = w.slice(1)
-  for (const t of argWrites(head, rest)) {
-    const word = args.find((a) => a.text === t) ?? { text: t, raw: t, glob: false, expands: false }
+  const written = argWrites(
+    head,
+    args.map((a) => a.text)
+  ).map((t) => args.find((a) => a.text === t) ?? { text: t, raw: t, glob: false, expands: false })
+  for (const word of written) {
     const why = writeAsk(word, cwds, where)
     if (why) return { ask: why }
   }
+  const r = headRules(head, args, words, part, cwds, where)
+  // A command that writes is not read-only, whatever its program: it goes to the check.
+  return r === 'safe' && written.some((word) => changesFile(word, cwds, where)) ? 'unknown' : r
+}
+
+/** What the program and its arguments say, its written files already judged. */
+function headRules(head: string, args: Word[], words: Word[], part: string, cwds: Cwds, where: JudgeWhere): Part {
+  const w = [head, ...args.map((a) => a.text)]
+  const rest = w.slice(1)
   if (head === 'mv') {
     const to = optionValues(rest, 't', 'target-directory')
     const from = to.length > 0 ? operands(rest, ['-t', '--target-directory']) : operands(rest).slice(0, -1)
@@ -667,6 +703,7 @@ function bashVerdict(input: unknown, where: JudgeWhere, outer?: Cwds): RuleVerdi
   for (const target of read.writes) {
     const why = writeAsk(target, cwds, where)
     if (why) return ask(why)
+    if (changesFile(target, cwds, where)) unknown = true
   }
   // Read targets come from the whole command too, and are judged like a read-only command's arguments.
   if (read.reads.length > 0) {
@@ -693,7 +730,15 @@ function bashVerdict(input: unknown, where: JudgeWhere, outer?: Cwds): RuleVerdi
   // A hidden command, or a variable set for one (`GIT_EXTERNAL_DIFF=…`), keeps it from counting as read-only.
   if (unknown || /\$\(|`|<\(|>\(/.test(command) || /(^|[;&|({\n]|\b(then|do|else)\s|\benv(\s+-\S+)*\s)\s*[A-Za-z_]\w*\+?=/.test(command))
     return CHECK
-  return allow('read-only command')
+  const written = parts.flatMap((part) => {
+    const { head, args } = unwrap(scan(part).words)
+    return argWrites(
+      head,
+      args.map((a) => a.text)
+    )
+  })
+  const scratch = [...read.writes.map((w) => w.text), ...written].some((t) => t !== '/dev/null')
+  return allow(scratch ? 'writes only scratch files in /tmp' : 'read-only command')
 }
 
 const pathsOf = (input: unknown): string[] | null => {
@@ -709,13 +754,15 @@ export function ruleVerdict(call: JudgeCall, where: JudgeWhere): RuleVerdict {
     case 'AcpEdit': {
       const paths = pathsOf(call.input)
       if ((call.input as { move?: unknown } | null)?.move === true) return ask('moves files')
+      if ((call.input as { delete?: unknown } | null)?.delete === true) return ask('deletes files')
       if (!paths || paths.length === 0) return ask('an edit whose files it could not read')
       const abs = paths.map((p) => absPath(p, where.folder, where.home))
       if (abs.some((p) => isSensitiveText(p, where.home))) return ask('edits a sensitive file')
       const config = abs.find(toolConfig)
       if (config) return ask(`${CONFIG_REASON} (${config})`)
-      const out = abs.find((p) => !inside(where.folder, p))
-      return out ? ask(`edits ${out}, outside the folder`) : allow('edit inside the folder')
+      const out = abs.find((p) => !within(p, where))
+      if (!out) return allow('edit inside the folder')
+      return ask(holdsHome(where) ? `edits ${out}, and the chat folder holds your home folder` : `edits ${out}, outside the folder`)
     }
     case 'AcpRead': {
       const paths = pathsOf(call.input)

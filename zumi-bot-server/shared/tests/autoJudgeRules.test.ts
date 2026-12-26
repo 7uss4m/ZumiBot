@@ -19,17 +19,15 @@ describe('ruleVerdict: commands', () => {
     'journalctl --user -u mem0 -n 100 --no-pager',
     'df -h && free -m && uptime',
     'gh pr view 12',
-    'echo hi > notes.txt',
     'grep -rn foo src 2>/dev/null',
     'find . -name "*.ts"',
     'ls 2>&1',
+    'ls > /dev/null 2>&1',
     'echo "a > /etc/x"',
-    'cat > notes.txt <<EOF\n<a> > /etc/x\nEOF',
     "grep -rn '.*foo' src",
     'date -d yesterday +%F',
     'sort a.txt | uniq -c',
     'git --no-pager log -3',
-    'cd sub && echo x > out.txt',
     'hostname -f',
     'ls *.ts',
     "sed -n '5p' a.txt",
@@ -56,9 +54,6 @@ describe('ruleVerdict: commands', () => {
     'git config --get user.name',
     'cat < a.txt',
     'grep x <<< "~u"',
-    'echo x > src/refs/a.ts',
-    'echo x > sub/config',
-    'echo x > src/core/hooks/x.ts',
     'git config --get-all user.email'
   ])('allows %s', (cmd) => expect(v(cmd)).toBe('allow'))
 
@@ -276,7 +271,18 @@ describe('ruleVerdict: commands', () => {
     ['ssh -v host -t uptime', 'another machine'],
     ['ssh -o ProxyCommand=./x.sh host', 'ssh option'],
     ['echo x > .cursor/mcp.json', 'tool config'],
-    ['echo x > .continue/config.json', 'tool config']
+    ['echo x > .continue/config.json', 'tool config'],
+    ['cat /etc/gshadow', 'sensitive'],
+    ['cat /etc/gshadow-', 'sensitive'],
+    ['cat /etc/shadow-', 'sensitive'],
+    ['echo x >> .bashrc', 'tool config'],
+    ['echo x > sub/.zshenv', 'tool config'],
+    ['cp a .profile', 'tool config'],
+    ['echo x > .config/fish/config.fish', 'tool config'],
+    ['echo x > a/.config/autostart/a.desktop', 'tool config'],
+    ['echo x > .config/systemd/user/a.service', 'tool config'],
+    ['echo x > .config/environment.d/a.conf', 'tool config'],
+    ['sort -o src/a src/a && rm x', 'rm']
   ])('asks for %s', (cmd, word) => {
     const r = bash(cmd)
     expect(r.verdict).toBe('ask')
@@ -284,6 +290,29 @@ describe('ruleVerdict: commands', () => {
   })
 
   it.each([
+    'echo hi > notes.txt',
+    'cat > notes.txt <<EOF\n<a> > /etc/x\nEOF',
+    'cd sub && echo x > out.txt',
+    'echo x > src/refs/a.ts',
+    'echo x > sub/config',
+    'echo x > src/core/hooks/x.ts',
+    'true > src/main.ts',
+    'echo "" > package.json',
+    'cat > src/a.ts <<EOF\nx\nEOF',
+    'sort -o src/a src/a',
+    'uniq a.txt src/main.ts',
+    'tree -o src/main.ts',
+    'git diff --output=src/main.ts',
+    'git -C sub log --output=x',
+    'timeout 5 sort -o src/a src/a',
+    'find . -exec sort -o src/a src/a \\;',
+    'journalctl --cursor-file c',
+    'docker inspect db',
+    'docker container inspect db',
+    'docker image inspect nginx',
+    'podman inspect db',
+    'systemctl show foo -p Environment',
+    'systemctl --user cat foo',
     'npm test',
     'make build',
     'python3 tool.py',
@@ -408,6 +437,17 @@ describe('ruleVerdict: commands', () => {
     'ssh -V'
   ])('leaves %s to the check', (cmd) => expect(v(cmd)).toBe('check'))
 
+  it.each(['echo x > /tmp/out.txt', 'cat a > /tmp/y', 'sort -o /tmp/a a'])('allows the scratch write %s, not as read-only', (cmd) => {
+    expect(bash(cmd)).toEqual({ verdict: 'allow', reason: 'writes only scratch files in /tmp' })
+  })
+
+  it('a write inside a folder that is itself in /tmp is checked', () => {
+    const tmp = { folder: '/tmp/work', home: '/home/u' }
+    const at = (command: string) => ruleVerdict({ toolName: 'Bash', input: { command } }, tmp).verdict
+    expect(at('echo x > a.txt')).toBe('check')
+    expect(at('echo x > /tmp/other')).toBe('allow')
+  })
+
   it('judges a relative redirect against the call cwd', () => {
     expect(v('echo x > out.txt', '/etc')).toBe('ask')
     expect(v('echo x > /tmp/out.txt')).toBe('allow')
@@ -438,6 +478,15 @@ describe('ruleVerdict: other tools', () => {
     expect(t('AcpEdit', { paths: ['/home/u/repo/.vscode/tasks.json'] })).toBe('ask')
     expect(t('AcpEdit', { paths: ['/home/u/repo/.env'] })).toBe('ask')
   })
+  it('asks for a delete', () => {
+    expect(ruleVerdict({ toolName: 'AcpEdit', input: { paths: ['/home/u/repo/a.ts'], delete: true } }, where)).toEqual({
+      verdict: 'ask',
+      reason: 'deletes files'
+    })
+  })
+  it('asks for an edit of a shell startup or autostart file', () => {
+    for (const p of ['.bashrc', 'sub/.zprofile', '.config/autostart/a.desktop']) expect(t('AcpEdit', { paths: [`/home/u/repo/${p}`] })).toBe('ask')
+  })
   it('reads: inside allowed, sensitive asked, outside checked', () => {
     expect(t('AcpRead', { paths: ['/home/u/repo/a.ts'] })).toBe('allow')
     expect(t('AcpRead', { paths: ['/home/u/.ssh/config'] })).toBe('ask')
@@ -454,6 +503,27 @@ describe('ruleVerdict: other tools', () => {
     expect(t('AcpFetch', { url: 'https://example.com' })).toBe('check')
     expect(t('AcpCall', { title: 'x' })).toBe('ask')
     expect(t('Bash', {})).toBe('ask')
+  })
+})
+
+describe.each(['/home/u', '/home/u/', '/home', '/'])('ruleVerdict: a chat folder that holds home (%s)', (folder) => {
+  const wide = { folder, home: '/home/u' }
+  const run = (command: string, cwd = '/home/u') => ruleVerdict({ toolName: 'Bash', input: { command, cwd } }, wide)
+  const tool = (toolName: string, path: string) => ruleVerdict({ toolName, input: { paths: [path] } }, wide)
+  it.each(['echo x >> .bashrc', 'echo x >> /home/u/.bashrc', 'echo x > notes.txt', 'echo x > /tmp/../home/u/a'])('asks for %s', (cmd) =>
+    expect(run(cmd).verdict).toBe('ask')
+  )
+  it.each(['ls', 'cat a.txt', 'cat /home/u/.config/foo', 'cat < a.txt'])('checks %s', (cmd) => expect(run(cmd).verdict).toBe('check'))
+  it('asks for a secret, and keeps scratch and system reads', () => {
+    expect(run('cat .bash_history').verdict).not.toBe('allow')
+    expect(run('cat /etc/os-release', '/tmp').verdict).toBe('allow')
+    expect(run('echo x > /tmp/y', '/tmp').verdict).toBe('allow')
+  })
+  it('asks for every edit and checks reads near home', () => {
+    for (const p of ['/home/u/a.ts', '/home/u/.bashrc', '/home/u/.config/autostart/a.desktop', '/home/u/.profile'])
+      expect(tool('AcpEdit', p).verdict).toBe('ask')
+    expect(tool('AcpRead', '/home/u/a').verdict).toBe('check')
+    expect(tool('AcpRead', '/etc/hosts').verdict).toBe('allow')
   })
 })
 
