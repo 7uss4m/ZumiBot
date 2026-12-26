@@ -41,6 +41,21 @@ describe('approvalCardHtml', () => {
     )
   })
 
+  it("says why Auto mode asks, escaped, after the request's reason", () => {
+    const html = approvalCardHtml({
+      agent: null,
+      toolName: 'Bash',
+      input: { command: 'rm -rf build' },
+      summary: 'Bash(rm)',
+      description: null,
+      reason: 'Outside the folder',
+      autoReason: 'runs <rm>'
+    })
+    expect(html).toBe(
+      'The agent wants to use <b>Bash</b>\n<pre>rm -rf build</pre>\n<i>Outside the folder</i>\nAuto mode asks: runs &lt;rm&gt;'
+    )
+  })
+
   it('shows another tool by its summary', () => {
     expect(
       approvalCardHtml({

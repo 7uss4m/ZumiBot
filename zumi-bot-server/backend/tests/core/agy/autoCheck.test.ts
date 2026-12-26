@@ -1,14 +1,15 @@
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   AUTO_CHECK_INPUT_MAX,
   autoCheckArgs,
   autoCheckFits,
   autoCheckPrompt,
   parseAutoCheck,
-  runAutoCheck
+  runAutoCheck,
+  withinCheckTime
 } from '../../../src/core/agy/autoCheck'
 
 describe('autoCheck', () => {
@@ -99,5 +100,41 @@ describe('autoCheck', () => {
     } finally {
       rmSync(dir, { recursive: true })
     }
+  })
+})
+
+describe('withinCheckTime', () => {
+  it('gives the run its answer when it comes in time', async () => {
+    const v = { verdict: 'allow' as const, reason: 'reads' }
+    expect(await withinCheckTime(new AbortController().signal, async () => v)).toEqual(v)
+  })
+
+  it('is null on an abort, even while the run (a locate, a ready) still waits', async () => {
+    const ac = new AbortController()
+    let inner: AbortSignal | null = null
+    const p = withinCheckTime(ac.signal, (s) => {
+      inner = s
+      return new Promise<never>(() => {})
+    })
+    ac.abort()
+    expect(await p).toBeNull()
+    expect(inner!.aborted).toBe(true)
+    expect(await withinCheckTime(ac.signal, async () => ({ verdict: 'allow' as const, reason: 'x' }))).toBeNull()
+  })
+
+  it('is null once the check time is up, and on a throw', async () => {
+    vi.useFakeTimers()
+    try {
+      const p = withinCheckTime(new AbortController().signal, () => new Promise<never>(() => {}))
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(await p).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(
+      await withinCheckTime(new AbortController().signal, async () => {
+        throw new Error('no claude')
+      })
+    ).toBeNull()
   })
 })

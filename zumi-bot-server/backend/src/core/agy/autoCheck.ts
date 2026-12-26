@@ -102,3 +102,28 @@ export function runAutoCheck(o: {
     parse: parseAutoCheck
   })
 }
+
+/**
+ * The whole check, its setup too (finding `claude`, the run env), within the check's time and the request's signal: null on
+ * either, or on a throw, so a slow setup never holds the request past the timeout. The run gets a signal that ends with it.
+ */
+export function withinCheckTime(
+  signal: AbortSignal,
+  run: (signal: AbortSignal) => Promise<AutoCheckVerdict | null>,
+  ms = AUTO_CHECK_TIMEOUT_MS
+): Promise<AutoCheckVerdict | null> {
+  if (signal.aborted) return Promise.resolve(null)
+  const own = new AbortController()
+  return new Promise((resolve) => {
+    const done = (v: AutoCheckVerdict | null) => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+      own.abort() // a check still running past its time is killed, not left behind
+      resolve(v)
+    }
+    const onAbort = () => done(null)
+    const timer = setTimeout(() => done(null), ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+    run(own.signal).then(done, () => done(null))
+  })
+}

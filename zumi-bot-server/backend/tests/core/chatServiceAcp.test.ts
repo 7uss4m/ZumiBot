@@ -831,6 +831,58 @@ describe('ACP agents in ChatService', () => {
         expect(answers()).not.toContainEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
       }, 20_000)
 
+      it('a judged card gets the risk hint like any waiting card', async () => {
+        const approvalRisk = vi.fn(async () => 'high' as const)
+        svc = makeService({
+          permissionMode: 'auto',
+          engineOf: async () => 'agy',
+          agy: native(),
+          agyJudge: createAgyJudge({ home: os.homedir(), check: async () => null }),
+          approvalRisk
+        })
+        script = { steps: [run('j9', 'rm -rf build'), { text: 'ok' }] }
+        const c = await store.create('gem', dir)
+        const turn = svc.send(c.id, 'clean')
+        await vi.waitFor(
+          () => {
+            const p = [...pushes].reverse().find((x): x is Extract<ChatPush, { kind: 'items' }> => x.chatId === c.id && x.kind === 'items')
+            expect(p?.items.find((i): i is Card => i.type === 'approval')?.risk).toBe('high')
+          },
+          { timeout: 10_000, interval: 20 }
+        )
+        expect(approvalRisk).toHaveBeenCalledTimes(1)
+        const card = await pendingCard(c.id)
+        expect(card.autoReason).toBe('runs rm')
+        svc.answer(c.id, card.id, 'deny')
+        await turn
+      }, 20_000)
+
+      it('a throw while placing a judged card still leaves the card waiting, never a held request', async () => {
+        let thrown = false
+        svc = makeService({
+          permissionMode: 'auto',
+          engineOf: async () => 'agy',
+          agy: native(),
+          agyJudge: createAgyJudge({ home: os.homedir(), check: async () => null }),
+          push: (p) => {
+            if (!thrown && p.kind === 'items' && p.items.some((i) => i.type === 'approval' && i.status === 'pending')) {
+              thrown = true
+              throw new Error('push failed')
+            }
+            pushes.push(p)
+          }
+        })
+        script = { steps: [run('j10', 'rm -rf build'), { text: 'ok' }] }
+        const c = await store.create('gem', dir)
+        const turn = svc.send(c.id, 'clean')
+        const card = await pendingCard(c.id)
+        expect(thrown).toBe(true)
+        expect(card.autoReason).toBe('runs rm')
+        svc.answer(c.id, card.id, 'deny')
+        await turn
+        expect((await cards(c.id)).map((x) => x.status)).toEqual(['denied'])
+      }, 20_000)
+
       it('a pause while the check runs aborts it: the request is denied, never allowed', async () => {
         // The verdict lands right after the pause, before the run has ended: it must not be acted on.
         let seen: AbortSignal | null = null

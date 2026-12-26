@@ -143,7 +143,8 @@ export class ChannelCards {
             input: scrubDeep(item.input, this.d.scrub),
             summary: this.d.scrub(toolSummary(item.toolName, item.input)),
             description: item.description ? this.d.scrub(item.description) : null,
-            reason: item.reason ? this.d.scrub(item.reason) : null
+            reason: item.reason ? this.d.scrub(item.reason) : null,
+            autoReason: item.autoReason ? this.d.scrub(item.autoReason) : null
           },
           this.d.dialect
         )

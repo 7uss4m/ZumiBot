@@ -239,6 +239,7 @@ import type { AuditDecision, AuditRunKind } from '@zumibot/shared/audit'
 import { hostAllowed, WEBFETCH_BLOCKED, type IsolationLevel } from '@zumibot/shared/isolation'
 import { addDirsOf, type ContainerPlan, type RunIsolation, type RunPlace } from '../isolation/isolationService'
 import { withNetBlocks, type ContainerRun } from '../isolation/containerRunner'
+import { CHECK_FAILED_REASON, type AgyJudge } from '../agy/autoJudge'
 
 /** The notice a landed pause adds: the cap's words when a spend cap asked it, else the user's own Paused. */
 export const pausedText = (meta: Pick<ChatMeta, 'pauseCap'>): string =>
@@ -481,7 +482,7 @@ export interface ChatServiceDeps {
     r: { toolName: string; input: unknown; description: string | null; reason: string | null }
   ): Promise<ApprovalRisk | null>
   /** Antigravity's Auto (autoJudge.ts): answers an agy request in Auto, safe ones at once. Absent: every request is a card. */
-  agyJudge?: import('../agy/autoJudge').AgyJudge
+  agyJudge?: AgyJudge
   // Once per agent turn, after its items are saved. Never for Compact. A throw in it never reaches the turn.
   onTurnEnd?(e: TurnEnd): void
   // Agent memory. begin runs once per turn (never for Compact) with the name the CLI is spawned with; end runs once after
@@ -4303,6 +4304,33 @@ export class ChatService {
           // While it plans, the agent should only read: no remembered rule may say yes to more. The Claude CLI holds that itself.
           const remembered = !askEveryTime && !onceOnly && !(engine !== 'claude' && planning())
           const card = onceOnly ? { ...base, onceOnly: true as const } : base
+          // Jev's guess of a waiting card's risk. A question or a plan runs nothing, so it has no risk to guess; a delete's card
+          // already names exactly what goes.
+          const guessRisk = () => {
+            if (!this.d.approvalRisk || askEveryTime || browserTool(e.toolName)) return
+            const { requestId } = e
+            store
+              .get(chatId)
+              .then((meta) =>
+                isPrivateChat(meta)
+                  ? null
+                  : this.d.approvalRisk!(chatId, {
+                      toolName: e.toolName,
+                      input: riskInput(e.toolName, shownInput),
+                      description: shownText(e.description),
+                      reason: shownText(e.reason)
+                    })
+              )
+              .then(
+                (risk) => {
+                  // Too late once answered: the guess only helps while the user decides.
+                  if (!risk || !slot.pending.has(requestId)) return
+                  ref.set(ref.get().map((i) => (ownCard(i, requestId) ? { ...i, risk } : i)))
+                  saveAndPush(false)
+                },
+                () => {}
+              )
+          }
           if (r.reason) {
             // Stop already pressed: nobody can answer any more, so no live card.
             place({ ...card, status: 'unanswered' })
@@ -4338,12 +4366,25 @@ export class ChatService {
             const ac = new AbortController()
             judging.set(e.requestId, ac)
             const { requestId, toolName, input } = e
+            // A pause or Stop that came while it was judged wins, even if its abort did not reach here first.
+            const gone = () => ac.signal.aborted || Boolean(r.reason) || capStopped || (cancelOnPause && this.pauseFlags.has(chatId))
+            const hold = (autoReason: string) => {
+              place({ ...card, status: 'pending', autoReason })
+              slot.pending.set(requestId, {
+                toolName,
+                input,
+                shown: shownInput,
+                ...(onceOnly ? { onceOnly: true as const } : {})
+              })
+              saveAndPush(false)
+              pushApprovals(isHostDesktopTool(toolName))
+              guessRisk()
+            }
             this.d
               .agyJudge!.judge(chatId, { toolName, input, folder: runCwd }, ac.signal)
               .then((v) => {
                 judging.delete(requestId)
-                // A pause or Stop that came while it was judged wins, even if its abort did not reach here first.
-                if (ac.signal.aborted || r.reason || capStopped || (cancelOnPause && this.pauseFlags.has(chatId))) return
+                if (gone()) return
                 if (v.verdict === 'allow') {
                   const ok = reply(allowResponse(requestId, input))
                   place({ ...card, status: ok ? 'auto-allowed-mode' : 'unanswered', autoReason: v.reason })
@@ -4351,18 +4392,20 @@ export class ChatService {
                   saveAndPush(false)
                   return
                 }
-                place({ ...card, status: 'pending', autoReason: v.reason })
-                slot.pending.set(requestId, {
-                  toolName,
-                  input,
-                  shown: shownInput,
-                  ...(onceOnly ? { onceOnly: true as const } : {})
-                })
-                saveAndPush(false)
-                pushApprovals()
+                hold(v.reason)
               })
               .catch(() => {
                 judging.delete(requestId)
+                // Never left held with no card and no answer: a request still open gets its card (again).
+                if (gone()) return
+                try {
+                  if (slot.pending.has(requestId)) {
+                    saveAndPush(false)
+                    pushApprovals(isHostDesktopTool(toolName))
+                  } else if (!approvalOf(requestId)) hold(CHECK_FAILED_REASON)
+                } catch {
+                  // Nothing more to try: the turn's end still settles the request.
+                }
               })
             break
           } else {
@@ -4395,31 +4438,7 @@ export class ChatService {
               break
             }
             pushApprovals(isHostDesktopTool(e.toolName))
-            // A question or a plan runs nothing, so it has no risk to guess; a delete's card already names exactly what goes.
-            if (this.d.approvalRisk && !askEveryTime && !browserTool(e.toolName)) {
-              const { requestId } = e
-              store
-                .get(chatId)
-                .then((meta) =>
-                  isPrivateChat(meta)
-                    ? null
-                    : this.d.approvalRisk!(chatId, {
-                        toolName: e.toolName,
-                        input: riskInput(e.toolName, shownInput),
-                        description: shownText(e.description),
-                        reason: shownText(e.reason)
-                      })
-                )
-                .then(
-                  (risk) => {
-                    // Too late once answered: the guess only helps while the user decides.
-                    if (!risk || !slot.pending.has(requestId)) return
-                    ref.set(ref.get().map((i) => (ownCard(i, requestId) ? { ...i, risk } : i)))
-                    saveAndPush(false)
-                  },
-                  () => {}
-                )
-            }
+            guessRisk()
             break
           }
           saveAndPush(false)

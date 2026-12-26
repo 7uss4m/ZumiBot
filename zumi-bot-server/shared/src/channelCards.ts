@@ -21,10 +21,19 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() !=
 
 /**
  * An approval card: who asks for which tool, what the call would do (for Bash the whole command, since judging it is the
- * point), and the request's own description and reason. `summary` is the web row's text (toolSummary).
+ * point), the request's own description and reason, and why Antigravity's Auto asks (`autoReason`). `summary` is the web
+ * row's text (toolSummary).
  */
 export function approvalCardHtml(
-  o: { agent: string | null; toolName: string; input: unknown; summary: string; description: string | null; reason: string | null },
+  o: {
+    agent: string | null
+    toolName: string
+    input: unknown
+    summary: string
+    description: string | null
+    reason: string | null
+    autoReason?: string | null
+  },
   d: Dialect = TELEGRAM
 ): string {
   const who = o.agent ? d.escape(displayName(o.agent)) : 'The agent'
@@ -40,6 +49,7 @@ export function approvalCardHtml(
   }
   if (o.description) lines.push(d.escape(cutForCard(o.description, CARD_LINE_MAX)))
   if (o.reason) lines.push(d.italic(d.escape(cutForCard(o.reason, CARD_LINE_MAX))))
+  if (o.autoReason) lines.push(d.escape(`Auto mode asks: ${cutForCard(o.autoReason, CARD_LINE_MAX)}`))
   return lines.join('\n')
 }
 
