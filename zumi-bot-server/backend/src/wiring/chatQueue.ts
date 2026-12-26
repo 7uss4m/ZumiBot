@@ -30,7 +30,7 @@ export interface TaskQueueNeeds {
   spendCaps: () => SpendCaps
   // Late too (wireInvites runs before the queue, but a closure keeps the order free): a queued guest message whose invite is over its cap.
   guestCapped: (chat: ChatMeta) => boolean
-  // Turbo and the cap that cannot count, read again when a queued guest message starts.
+  // The cap that cannot count, read again when a queued guest message starts.
   guestRefusal: (chat: ChatMeta) => Promise<string | null>
 }
 

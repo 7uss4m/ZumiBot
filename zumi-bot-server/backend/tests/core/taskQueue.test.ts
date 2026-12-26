@@ -1491,7 +1491,7 @@ describe('pause and resume', () => {
       })
     })
 
-    describe('guest refused at the pump (Turbo, a cap that cannot count)', () => {
+    describe('guest refused at the pump (a cap that cannot count)', () => {
       const guest = { name: 'Sam', invite: 'inv1' }
       let refusal: string | null
       beforeEach(() => {
@@ -1514,7 +1514,7 @@ describe('pause and resume', () => {
         await flush()
         await q.submit(c.id, 'two', [], undefined, 'g2', undefined, undefined, 'user', undefined, { guest })
         await q.submit(c.id, 'owner', [], undefined, 'o1')
-        refusal = 'This agent runs tools without asking, so guests cannot use it' // the owner switched to Turbo meanwhile
+        refusal = 'A spend cap cannot hold for this agent' // the owner set a cap meanwhile
         turns[0].resolve()
         await first
         await flush()
@@ -1522,7 +1522,7 @@ describe('pause and resume', () => {
         expect(await taskIds(c.id)).toEqual([])
         const items = await store.loadItems(c.id)
         expect(items.filter((i) => i.type === 'notice')).toMatchObject([
-          { kind: 'stopped', text: 'This agent runs tools without asking, so guests cannot use it' }
+          { kind: 'stopped', text: 'A spend cap cannot hold for this agent' }
         ])
         expect(items.some((i) => i.type === 'user' && i.id === 'g2')).toBe(false)
         turns[1].resolve()
@@ -2786,10 +2786,10 @@ describe('a usage limit wait holds the tasks', () => {
       posts[0]!.resolve()
     })
 
-    describe('refused again (Turbo, a cap that cannot count) before it starts', () => {
+    describe('refused again (a cap that cannot count) before it starts', () => {
       let refusal: string | null
       beforeEach(() => {
-        refusal = 'This agent runs tools without asking, so guests cannot use it'
+        refusal = 'A spend cap cannot hold for this agent'
         q = new TaskQueue({
           store: tracked(store),
           chats: f.chats,

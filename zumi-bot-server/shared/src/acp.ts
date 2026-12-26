@@ -185,11 +185,6 @@ export const ACP_TEXT = {
   // An emulated compaction is read-only too: refuse if the session cannot leave an auto-write mode before summarizing.
   compactAutoMode: (id: string) =>
     `Compact is not available while the agent is in "${id}" mode, which allows writes without asking. Switch to an ask-first or read-only mode to compact.`,
-  // Attended native Antigravity chats in Auto (Turbo) mode auto-approve writes without asking.
-  sideTurboMode:
-    'Side questions are not available while this chat is in Auto (Turbo) mode, which allows writes without asking. Switch the chat to Ask permissions or Plan mode to use /btw.',
-  compactTurboMode:
-    'Compact is not available while this chat is in Auto (Turbo) mode, which allows writes without asking. Switch the chat to Ask permissions or Plan mode to compact.',
   askModeFailed: `The agent would not switch to its "${ACP_ASK_MODE}" mode, so ZumiBot did not send the message.`,
   /** The chat's picked model is not in this session's advertised list, or the agent would not switch to it. */
   modelUnavailable: (model: string) =>

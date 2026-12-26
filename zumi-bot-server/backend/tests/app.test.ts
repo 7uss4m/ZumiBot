@@ -1049,7 +1049,7 @@ describe('startServer', () => {
     c.ws.close()
   }, 60_000)
 
-  it('Antigravity side questions: refused in Auto (Turbo), allowed in Ask permissions and rooms, read-only and never saving the side session', async () => {
+  it('Antigravity side questions: run in Auto and rooms, read-only and never saving the side session', async () => {
     await writeFile(
       join(agentsDir, 'ag.md'),
       '---\nname: ag\ndescription: Antigravity agent\nprovider: agy\n---\nYou are the Antigravity test agent.'
@@ -1128,19 +1128,10 @@ describe('startServer', () => {
       })
     )
 
-    // Switch chat back to Auto (Turbo: default server permissionMode is 'auto') -> refused without spawning.
+    // Switch chat back to Auto (the server's default): Antigravity asks first there, so the side question runs read-only in
+    // `plan` mode, rejects permissions and seeds history, as in any other mode.
     await c.call('chats:setPermissionMode', chat.id, null)
-    const startsBeforeTurbo = (await readJsonl(startFile)).length
-    await c.call('btw:ask', chat.id, 'Why?', 'q-turbo')
-    await until(async () =>
-      ((await c.call('btw:list', chat.id)) as { id: string; state: string }[]).some((e) => e.id === 'q-turbo' && e.state === 'error')
-    )
-    const turboEntry = ((await c.call('btw:list', chat.id)) as { id: string; error?: string }[]).find((e) => e.id === 'q-turbo')
-    expect(turboEntry?.error).toBe(ACP_TEXT.sideTurboMode)
-    expect((await readJsonl(startFile)).length).toBe(startsBeforeTurbo)
-
-    // Switch chat to Ask permissions (manual) -> side question runs read-only in `plan` mode, rejects permissions, seeds history.
-    await c.call('chats:setPermissionMode', chat.id, 'manual')
+    const startsBeforeSide = (await readJsonl(startFile)).length
     const logBeforeSide = (await readJsonl(logFile)).length
     await c.call('btw:ask', chat.id, 'What did router do?', 'q-manual')
     await until(async () =>
@@ -1149,7 +1140,7 @@ describe('startServer', () => {
     const okEntry = ((await c.call('btw:list', chat.id)) as { id: string; answer: string }[]).find((e) => e.id === 'q-manual')
     expect(okEntry?.answer).toBe('Antigravity side answer')
 
-    const sideStarts = (await readJsonl(startFile)).slice(startsBeforeTurbo)
+    const sideStarts = (await readJsonl(startFile)).slice(startsBeforeSide)
     expect(sideStarts).toHaveLength(1)
     expect(sideStarts[0].argv).toEqual(['acp'])
     const log = (await readJsonl(logFile)).slice(logBeforeSide)
@@ -1170,7 +1161,7 @@ describe('startServer', () => {
     const metaAfter = ((await c.call('chats:list')) as ChatMeta[]).find((m) => m.id === chat.id)!
     expect(metaAfter.sessionId).toBe('main-agy-session')
 
-    // In a room, Antigravity is never Turbo (agyTurnMode returns manual), so @ag answers directly.
+    // Antigravity in Auto asks first; ZumiBot's judge answers. In a room @ag answers directly too.
     const room = (await c.call('chats:createGroup', ['tester', 'ag'], root, 'Review')) as ChatMeta
     await c.call('btw:ask', room.id, '@ag Quick check?', 'q-room')
     await until(async () =>

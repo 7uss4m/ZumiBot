@@ -167,7 +167,7 @@ const CODEX_CAPS: EngineCaps = {
 }
 // Native Antigravity CLI (`agy acp`): exact diffs (files), rooms, form elicitation (questions), native model selection
 // (`agy models` + configOptions), read-only seeded side questions (`btw`: non-writing `plan` mode, every permission
-// rejected, no bridges; refused in Turbo `auto` mode), Compact by a summary turn under the same guard (the mode must be confirmed),
+// rejected, no bridges), Compact by a summary turn under the same guard (the mode must be confirmed),
 // and ZumiBot's MCP bridges whose guards ZumiBot enforces server-side (mini-apps writes, process starts, desktop actions).
 // No rewind at a point in ACP v1, so Edit, Resend and Fork start a new session seeded with the visible history (as AG-UI's do);
 // no guard beside the agent, so no vault keys; no USD cost, so no spend caps; no isolation (the sandbox/container hold the Claude CLI).

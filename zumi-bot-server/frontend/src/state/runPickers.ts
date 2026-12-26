@@ -9,7 +9,6 @@ import {
   type Effort
 } from '@zumibot/shared/chatRun'
 import type { Engine } from '@zumibot/shared/engine'
-import type { ChatMeta } from '@zumibot/shared/types'
 
 export interface Choice {
   value: string | null
@@ -48,7 +47,7 @@ const MODE_HINT: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
     plan: 'Plan mode: Codex reads and plans in a read-only sandbox, and changes nothing until you approve its plan. Approving the plan switches the chat back to Auto.'
   },
   agy: {
-    auto: 'Auto (Turbo): when the server runs Auto, Antigravity auto-approves edits and commands without asking, except explicit Antigravity deny rules.',
+    auto: 'Auto: safe reads and edits inside the folder run at once; destructive or unclear steps get a card. ZumiBot judges each request with fixed rules and a quick Claude check.',
     manual: "Ask permissions: Antigravity asks before edits and commands according to Antigravity's own settings.",
     acceptEdits: 'Accept edits: file edits run without asking; commands still ask per Antigravity settings.',
     plan: 'Plan mode: Antigravity plans first before making changes.'
@@ -84,7 +83,7 @@ const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
     plan: 'Plans first, changes nothing until you approve'
   },
   agy: {
-    auto: 'Turbo mode (when server runs Auto): auto-approves edits and commands',
+    auto: 'Asks before risky steps',
     manual: "Asks before edits and commands per Antigravity's settings",
     acceptEdits: 'Edits files freely, asks before commands',
     plan: 'Plans first before making changes'
@@ -93,12 +92,6 @@ const MODE_LINE: Record<Engine, Partial<Record<'auto' | ChatMode, string>>> = {
   grok: { manual: "Asks before edits and commands per Grok's settings", plan: 'Plans first, then waits for you to approve' },
   acp: { manual: "Runs in ask-first mode; the agent's settings decide what asks" },
   'ag-ui': { manual: 'The remote server decides which steps ask' }
-}
-
-// A chat Continue on… moved to Antigravity runs its reviewed auto mode, never Turbo (agyTurnMode, backend).
-const MOVED_AGY_AUTO = {
-  hint: 'Auto: when the server runs Auto, Antigravity runs edits and the commands its reviewer finds safe, and asks about the rest.',
-  line: 'Runs edits and safe commands, asks about the rest'
 }
 
 // Whether the picker offers Auto (the server's mode). ZumiBot has no classifier for an ACP agent and puts it in its own
@@ -119,13 +112,12 @@ const AUTO_OFFERED: Record<Engine, boolean> = {
  * The permission mode picker of a single chat or the new-chat screen. A mode the engine can't run reads as Auto, as the server
  * runs it; on an engine without Auto it reads as Ask permissions, its only choice.
  */
-export function modePicker(engine: Engine, chat: { permissionMode?: ChatMode; engine?: ChatMeta['engine'] }): ChoiceView {
+export function modePicker(engine: Engine, chat: { permissionMode?: ChatMode }): ChoiceView {
   const auto = AUTO_OFFERED[engine]
   const current = engineChatMode(engine, chat) ?? (auto ? null : 'manual')
   const key = current ?? 'auto'
-  const moved = engine === 'agy' && chat.engine !== undefined
-  const line = moved ? { ...MODE_LINE.agy, auto: MOVED_AGY_AUTO.line } : MODE_LINE[engine]
-  const title = moved && key === 'auto' ? MOVED_AGY_AUTO.hint : (MODE_HINT[engine][key] ?? '')
+  const line = MODE_LINE[engine]
+  const title = MODE_HINT[engine][key] ?? ''
   const fitting = CHAT_MODES.filter((m) => modeFits(engine, m)).map((m) => ({ value: m, label: MODE_LABEL[m], hint: line[m] }))
   const options = auto ? [{ value: null, label: MODE_LABEL.auto, hint: line.auto }, ...fitting] : fitting
   return {

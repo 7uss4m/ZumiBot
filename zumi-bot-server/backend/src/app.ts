@@ -430,8 +430,7 @@ export async function startServer(
       answerQuestions: async (chatId, requestId, answers, agent) => chatService.answerQuestions(chatId, requestId, answers, agent),
       answerPlan: async (chatId, requestId, approve, feedback, agent) =>
         chatService.answerPlan(chatId, requestId, approve, feedback, agent),
-      push: (p) => push(p),
-      serverMode: () => permissionMode
+      push: (p) => push(p)
     })
     inviteCost.set(inviteTurnCost)
     const {

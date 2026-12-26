@@ -84,7 +84,7 @@ export interface TaskQueueDeps {
   limitChecked?(chatId: string): Promise<void>
   // True when a live invite covering this chat has spent its cap: a queued guest message is then dropped, not run.
   guestCapped?(chat: ChatMeta): boolean
-  // The other refusals guest:send checks at send time (Turbo, a cap the agent's engine cannot count), read again when the pump
+  // The other refusals guest:send checks at send time (a cap the agent's engine cannot count), read again when the pump
   // starts a queued guest message: the owner may have switched modes meanwhile. The refusal text, or null.
   guestRefusal?(chat: ChatMeta): Promise<string | null>
 }
@@ -554,7 +554,7 @@ export class TaskQueue {
       if (!meta) throw new Error(`Chat not found: ${chatId}`)
       if (meta.pause !== 'paused') throw new Error('Chat is not paused')
       // A guest's turn goes on as a guest's, with no ZumiBot bridges (a room keeps that itself: GroupService.resume reads what the
-      // pause saved). Checked again as the pump does: Turbo or the cap may have changed while it was paused. Refused: it stays paused.
+      // pause saved). Checked again as the pump does: the cap may have changed while it was paused. Refused: it stays paused.
       const guest = await this.guestOfTurn(meta)
       if (guest) {
         const stop = await this.guestStopped(meta)
@@ -621,7 +621,7 @@ export class TaskQueue {
       if (this.busy(chatId)) return 'busy'
       // The turn the wait stopped may be a guest's: its continue runs as a guest's too, never with the owner's bridges.
       const guest = await this.guestOfTurn(meta, after)
-      // Checked again as the pump does (Turbo or the cap may have changed meanwhile): refused, the wait ends, nothing runs, the guest
+      // Checked again as the pump does (the cap may have changed meanwhile): refused, the wait ends, nothing runs, the guest
       // is told, and the tasks the wait held go on.
       const stop = guest ? await this.guestStopped(meta) : null
       if (stop !== null) {
@@ -734,7 +734,7 @@ export class TaskQueue {
     return markOf([...users].reverse().find((u) => u.guest)) ?? { name: 'Guest', invite: '' }
   }
 
-  // Why a guest's message may not start now, or null: its invite is over its cap, or what guest:send refuses (Turbo, a cap the
+  // Why a guest's message may not start now, or null: its invite is over its cap, or what guest:send refuses (a cap the
   // engine cannot count) changed while it waited. A check that fails fails closed; the log names the error, never a message.
   private async guestStopped(meta: ChatMeta): Promise<string | null> {
     if (this.d.guestCapped?.(meta) === true) return GUEST_CAP_TEXT
@@ -789,7 +789,7 @@ export class TaskQueue {
           const { task, meta: rest } =
             runId !== undefined ? await this.d.store.dropTask(chatId, runId) : await this.d.store.takeTask(chatId)
           if (!task) return null // dropped meanwhile
-          // A guest's message that waited while the cap ran out, or that Turbo or a cap the engine cannot count now refuses: its turn
+          // A guest's message that waited while the cap ran out, or that a cap the engine cannot count now refuses: its turn
           // never starts. The guest sees why; the rest of the tray goes on.
           if (task.guest) {
             const stop = await this.guestStopped(rest)

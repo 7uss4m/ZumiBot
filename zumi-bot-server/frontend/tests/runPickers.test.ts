@@ -71,20 +71,16 @@ describe('mode picker', () => {
     expect(effortPicker('ag-ui', {})).toBeNull()
   })
 
-  it('an Antigravity chat offers Auto (Turbo), Ask permissions, Accept edits and Plan mode', () => {
+  it('an Antigravity chat offers Auto, Ask permissions, Accept edits and Plan mode', () => {
     const v = modePicker('agy', {})
     expect(values(v)).toEqual([null, 'manual', 'acceptEdits', 'plan'])
     expect(v.options.map((o) => o.label)).toEqual(['Auto', 'Ask permissions', 'Accept edits', 'Plan mode'])
     expect([v.label, v.current]).toEqual(['Auto', null])
     expect(v.options.every((o) => (o.hint ?? '').length > 0)).toBe(true)
-    expect(v.options[0]?.hint).toMatch(/turbo|auto-approve/i)
-    expect(v.title).toMatch(/turbo|auto-approve/i)
-
-    // A chat Continue on… moved here never runs in Turbo, so its Auto must not say so.
-    const moved = modePicker('agy', { engine: 'agy' })
-    expect([moved.label, moved.current]).toEqual(['Auto', null])
-    expect(moved.options[0]?.hint).toMatch(/safe commands.*asks/i)
-    expect(`${moved.options[0]?.hint} ${moved.title}`).not.toMatch(/turbo/i)
+    // Auto asks before risky steps (ZumiBot judges each request); nothing says Turbo any more.
+    expect(v.options[0]?.hint).toBe('Asks before risky steps')
+    expect(v.title).toMatch(/destructive or unclear steps get a card/)
+    expect(`${v.options[0]?.hint} ${v.title}`).not.toMatch(/turbo|auto-approve/i)
 
     const acceptEdits = modePicker('agy', { permissionMode: 'acceptEdits' })
     expect([acceptEdits.label, acceptEdits.current]).toEqual(['Accept edits', 'acceptEdits'])

@@ -313,7 +313,7 @@ export function startSideRun(o: SideRunOptions): {
     finish(false, false, SIDE_POINT_OTHER_ENGINE, true)
     return { stop, done, exited, costed }
   }
-  // Refuse before spawning when the chat's mode auto-approves writes (e.g. Antigravity Turbo `auto`) or carries a refused flag.
+  // Refuse before spawning when the chat's mode auto-approves writes or carries a refused flag.
   if (acp?.autoWriteRefusal) {
     finish(false, false, acp.autoWriteRefusal)
     return { stop, done, exited, costed }

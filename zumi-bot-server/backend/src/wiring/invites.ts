@@ -1,7 +1,6 @@
 import { chatSource, isPrivateChat, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import type { GuestMark, ChatMeta, ChatPush, QuestionAnswers } from '@zumibot/shared/types'
 import { turnKey, type TurnCost } from '@zumibot/shared/missionControl'
-import { engineChatMode, runMode, type ServerMode } from '@zumibot/shared/chatRun'
 import { chatEngine, engineCaps, spendCapRefusal, isLocalAgent } from '@zumibot/shared/engine'
 import type { InviteCreate, InviteScope } from '@zumibot/shared/invite'
 import { newScratchFolder } from '../core/chat/scratchFolder'
@@ -30,8 +29,6 @@ export interface InvitesNeeds {
   answerQuestions(chatId: string, requestId: string, answers: QuestionAnswers | null, agent?: string): Promise<void>
   answerPlan(chatId: string, requestId: string, approve: boolean, feedback?: string, agent?: string): Promise<void>
   push(p: ChatPush): void
-  /** The server's permission mode (a closure: app.ts reads it from wireProcesses, built after this). */
-  serverMode(): ServerMode
 }
 
 /** Why a spend cap cannot hold for the chat's agent(s): an engine with no USD cost (ACP, Antigravity, a remote agent) never counts. */
@@ -40,23 +37,6 @@ export function capRefusalOf(agents: Parameters<typeof chatEngine>[1], chat: Par
   for (const name of names) {
     const engine = chatEngine(chat, agents, chat.group ? name : undefined)
     if (!engineCaps(engine).cost) return spendCapRefusal(engine, name)
-  }
-  return null
-}
-
-export const TURBO_REFUSAL = 'This agent runs tools without asking, so guests cannot use it'
-
-/** Native Antigravity in `auto` (Turbo) runs every tool with no card: no guest may reach it. Read per send (the owner can switch modes). */
-export function turboRefusalOf(
-  agents: Parameters<typeof chatEngine>[1],
-  chat: Parameters<typeof chatEngine>[0] & { permissionMode?: ChatMeta['permissionMode'] },
-  server: ServerMode
-): string | null {
-  const names = chat.group ? chat.group.members : [chat.agentName]
-  for (const name of names) {
-    if (chatEngine(chat, agents, chat.group ? name : undefined) !== 'agy') continue
-    // A room has no chat mode of its own: its members run the server's.
-    if (runMode(server, chat.group ? undefined : engineChatMode('agy', chat)) === 'auto') return TURBO_REFUSAL
   }
   return null
 }
@@ -149,7 +129,6 @@ export async function wireInvites(ctx: Pick<WiringContext, 'config' | 'dataDir' 
         return meta
       },
       capRefusal: async (chat) => capRefusalOf(await needs.agents.list(), chat),
-      turboRefusal: async (chat) => turboRefusalOf(await needs.agents.list(), chat, needs.serverMode()),
       sendGuestText: (chatId, text, guest) => needs.sendGuestText(chatId, text, guest),
       stop: (id) => needs.stopChat(id),
       answerQuestions: (chatId, requestId, answers, agent) =>
@@ -210,13 +189,9 @@ export async function wireInvites(ctx: Pick<WiringContext, 'config' | 'dataDir' 
     turnCost,
     /** True when a live invite covering the chat has spent its cap (the queue drops a waiting guest message then). */
     chatCapped: (chat: ChatMeta): boolean => service.chatOverCap(chat),
-    /** What guest:send also refuses (Turbo, a cap that cannot count), read again by the queue when a waiting guest message starts. */
-    guestRefusal: async (chat: ChatMeta): Promise<string | null> => {
-      const agents = await needs.agents.list()
-      const turbo = turboRefusalOf(agents, chat, needs.serverMode())
-      if (turbo !== null) return turbo
-      return service.owning(chat).some((i) => i.spendCapUsd !== null) ? capRefusalOf(agents, chat) : null
-    },
+    /** What guest:send also refuses (a cap that cannot count), read again by the queue when a waiting guest message starts. */
+    guestRefusal: async (chat: ChatMeta): Promise<string | null> =>
+      service.owning(chat).some((i) => i.spendCapUsd !== null) ? capRefusalOf(await needs.agents.list(), chat) : null,
     /** A deleted chat's invites end with it, caught: the log names the chat only. */
     chatRemoved: (chatId: string): void => {
       service.chatRemoved(chatId).then(changed, () => log(`revoking invites of a deleted chat failed: ${chatId}`))

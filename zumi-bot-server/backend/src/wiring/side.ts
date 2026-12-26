@@ -1,7 +1,7 @@
 import { chatSource } from '@zumibot/shared/privateChat'
 import { ACP_TEXT, refusedArg, type AcpLaunch } from '@zumibot/shared/acp'
 import { engineChatModel } from '@zumibot/shared/chatModel'
-import { engineChatEffort, engineChatMode, runMode, type ServerMode } from '@zumibot/shared/chatRun'
+import { engineChatEffort, type ServerMode } from '@zumibot/shared/chatRun'
 import { AGY_REFUSALS, assertNever, CODEX_REFUSALS, GROK_REFUSALS, withChatEngine, type Engine } from '@zumibot/shared/engine'
 import type { ChatMeta } from '@zumibot/shared/types'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
@@ -24,7 +24,7 @@ import { runJsonCall } from '../core/chat/moderator'
 import { codexReadingsOnly, type CodexUsage } from '../core/codex/codexAccount'
 import { codexModel } from '../core/codex/codexParams'
 import { type CodexRunOptions, runCodex } from '../core/codex/codexRunner'
-import { agyArgs, agyFileModel, agyModel, agyTurnMode } from '../core/engines/agyEngine'
+import { agyArgs, agyFileModel, agyModel } from '../core/engines/agyEngine'
 import { grokArgs, grokFileModel, grokModel } from '../core/engines/grokEngine'
 import type { DesktopApplication } from '../core/desktop/desktopApplication'
 import { CONNECTORS_ALL_OFF } from '../core/extensions/agentRunConfig'
@@ -235,9 +235,6 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
       .filter(Boolean)
       .join('\n\n')
   const agySideBase = async (meta: ChatMeta, agent: string): Promise<SideBase> => {
-    // Attended native Antigravity chats in Auto (Turbo) auto-approve writes without asking: refuse before spawning.
-    const runModeNow = runMode(permissionMode, meta.group ? undefined : engineChatMode('agy', meta))
-    if (agyTurnMode(runModeNow, meta) === 'auto') throw new Error(ACP_TEXT.sideTurboMode)
     await runEnv.ready()
     const bin = await agyLocate()
     if (!bin) throw new Error(AGY_REFUSALS.notFound)

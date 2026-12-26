@@ -199,8 +199,6 @@ describe('ACP_TEXT', () => {
     expect(ACP_TEXT.refusedMode('yolo')).toContain('yolo')
     expect(ACP_TEXT.sideAutoMode('acceptEdits')).toContain('"acceptEdits"')
     expect(ACP_TEXT.sideAutoMode('acceptEdits')).toContain('writes without asking')
-    expect(ACP_TEXT.sideTurboMode).toContain('Auto (Turbo)')
-    expect(ACP_TEXT.sideTurboMode).toContain('/btw')
     expect(ACP_TEXT.askModeFailed).toContain('"default" mode')
     expect(ACP_TEXT.modeSwitchFailed('plan')).toContain('"plan" mode')
     expect(ACP_TEXT.modeSwitchFailed('accept-edits')).toContain('"accept-edits" mode')

@@ -1452,8 +1452,9 @@ describe('an ACP-based side run (agy, grok, acp)', () => {
 
   test('refuses before spawning when autoWriteRefusal is set or args contain a refused flag', async () => {
     const acpRun = vi.fn()
-    const turbo = startSideRun({
-      base: makeAcpBase('agy', { autoWriteRefusal: ACP_TEXT.sideTurboMode }),
+    const refusal = 'Side questions are not available in this mode'
+    const refused = startSideRun({
+      base: makeAcpBase('agy', { autoWriteRefusal: refusal }),
       point: null,
       message: 'q',
       browser: null,
@@ -1463,7 +1464,7 @@ describe('an ACP-based side run (agy, grok, acp)', () => {
       run: vi.fn(),
       acpRun
     })
-    expect(await turbo.done).toEqual({ ok: false, stopped: false, error: ACP_TEXT.sideTurboMode, answer: '' })
+    expect(await refused.done).toEqual({ ok: false, stopped: false, error: refusal, answer: '' })
 
     const flagged = startSideRun({
       base: makeAcpBase('agy', { args: ['acp', '--dangerously-skip-permissions'] }),

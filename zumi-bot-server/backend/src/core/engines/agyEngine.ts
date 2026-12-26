@@ -2,7 +2,6 @@ import { ACP_TEXT } from '@zumibot/shared/acp'
 import { modelFits } from '@zumibot/shared/chatModel'
 import type { Effort, RunMode } from '@zumibot/shared/chatRun'
 import { AGY_REFUSALS, type EngineCaps } from '@zumibot/shared/engine'
-import type { ChatMeta } from '@zumibot/shared/types'
 import type { AcpRunOptions, AcpStart } from '../acp/acpRunner'
 import { compactSummaryPrompt } from '../chat/seedPrompt'
 import type { McpServerSpec } from '../ipc/mcpSpec'
@@ -25,8 +24,8 @@ export function agyFileModel(raw: string | null | undefined): string | undefined
   return m !== undefined && m.toLowerCase().startsWith('claude') ? undefined : m
 }
 
-/** A `RunMode` as Antigravity runs it. `reviewed` is its own `auto` session mode: safe commands run, risky ones still get a card. */
-export type AgyRunMode = RunMode | 'reviewed'
+/** A `RunMode` as Antigravity runs it: every mode as is (Auto is ask-first, see `agyAcpMode`). */
+export type AgyRunMode = RunMode
 
 /** An Antigravity (`agy`) run's own configuration: optional model, effort, permission mode, extra workspace dirs, instructions, and request tag. */
 export interface AgyTurnConfig {
@@ -51,51 +50,17 @@ export function agyStartOf(start: TurnStart): AcpStart {
   throw new Error('Antigravity agents cannot fork a session at a point')
 }
 
-/**
- * The mode an Antigravity turn runs in, given the run's mode and its chat's meta. Auto is Turbo (`--dangerously-skip-permissions`),
- * which has no classifier behind it, so it stays Ask (`manual`) for every turn no one watches (rooms, workflows, autopilot, agent
- * asks, card runs). A Claude agent's chat Continue on… moved here (`engine`) had Claude's Auto, with a classifier, and the button
- * never chose Turbo: it runs `reviewed`, Antigravity's own equivalent. A meta that could not be read (null) keeps Ask too. Other
- * modes pass through.
- */
-export function agyTurnMode(
-  mode: RunMode,
-  meta: Pick<
-    ChatMeta,
-    'engine' | 'group' | 'workflow' | 'workflowTest' | 'autopilot' | 'asked' | 'task' | 'attempt' | 'cardComments'
-  > | null
-): AgyRunMode {
-  if (mode !== 'auto') return mode
-  const attended =
-    meta !== null &&
-    !meta.group &&
-    !meta.workflow &&
-    !meta.workflowTest &&
-    !meta.autopilot &&
-    !meta.asked &&
-    !meta.task &&
-    !meta.attempt &&
-    !meta.cardComments
-  if (!attended) return 'manual'
-  return meta.engine === undefined ? 'auto' : 'reviewed'
-}
-
-/** Build `agy acp` argv with optional `--dangerously-skip-permissions` (Turbo) and `--add-dir` flags. */
-export function agyArgs(addDirs?: readonly string[], permissionMode?: AgyRunMode): string[] {
+/** `agy acp` argv with `--add-dir` flags. Never `--dangerously-skip-permissions`: in Auto, ZumiBot judges each request (autoJudge.ts). */
+export function agyArgs(addDirs?: readonly string[], _permissionMode?: AgyRunMode): string[] {
   const args = ['acp']
-  if (permissionMode === 'auto') args.push('--dangerously-skip-permissions')
   for (const dir of addDirs ?? []) {
     if (dir) args.push('--add-dir', dir)
   }
   return args
 }
 
-/**
- * Map a run's mode to the `agy acp` session mode id. Turbo (`auto`) uses `--dangerously-skip-permissions` + `default`; `reviewed` is
- * the CLI's `auto`. A CLI too old to offer `auto` is left in the mode its session starts in.
- */
+/** A run's mode as the `agy acp` session mode id. Auto is the ask-first `default`: agy's own `auto` runs `rm` and `git push` unasked. */
 export function agyAcpMode(permissionMode?: AgyRunMode): string {
-  if (permissionMode === 'reviewed') return 'auto'
   if (permissionMode === 'acceptEdits') return 'accept-edits'
   if (permissionMode === 'plan') return 'plan'
   return 'default'

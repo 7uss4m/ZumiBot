@@ -6,7 +6,7 @@ import type { RpcEvent } from '@zumibot/shared/rpc'
 import type { ChatMeta } from '@zumibot/shared/types'
 import type { Config } from '../../src/config'
 import { createUndo } from '../../src/wiring/undo'
-import { capRefusalOf, turboRefusalOf, TURBO_REFUSAL, wireInvites } from '../../src/wiring/invites'
+import { capRefusalOf, wireInvites } from '../../src/wiring/invites'
 
 let dir: string
 let told: RpcEvent[]
@@ -14,7 +14,7 @@ let stopped: string[]
 
 const meta = (id: string): ChatMeta => ({ id, agentName: 'coder', cwd: '/x', title: `T ${id}`, inFlight: false, updatedAt: 1 }) as ChatMeta
 
-const wire = async (opts: { agents?: unknown[]; mode?: 'manual' | 'auto'; private?: true } = {}) => {
+const wire = async (opts: { agents?: unknown[]; private?: true } = {}) => {
   const undo = createUndo()
   const w = await wireInvites(
     { config: { mode: 'vps' } as Config, dataDir: dir, home: dir, broadcast: (e) => void told.push(e), undo },
@@ -32,8 +32,7 @@ const wire = async (opts: { agents?: unknown[]; mode?: 'manual' | 'auto'; privat
       sendGuestText: async () => undefined,
       answerQuestions: async () => undefined,
       answerPlan: async () => undefined,
-      push: () => undefined,
-      serverMode: () => opts.mode ?? 'manual'
+      push: () => undefined
     }
   )
   return { ...w, undo }
@@ -166,35 +165,20 @@ describe('guestRefusal (the queue re-reads it when a waiting guest message start
   ]
   const chat = (agentName: string) => ({ ...meta('c1'), agentName }) as ChatMeta
 
-  it('refuses Turbo as guest:send does, and nothing for a plain agent', async () => {
-    const w = await wire({ agents, mode: 'auto' })
-    expect(await w.guestRefusal(chat('gem'))).toBe(TURBO_REFUSAL)
+  it('refuses nothing without a cap, Antigravity included: Auto asks first there', async () => {
+    const w = await wire({ agents })
+    expect(await w.guestRefusal(chat('gem'))).toBeNull()
     expect(await w.guestRefusal(chat('coder'))).toBeNull()
     await w.undo.unwind()
   })
 
   it('refuses a cap the agent cannot count, only while a live invite on the chat has a cap', async () => {
-    const w = await wire({ agents, mode: 'manual' })
+    const w = await wire({ agents })
     expect(await w.guestRefusal(chat('gem'))).toBeNull() // no cap, nothing to count
     await w.invites.create({ scope: { kind: 'chat', chatId: 'c1' }, guestName: 'Sam', ttl: '1d', spendCapUsd: 1, allowPlans: false })
     expect(await w.guestRefusal(chat('gem'))).toContain('Antigravity')
     expect(await w.guestRefusal(chat('coder'))).toBeNull()
     await w.undo.unwind()
-  })
-})
-
-describe('turboRefusalOf', () => {
-  const agents = [{ name: 'coder' }, { name: 'gem', provider: 'agy' }, { name: 'cx', provider: 'codex' }] as never
-  it('refuses native Antigravity running in auto, when the chat has no mode of its own and the server runs auto, and a room with such a member', () => {
-    expect(turboRefusalOf(agents, { agentName: 'gem' }, 'auto')).toBe(TURBO_REFUSAL)
-    expect(turboRefusalOf(agents, { agentName: 'gem' }, 'manual')).toBeNull()
-    expect(turboRefusalOf(agents, { agentName: 'gem', permissionMode: 'manual' }, 'auto')).toBeNull()
-    expect(turboRefusalOf(agents, { agentName: 'gem', permissionMode: 'acceptEdits' }, 'auto')).toBeNull()
-    expect(turboRefusalOf(agents, { agentName: 'coder' }, 'auto')).toBeNull()
-    expect(turboRefusalOf(agents, { agentName: 'cx' }, 'auto')).toBeNull()
-    const room = { agentName: '', group: { members: ['coder', 'gem'] } } as never
-    expect(turboRefusalOf(agents, room, 'auto')).toBe(TURBO_REFUSAL)
-    expect(turboRefusalOf(agents, room, 'manual')).toBeNull()
   })
 })
 

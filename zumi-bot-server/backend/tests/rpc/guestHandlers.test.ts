@@ -277,26 +277,6 @@ describe('guest:send', () => {
     await expect(call(agentCapped, 'guest:newChat')).rejects.toThrow('spend cap cannot hold')
   })
 
-  it('refuses at send time while the agent runs tools without asking, and goes on once the owner switches modes', async () => {
-    let turbo: string | null = 'This agent runs tools without asking, so guests cannot use it'
-    d.turboRefusal = async () => turbo
-    h = createGuestHandlers(d)
-    const inv = await invite(chatScope('c1'))
-    await expect(call(inv, 'guest:send', 'c1', 'hi')).rejects.toThrow('This agent runs tools without asking, so guests cannot use it')
-    expect(d.sendGuestText).not.toHaveBeenCalled()
-    turbo = null
-    await call(inv, 'guest:send', 'c1', 'hi')
-    expect(d.sendGuestText).toHaveBeenCalledTimes(1)
-  })
-
-  it('refuses a new chat with such an agent too', async () => {
-    d.turboRefusal = async (chat) => (chat.agentName === 'coder' ? 'This agent runs tools without asking, so guests cannot use it' : null)
-    h = createGuestHandlers(d)
-    const inv = await invite(agentScope())
-    await expect(call(inv, 'guest:newChat')).rejects.toThrow('guests cannot use it')
-    expect(d.createChat).not.toHaveBeenCalled()
-  })
-
   it('a chat covered by two invites is refused when either is over its cap', async () => {
     const a = await invite(chatScope('c1'))
     const b = await invite(chatScope('c1', { spendCapUsd: 1 }))

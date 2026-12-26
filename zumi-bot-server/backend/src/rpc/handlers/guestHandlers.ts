@@ -23,8 +23,6 @@ export interface GuestHandlerDeps {
   createChat(agent: string, invite: string): Promise<ChatMeta>
   /** Why a spend cap cannot hold for this chat's agent(s) (an engine that reports no USD cost), or null. Asked only for a capped invite. */
   capRefusal?(chat: Pick<ChatMeta, 'agentName' | 'group' | 'engine'>): Promise<string | null>
-  /** Why a guest cannot use this chat's agent(s) now (native Antigravity in Turbo runs tools with no card), or null. Read at send time: the owner may switch modes. */
-  turboRefusal?(chat: Pick<ChatMeta, 'agentName' | 'group' | 'engine' | 'permissionMode'>): Promise<string | null>
   sendGuestText(chatId: string, text: string, guest: { name: string; invite: string }): Promise<void>
   stop(chatId: string): Promise<void>
   /** `agent`: the card's agent, which tells a room's turns apart when two reuse a request id. */
@@ -112,8 +110,6 @@ export function createGuestHandlers(d: GuestHandlerDeps): ConnHandlers {
       if (inv.scope.kind !== 'agent') throw new Error('Not allowed')
       const agent = inv.scope.agent
       if (d.invites.overCap(inv)) throw new Error(CAP_TEXT)
-      const turbo = await d.turboRefusal?.({ agentName: agent })
-      if (turbo) throw new Error(turbo)
       if (inv.spendCapUsd !== null) {
         const refused = await d.capRefusal?.({ agentName: agent })
         if (refused) throw new Error(refused)
@@ -141,8 +137,6 @@ export function createGuestHandlers(d: GuestHandlerDeps): ConnHandlers {
       if (meta.pause !== undefined) throw new Error(PAUSED_TEXT)
       // Every invite that covers the chat counts: another invite's cap can stop this chat too.
       if (d.invites.chatOverCap(meta)) throw new Error(CAP_TEXT)
-      const turbo = await d.turboRefusal?.(meta)
-      if (turbo) throw new Error(turbo)
       // A cap that cannot count (no USD cost from the agent's engine) would let the guest spend without limit: refused.
       if (d.invites.owning(meta).some((i) => i.spendCapUsd !== null)) {
         const refused = await d.capRefusal?.(meta)

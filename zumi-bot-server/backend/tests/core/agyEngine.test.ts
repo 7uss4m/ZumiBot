@@ -6,7 +6,7 @@ import type { ServerMode } from '@zumibot/shared/chatRun'
 import { ACP_TEXT } from '@zumibot/shared/acp'
 import { AGY_REFUSALS, engineCaps } from '@zumibot/shared/engine'
 import { createAgyInfo, listAgyModels, parseAgyModels, stripAgyEffortSuffix } from '../../src/core/agy/agyInfo'
-import { agyAcpMode, agyArgs, agyEngine, agyFileModel, agyModel, agyStartOf, agyTurnMode } from '../../src/core/engines/agyEngine'
+import { agyAcpMode, agyArgs, agyEngine, agyFileModel, agyModel, agyStartOf } from '../../src/core/engines/agyEngine'
 import { modelConfigSwitches, startAcp, thoughtSwitchFor, type AcpRunOptions } from '../../src/core/acp/acpRunner'
 import { acpRememberable, classifyTool } from '../../src/core/acp/acpTools'
 import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
@@ -123,34 +123,15 @@ describe('agyFileModel', () => {
   })
 })
 
-describe('agyTurnMode', () => {
-  const chat = {}
-  test('Auto is Turbo only for an attended native chat', () => {
-    expect(agyTurnMode('auto', chat)).toBe('auto')
-    for (const meta of [
-      { group: {} as never },
-      { workflow: {} as never },
-      { workflowTest: 'w' },
-      { autopilot: {} as never },
-      { asked: {} as never },
-      { task: {} as never },
-      { attempt: {} as never },
-      { cardComments: {} as never },
-      null
-    ]) {
-      expect(agyTurnMode('auto', meta), JSON.stringify(meta)).toBe('manual')
-    }
+describe('Auto on Antigravity', () => {
+  test('argv never carries --dangerously-skip-permissions', () => {
+    for (const m of ['auto', 'manual', 'acceptEdits', 'plan'] as const) expect(agyArgs(['/x'], m)).toEqual(['acp', '--add-dir', '/x'])
   })
-  test("a moved Claude chat's Auto is Antigravity's reviewed auto, never Turbo, and Ask when no one watches", () => {
-    expect(agyTurnMode('auto', { engine: 'agy' })).toBe('reviewed')
-    expect(agyTurnMode('auto', { engine: 'agy', autopilot: {} as never })).toBe('manual')
-    expect(agyTurnMode('auto', { engine: 'agy', task: {} as never })).toBe('manual')
-  })
-  test('other modes pass through', () => {
-    for (const m of ['manual', 'acceptEdits', 'plan'] as const) {
-      expect(agyTurnMode(m, { engine: 'agy' })).toBe(m)
-      expect(agyTurnMode(m, null)).toBe(m)
-    }
+  test('Auto runs in the ask-first session mode, so ZumiBot judges each request', () => {
+    expect(agyAcpMode('auto')).toBe('default')
+    expect(agyAcpMode('manual')).toBe('default')
+    expect(agyAcpMode('acceptEdits')).toBe('accept-edits')
+    expect(agyAcpMode('plan')).toBe('plan')
   })
 })
 
@@ -170,11 +151,10 @@ describe('agyModel', () => {
 })
 
 describe('agyEngine', () => {
-  test('agyArgs builds acp subcommand with optional --add-dir flags and Turbo permission flag', () => {
+  test('agyArgs builds acp subcommand with optional --add-dir flags', () => {
     expect(agyArgs()).toEqual(['acp'])
     expect(agyArgs(['/tmp/a', '', '/tmp/b'])).toEqual(['acp', '--add-dir', '/tmp/a', '--add-dir', '/tmp/b'])
-    expect(agyArgs(['/tmp/a'], 'auto')).toEqual(['acp', '--dangerously-skip-permissions', '--add-dir', '/tmp/a'])
-    expect(agyArgs(['/tmp/a'], 'reviewed')).toEqual(['acp', '--add-dir', '/tmp/a'])
+    expect(agyArgs(['/tmp/a'], 'auto')).toEqual(['acp', '--add-dir', '/tmp/a'])
     expect(agyArgs(['/tmp/a'], 'manual')).toEqual(['acp', '--add-dir', '/tmp/a'])
     expect(agyArgs(undefined, 'acceptEdits')).toEqual(['acp'])
     expect(agyArgs(undefined, 'plan')).toEqual(['acp'])
@@ -184,7 +164,6 @@ describe('agyEngine', () => {
     expect(agyAcpMode('acceptEdits')).toBe('accept-edits')
     expect(agyAcpMode('plan')).toBe('plan')
     expect(agyAcpMode('auto')).toBe('default')
-    expect(agyAcpMode('reviewed')).toBe('auto')
     expect(agyAcpMode('manual')).toBe('default')
     expect(agyAcpMode(undefined)).toBe('default')
   })
@@ -230,7 +209,7 @@ describe('agyEngine', () => {
     })
   })
 
-  test('forwards effort and maps permissionMode to ACP mode and Turbo CLI flag', () => {
+  test('forwards effort and maps permissionMode to ACP mode', () => {
     const seen: AcpRunOptions[] = []
     const engine = agyEngine({
       caps: () => engineCaps('agy'),
@@ -257,7 +236,7 @@ describe('agyEngine', () => {
     expect(seen[0]).toMatchObject({ args: ['acp'], effort: 'low', mode: 'accept-edits' })
     expect(seen[1]).toMatchObject({ args: ['acp'], effort: 'xhigh', mode: 'plan' })
     expect(seen[2]).toMatchObject({
-      args: ['acp', '--dangerously-skip-permissions', '--add-dir', '/extra'],
+      args: ['acp', '--add-dir', '/extra'],
       effort: 'high',
       mode: 'default'
     })
@@ -285,7 +264,7 @@ describe('agyEngine', () => {
     expect(seen[0].mcpServers).toEqual(mcpServers)
   })
 
-  test('translates compact turns into read-only summary runs, never passing Turbo or MCP bridges', () => {
+  test('translates compact turns into read-only summary runs, never passing MCP bridges', () => {
     const seen: AcpRunOptions[] = []
     const mcpServers: McpServerSpec[] = [
       { name: 'zumibot_todos', command: '/usr/bin/node', args: ['/todo.mjs'], passEnv: ['ZUMIBOT_TODOS_IPC'], fixedEnv: {} }
@@ -871,13 +850,13 @@ describe('agy in ChatService', () => {
     return { dir, store, svc, agyCalls }
   }
 
-  test('server permissionMode auto defaults agy to Turbo (--dangerously-skip-permissions, mode default)', async () => {
+  test('server permissionMode auto runs agy ask-first (no --dangerously-skip-permissions, mode default)', async () => {
     const { dir, store, svc, agyCalls } = setupChatService('auto')
     const chat = await store.create('agy-agent', dir)
     await svc.send(chat.id, 'hi')
     expect(agyCalls).toHaveLength(1)
     expect(agyCalls[0]).toMatchObject({
-      args: ['acp', '--dangerously-skip-permissions'],
+      args: ['acp'],
       mode: 'default',
       effort: 'medium'
     })
@@ -927,13 +906,13 @@ describe('agy in ChatService', () => {
     expect(agyCalls[1]).toMatchObject({ effort: 'medium' })
   })
 
-  test('a Claude agent chat moved to Antigravity runs there, reseeded, in its reviewed auto mode and never Turbo when the server runs auto', async () => {
+  test('a Claude agent chat moved to Antigravity runs there, reseeded, ask-first when the server runs auto', async () => {
     const { dir, store, svc, agyCalls } = setupChatService('auto')
     const chat = await store.create('claude-agent', dir)
     await store.update(chat.id, { engine: 'agy', engineReturn: { at: 999_999, once: true }, sessionId: null, next: { seed: true } })
     await svc.send(chat.id, 'carry on')
     expect(agyCalls).toHaveLength(1)
-    expect(agyCalls[0]).toMatchObject({ args: ['acp'], mode: 'auto' })
+    expect(agyCalls[0]).toMatchObject({ args: ['acp'], mode: 'default' })
     expect(agyCalls[0].args).not.toContain('--dangerously-skip-permissions')
     const meta = await store.get(chat.id)
     // The button's hold drops once the turn started; the return time stays, and the Antigravity session is kept.
@@ -972,7 +951,7 @@ describe('agy in ChatService', () => {
     ])
   })
 
-  test('unattended agy chats (e.g. workflow) stay in Ask permissions even when server runs auto', async () => {
+  test('unattended agy chats (e.g. workflow) run ask-first when server runs auto', async () => {
     const { dir, store, svc, agyCalls } = setupChatService('auto')
     const chat = await store.create('agy-agent', dir)
     await store.update(chat.id, { workflowTest: 'nightly' })
@@ -1097,7 +1076,7 @@ describe('agy in ChatService', () => {
     expect(JSON.stringify(agyCalls[0].prompt)).toContain('BOARD NOTE')
   })
 
-  test('compact is refused while an Antigravity chat is in Turbo, then runs read-only in a fresh session, denies permissions, stores summary, and seeds the next session silently', async () => {
+  test('compact in Auto runs read-only in a fresh session, denies permissions, stores summary, and seeds the next session silently', async () => {
     const sentReplies: object[] = []
     let turnNo = 0
     const { dir, store, svc, agyCalls } = setupChatService('auto', null, {
@@ -1149,13 +1128,10 @@ describe('agy in ChatService', () => {
     })
     const chat = await store.create('agy-agent', dir)
     await svc.send(chat.id, 'build the widget')
-    expect(agyCalls[0].args).toContain('--dangerously-skip-permissions')
+    expect(agyCalls[0].args).not.toContain('--dangerously-skip-permissions')
 
     const beforeCompact = await store.loadItems(chat.id)
-    // Auto (Turbo) lets it write without asking: refused before anything runs, as `/btw` is.
-    await expect(svc.compact(chat.id, 'keep widget API')).rejects.toThrow(ACP_TEXT.compactTurboMode)
-    expect(agyCalls).toHaveLength(1)
-    await store.update(chat.id, { permissionMode: 'manual' })
+    // Auto asks first on Antigravity, so Compact runs in it as in any other mode.
     await svc.compact(chat.id, 'keep widget API')
     expect(agyCalls[1]).toMatchObject({
       args: ['acp'],

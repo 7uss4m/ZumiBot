@@ -91,7 +91,7 @@ import { codexCompactLimit, codexModel, isCodexOwnEnv, type CodexHook, type Code
 import { turnStart, type EngineAdapter, type EngineTurn, type TurnAction } from '../engines/engine'
 import { claudeEngine, type ClaudeTurnConfig } from '../engines/claudeEngine'
 import { codexEngine, type CodexEngine } from '../engines/codexEngine'
-import { agyEngine, agyFileModel, agyModel, agyTurnMode, type AgyEngine } from '../engines/agyEngine'
+import { agyEngine, agyFileModel, agyModel, type AgyEngine } from '../engines/agyEngine'
 import { ollamaEngine, ollamaModel, type OllamaEngine } from '../engines/ollamaEngine'
 import type { OllamaRunOptions } from '../ollama/ollamaRunner'
 import { grokEngine, grokFileModel, grokModel, type GrokEngine } from '../engines/grokEngine'
@@ -320,7 +320,7 @@ export interface SideBase {
     hookGuard?: AcpHookGuard
     /** Confirmed `acp.authEnv` key values (`acp` only; already checked against Vault grants and in `scrub`). */
     env?: Record<string, string>
-    /** Non-empty when the chat's mode auto-approves writes (e.g. `agy` Turbo `auto`): sideRun refuses with this fixed sentence. */
+    /** Non-empty when the chat's mode auto-approves writes: sideRun refuses with this fixed sentence. */
     autoWriteRefusal?: string
     signedOutText?: string
     modelFailedText?: (model: string) => string
@@ -2591,9 +2591,6 @@ export class ChatService {
     // Without rewinds a cut point is never forked: the next turn reseeds, so nothing of this session is left to compact.
     const cutGone = !caps.rewind && meta.next !== undefined && 'at' in meta.next
     if (meta.sessionId === null || stale || cutGone || (meta.next !== undefined && 'seed' in meta.next)) throw new Error(NOTHING_TO_COMPACT)
-    // As `/btw`: never while the chat lets the agent write without asking.
-    if (engine === 'agy' && agyTurnMode(runMode(this.d.permissionMode, engineChatMode('agy', meta)), meta) === 'auto')
-      throw new Error(ACP_TEXT.compactTurboMode)
     let items = await store.loadItems(chatId)
     const emulated = isEmulatedCompact(engine)
     const fresh = compactsFresh(engine)
@@ -3784,7 +3781,7 @@ export class ChatService {
       }
     /**
      * Server-side approval gate shared by zumibot_miniapps, zumibot_processes, zumibot_desktop and zumibot_computer IPC servers.
-     * Uses the chat’s ApprovalCard even when the provider runs in Auto or Turbo mode.
+     * Uses the chat’s ApprovalCard even when the provider runs in Auto mode.
      * On Claude, consumes the one-shot credit from the CLI's own permissionRequest so the user never sees a second card.
      */
     const approveBridgeCall = async (req: BridgeApprovalRequest): Promise<BridgeApprovalVerdict> => {
@@ -5365,10 +5362,8 @@ export class ChatService {
             tools: own.tools,
             contextOverride: own.context
           })
-        // Turbo only for an attended native chat (agyTurnMode), never during Compact. The meta is read only in Auto, the one mode it changes.
-        const agyMeta =
-          engine === 'agy' && !emulatedCompact && runModeNow === 'auto' ? await this.d.store.get(chatId).catch(() => null) : null
-        const agyRunMode = engine === 'agy' ? (emulatedCompact ? 'plan' : agyTurnMode(runModeNow, agyMeta)) : runModeNow
+        // Auto is ask-first on Antigravity; ZumiBot answers each request (autoJudge.ts). Compact runs read-only.
+        const agyRunMode = engine === 'agy' ? (emulatedCompact ? 'plan' : runModeNow) : runModeNow
         // A Claude agent's file on Antigravity or Grok (Continue on… moved its chat here): its Claude file model is not this
         // engine's. A native agent keeps its file model, which may be a Claude model its engine hosts.
         const fileFromClaude = (engine === 'agy' || engine === 'grok') && (await this.engineOf(spec.agentName)) === 'claude'
@@ -5407,7 +5402,7 @@ export class ChatService {
           )
         }
         // Native Grok Build CLI (`grok agent stdio`): body + turn system text ride the runner's first-prompt preamble. No effort, no
-        // add-dirs, no Turbo: `grokAcpMode` runs every mode but plan as `default`.
+        // add-dirs: `grokAcpMode` runs every mode but plan as `default`.
         // `guarded` false: after Grok did not confirm the guard, so with no hook, keys or server that uses one.
         const grokRun = (guarded = grokGuard !== null): RunHandle => {
           const pickedModel =
