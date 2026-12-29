@@ -3,6 +3,7 @@ virtual microphone, "jarvis_aec", in which everything the speakers play is
 cancelled out, so Jarvis can listen while he talks. Nothing is installed: the
 virtual mic disappears when Jarvis exits."""
 import logging
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -44,7 +45,13 @@ class EchoCanceller:
                     f'node.name    = "jarvis_aec_capture"\n                target.object = "{mic}"'
                     '\n                node.dont-move = true'))
                 log.info("echo canceller listens on %s", mic)
-            self.proc = subprocess.Popen(["pipewire", "-c", str(conf)],
+            cmd = ["pipewire", "-c", str(conf)]
+            # ZumiBot stops the engine with a signal, which skips close(). Have the kernel
+            # end the canceller with us, or it runs on forever. It fires when the *thread*
+            # that starts it ends, so call start() from the main thread.
+            if setpriv := shutil.which("setpriv"):
+                cmd = [setpriv, "--pdeathsig", "TERM", "--", *cmd]
+            self.proc = subprocess.Popen(cmd,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         except OSError as e:
             log.warning("echo canceller unavailable (%s); using the raw microphone", e)
